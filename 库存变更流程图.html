@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>库存变更 · 状态机流转图（V1）</title>
+<style>
+  :root{--bg:#f1f5f9;--ink:#0f172a;--muted:#64748b}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:"Microsoft YaHei","PingFang SC","Segoe UI",sans-serif}
+  .toolbar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:10px 18px;
+    background:rgba(255,255,255,.94);border-bottom:1px solid #e2e8f0;backdrop-filter:blur(6px)}
+  .toolbar b{font-size:14px;margin-right:8px}
+  .toolbar span{font-size:12px;color:var(--muted);margin-right:auto}
+  button{font:inherit;font-size:12px;padding:6px 14px;border:1px solid #cbd5e1;border-radius:7px;background:#fff;cursor:pointer;color:#334155}
+  button:hover{background:#ecfdf5;border-color:#21956c;color:#14664d}
+  .canvas{max-width:1680px;margin:16px auto 24px;background:#fff;box-shadow:0 6px 28px rgba(15,23,42,.10);border-radius:10px;overflow:hidden}
+  svg{display:block;width:100%;height:auto}
+  .tip{max-width:1680px;margin:0 auto;padding:0 18px 24px;font-size:12px;color:var(--muted);line-height:1.85}
+  @page{size:A3 landscape;margin:6mm}
+  @media print{body{background:#fff}.toolbar,.tip{display:none}.canvas{box-shadow:none;margin:0;max-width:none;border-radius:0}}
+</style>
+</head>
+<body>
+<div class="toolbar"><b>库存变更 · 状态机流转图</b><span>5 条泳道 · 4 组状态机 + 统一事务出口 · 可缩放 / A3 横向打印 / 导出 SVG</span>
+<button onclick="window.print()">🖨 打印</button><button onclick="dl()">⬇ 下载 SVG</button></div>
+<div class="canvas" id="c"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1680 1320" font-family='"Microsoft YaHei","PingFang SC","Segoe UI",sans-serif'>
+<defs>
+<marker id="a-green" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#21956c"/></marker>
+<marker id="a-amber" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#d97706"/></marker>
+<marker id="a-blue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#3b82f6"/></marker>
+<marker id="a-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#dc2626"/></marker>
+<marker id="a-gray" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#94a3b8"/></marker>
+<marker id="a-purple" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#8b5cf6"/></marker>
+</defs>
+<rect x="0" y="0" width="1680" height="1320" fill="#ffffff"/>
+<text x="28.0" y="42.0" font-size="24" fill="#0f172a" text-anchor="start" font-weight="bold">库存变更 · 状态机流转图（V1）</text>
+<text x="28.0" y="66.0" font-size="10.5" fill="#64748b" text-anchor="start" font-weight="normal">四组独立状态机 + 一层统一事务出口；箭头标注「事件 [守卫] / 动作」，红虚线 ✕ = 被禁止的转换。口径：多仓过账方案 v3.1 §3.9 ｜ 绘制 2026-11-16</text>
+<rect x="1000" y="20" width="17" height="13" rx="4" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.4"/>
+<text x="1023.0" y="31.0" font-size="9.8" fill="#475569" text-anchor="start" font-weight="normal">状态节点（灰=初始）</text>
+<rect x="1218" y="20" width="17" height="13" rx="4" fill="#ecfdf5" stroke="#21956c" stroke-width="1.4"/>
+<text x="1241.0" y="31.0" font-size="9.8" fill="#475569" text-anchor="start" font-weight="normal">活跃态</text>
+<rect x="1436" y="20" width="17" height="13" rx="4" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.4"/>
+<text x="1459.0" y="31.0" font-size="9.8" fill="#475569" text-anchor="start" font-weight="normal">DB 持久态</text>
+<rect x="1000" y="47" width="17" height="13" rx="4" fill="#fffbeb" stroke="#d97706" stroke-width="1.4"/>
+<text x="1023.0" y="58.0" font-size="9.8" fill="#475569" text-anchor="start" font-weight="normal">决策闸门</text>
+<rect x="1218" y="47" width="17" height="13" rx="4" fill="#e2e8f0" stroke="#64748b" stroke-width="1.4"/>
+<text x="1241.0" y="58.0" font-size="9.8" fill="#475569" text-anchor="start" font-weight="normal">终态（双框）</text>
+<rect x="1436" y="47" width="17" height="13" rx="4" fill="#fef2f2" stroke="#dc2626" stroke-width="1.4"/>
+<text x="1459.0" y="58.0" font-size="9.8" fill="#475569" text-anchor="start" font-weight="normal">禁止 / 红线</text>
+<text x="1030.0" y="88.0" font-size="9.5" fill="#94a3b8" text-anchor="start" font-weight="normal">● 初态圆点   → 允许转换   ┄✕ 禁止转换   ⟳ 自转换</text>
+<line x1="24" y1="104" x2="1656" y2="104" stroke="#e2e8f0" stroke-width="1.5"/>
+<rect x="24" y="116" width="1632" height="200" rx="12" fill="#f8fafc" stroke="#dbe3ec" stroke-width="1.3"/>
+<rect x="24" y="116" width="6" height="200" rx="3" fill="#21956c"/>
+<circle cx="52" cy="140" r="12" fill="#21956c"/>
+<text x="52.0" y="144.0" font-size="11" fill="#ffffff" text-anchor="middle" font-weight="bold">1</text>
+<text x="72.0" y="145.0" font-size="13" fill="#0f172a" text-anchor="start" font-weight="bold">单据状态机</text>
+<text x="32.0" y="166.0" font-size="9" fill="#64748b" text-anchor="start" font-weight="normal">inbound_orders.is_locked</text>
+<text x="32.0" y="178.5" font-size="9" fill="#64748b" text-anchor="start" font-weight="normal">× stock_postings.status</text>
+<text x="32.0" y="304.0" font-size="8.3" fill="#94a3b8" text-anchor="start" font-weight="normal">状态 → 转换 → 状态</text>
+<rect x="206" y="176" width="176" height="88" rx="9" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="216.0" y="195.0" font-size="12.2" fill="#334155" text-anchor="start" font-weight="bold">DRAFT · 未锁定</text>
+<text x="216.0" y="209.0" font-size="8.8" fill="#94a3b8" text-anchor="start" font-weight="normal">is_locked = 0</text>
+<text x="216.0" y="222.0" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">明细可增删改</text>
+<text x="216.0" y="234.6" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">此时点过账 → 409</text>
+<circle cx="191" cy="196" r="5.5" fill="#334155"/>
+<path d="M197 196 L204 196" stroke="#334155" stroke-width="1.5" fill="none" marker-end="url(#a-gray)"/>
+<rect x="502" y="176" width="176" height="88" rx="9" fill="#ecfdf5" stroke="#21956c" stroke-width="1.5"/>
+<text x="512.0" y="195.0" font-size="12.2" fill="#14664d" text-anchor="start" font-weight="bold">LOCKED · 已锁定</text>
+<text x="512.0" y="209.0" font-size="8.8" fill="#21956c" text-anchor="start" font-weight="normal">is_locked = 1</text>
+<text x="512.0" y="222.0" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">核查完成</text>
+<text x="512.0" y="234.6" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">明细增删改被守卫</text>
+<rect x="798" y="176" width="176" height="88" rx="9" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.5"/>
+<text x="808.0" y="195.0" font-size="12.2" fill="#1e40af" text-anchor="start" font-weight="bold">POSTED · 已过账</text>
+<text x="808.0" y="209.0" font-size="8.8" fill="#3b82f6" text-anchor="start" font-weight="normal">postings.status='posted'</text>
+<text x="808.0" y="222.0" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">ledger 正向流水已写</text>
+<text x="808.0" y="234.6" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">不可解锁（A6）</text>
+<rect x="1094" y="176" width="176" height="88" rx="9" fill="#e2e8f0" stroke="#64748b" stroke-width="1.5"/>
+<rect x="1097.5" y="179.5" width="169" height="81" rx="7" fill="none" stroke="#64748b" stroke-width="0.9"/>
+<text x="1262.0" y="191.0" font-size="8" fill="#64748b" text-anchor="end" font-weight="normal">终态</text>
+<text x="1104.0" y="195.0" font-size="12.2" fill="#1e293b" text-anchor="start" font-weight="bold">REVERSED · 已冲销</text>
+<text x="1104.0" y="209.0" font-size="8.8" fill="#64748b" text-anchor="start" font-weight="normal">status='reversed'</text>
+<text x="1104.0" y="222.0" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">写负数量流水</text>
+<text x="1104.0" y="234.6" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">原行不再正向过账</text>
+<path d="M382 220.0 L502 220.0" stroke="#21956c" stroke-width="1.7" fill="none" marker-end="url(#a-green)"/>
+<text x="442.0" y="213.0" font-size="9.4" fill="#21956c" text-anchor="middle" font-weight="bold">锁定</text>
+<text x="442.0" y="231.0" font-size="8.4" fill="#64748b" text-anchor="middle" font-weight="normal">[核查完成]</text>
+<path d="M678 220.0 L798 220.0" stroke="#3b82f6" stroke-width="1.7" fill="none" marker-end="url(#a-blue)"/>
+<text x="738.0" y="213.0" font-size="9.4" fill="#3b82f6" text-anchor="middle" font-weight="bold">📥 过账</text>
+<text x="738.0" y="231.0" font-size="8.4" fill="#64748b" text-anchor="middle" font-weight="normal">[已锁定·仓有效·无批次]</text>
+<path d="M974 220.0 L1094 220.0" stroke="#dc2626" stroke-width="1.7" fill="none" marker-end="url(#a-red)"/>
+<text x="1034.0" y="213.0" font-size="9.4" fill="#dc2626" text-anchor="middle" font-weight="bold">↩ 红字冲销</text>
+<text x="1034.0" y="231.0" font-size="8.4" fill="#64748b" text-anchor="middle" font-weight="normal">[二次确认]</text>
+<path d="M876 264 L876 288 L580 288 L580 264" stroke="#dc2626" stroke-width="1.5" fill="none" stroke-dasharray="5 4" marker-end="url(#a-red)"/>
+<text x="728.0" y="283.0" font-size="9" fill="#dc2626" text-anchor="middle" font-weight="bold">⛔ 解锁 [存在 posted 批次] → 403「请先红字冲销」(A6)</text>
+<rect x="1300" y="164" width="340" height="112" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.25"/>
+<text x="1308.0" y="197.2" font-size="9.2" fill="#991b1b" text-anchor="start" font-weight="bold">⛔ 被拒绝的转换（守卫）</text>
+<text x="1308.0" y="210.0" font-size="9.2" fill="#475569" text-anchor="start" font-weight="normal">DRAFT ──过账──▶ 409「请先核查并锁定」</text>
+<text x="1308.0" y="222.8" font-size="9.2" fill="#475569" text-anchor="start" font-weight="normal">POSTED ──解锁──▶ 403「请先红字冲销」</text>
+<text x="1308.0" y="235.6" font-size="9.2" fill="#475569" text-anchor="start" font-weight="normal">强行改明细 → 幂等跳过，库存静默不更新</text>
+<text x="1308.0" y="248.4" font-size="9.2" fill="#475569" text-anchor="start" font-weight="normal">冲销后改数须走新单 / 新流水（uniq_key 已占用）</text>
+<text x="206.0" y="306.0" font-size="9.3" fill="#64748b" text-anchor="start" font-weight="normal">明细守卫只看 is_locked；过账不改变 is_tracking（§4.2）  ·  一单一仓：warehouse_id 只加在订单头  ·  出货 / 装柜 V1 不进此状态机</text>
+<rect x="24" y="328" width="1632" height="232" rx="12" fill="#f8fafc" stroke="#dbe3ec" stroke-width="1.3"/>
+<rect x="24" y="328" width="6" height="232" rx="3" fill="#3b82f6"/>
+<circle cx="52" cy="352" r="12" fill="#3b82f6"/>
+<text x="52.0" y="356.0" font-size="11" fill="#ffffff" text-anchor="middle" font-weight="bold">2</text>
+<text x="72.0" y="357.0" font-size="13" fill="#0f172a" text-anchor="start" font-weight="bold">明细行状态机</text>
+<text x="32.0" y="378.0" font-size="9" fill="#64748b" text-anchor="start" font-weight="normal">stock_ledger</text>
+<text x="32.0" y="390.5" font-size="9" fill="#64748b" text-anchor="start" font-weight="normal">/ skips.resolved</text>
+<text x="32.0" y="403.0" font-size="9" fill="#64748b" text-anchor="start" font-weight="normal">/ is_reversal</text>
+<text x="32.0" y="548.0" font-size="8.3" fill="#94a3b8" text-anchor="start" font-weight="normal">状态 → 转换 → 状态</text>
+<rect x="206" y="390" width="176" height="76" rx="9" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="216.0" y="409.0" font-size="12.2" fill="#334155" text-anchor="start" font-weight="bold">UNPOSTED 未过账</text>
+<text x="216.0" y="423.0" font-size="8.8" fill="#94a3b8" text-anchor="start" font-weight="normal">无正向 ledger</text>
+<text x="216.0" y="436.0" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">按 sort_order 逐行取</text>
+<circle cx="191" cy="410" r="5.5" fill="#334155"/>
+<path d="M197 410 L204 410" stroke="#334155" stroke-width="1.5" fill="none" marker-end="url(#a-gray)"/>
+<rect x="502" y="390" width="176" height="76" rx="9" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
+<text x="512.0" y="409.0" font-size="12.2" fill="#92400e" text-anchor="start" font-weight="bold">闸门 · 判定</text>
+<text x="512.0" y="423.0" font-size="8.8" fill="#d97706" text-anchor="start" font-weight="normal">resolve_product</text>
+<text x="512.0" y="436.0" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">+ convert_to_base_unit</text>
+<rect x="798" y="390" width="176" height="76" rx="9" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.5"/>
+<text x="808.0" y="409.0" font-size="12.2" fill="#1e40af" text-anchor="start" font-weight="bold">POSTED 已入账</text>
+<text x="808.0" y="423.0" font-size="8.8" fill="#3b82f6" text-anchor="start" font-weight="normal">ledger 正向流水</text>
+<text x="808.0" y="436.0" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">普通 INSERT（禁 OR 策略）</text>
+<rect x="1094" y="390" width="176" height="76" rx="9" fill="#e2e8f0" stroke="#64748b" stroke-width="1.5"/>
+<rect x="1097.5" y="393.5" width="169" height="69" rx="7" fill="none" stroke="#64748b" stroke-width="0.9"/>
+<text x="1262.0" y="405.0" font-size="8" fill="#64748b" text-anchor="end" font-weight="normal">终态</text>
+<text x="1104.0" y="409.0" font-size="12.2" fill="#1e293b" text-anchor="start" font-weight="bold">REVERSED 已红冲</text>
+<text x="1104.0" y="423.0" font-size="8.8" fill="#64748b" text-anchor="start" font-weight="normal">is_reversal = 1</text>
+<text x="1104.0" y="436.0" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">原行不改 · 终态</text>
+<rect x="502" y="486" width="176" height="62" rx="9" fill="#fef2f2" stroke="#dc2626" stroke-width="1.5"/>
+<text x="512.0" y="505.0" font-size="12.2" fill="#991b1b" text-anchor="start" font-weight="bold">SKIPPED 已跳过</text>
+<text x="512.0" y="519.0" font-size="8.8" fill="#dc2626" text-anchor="start" font-weight="normal">skips.resolved = 0</text>
+<text x="512.0" y="532.0" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">reason: no_product…</text>
+<rect x="798" y="486" width="176" height="62" rx="9" fill="#ecfdf5" stroke="#21956c" stroke-width="1.5"/>
+<text x="808.0" y="505.0" font-size="12.2" fill="#14664d" text-anchor="start" font-weight="bold">RESOLVED 已修复</text>
+<text x="808.0" y="519.0" font-size="8.8" fill="#21956c" text-anchor="start" font-weight="normal">skips.resolved = 1</text>
+<text x="808.0" y="532.0" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">补建档 / 补归一 / 补换算</text>
+<path d="M382 428.0 L502 428.0" stroke="#21956c" stroke-width="1.7" fill="none" marker-end="url(#a-green)"/>
+<text x="442.0" y="421.0" font-size="9.4" fill="#21956c" text-anchor="middle" font-weight="bold">取行</text>
+<text x="442.0" y="439.0" font-size="8.4" fill="#64748b" text-anchor="middle" font-weight="normal">[按 sort_order]</text>
+<path d="M678 428.0 L798 428.0" stroke="#3b82f6" stroke-width="1.7" fill="none" marker-end="url(#a-blue)"/>
+<text x="738.0" y="421.0" font-size="9.4" fill="#3b82f6" text-anchor="middle" font-weight="bold">✅ 三关全过</text>
+<text x="738.0" y="439.0" font-size="8.4" fill="#64748b" text-anchor="middle" font-weight="normal">[SKU·数量·折算]</text>
+<path d="M974 428.0 L1094 428.0" stroke="#dc2626" stroke-width="1.7" fill="none" marker-end="url(#a-red)"/>
+<text x="1034.0" y="421.0" font-size="9.4" fill="#dc2626" text-anchor="middle" font-weight="bold">↩ 红冲</text>
+<text x="1034.0" y="439.0" font-size="8.4" fill="#64748b" text-anchor="middle" font-weight="normal">[写反向流水]</text>
+<path d="M816 390 L816 372 L956 372 L956 390" stroke="#94a3b8" stroke-width="1.3" fill="none" stroke-dasharray="4 3" marker-end="url(#a-gray)"/>
+<text x="886.0" y="367.0" font-size="8.4" fill="#64748b" text-anchor="middle" font-weight="normal">⟳ 重复点过账 → 幂等跳过（先查后写）</text>
+<path d="M580 466 L580 486" stroke="#dc2626" stroke-width="1.6" fill="none" marker-end="url(#a-red)"/>
+<text x="590.0" y="478.0" font-size="8.6" fill="#dc2626" text-anchor="start" font-weight="normal">❌ 记 skip + reason</text>
+<path d="M678 517.0 L798 517.0" stroke="#21956c" stroke-width="1.7" fill="none" marker-end="url(#a-green)"/>
+<text x="738.0" y="510.0" font-size="9.4" fill="#21956c" text-anchor="middle" font-weight="bold">修数据</text>
+<text x="738.0" y="528.0" font-size="8.4" fill="#64748b" text-anchor="middle" font-weight="normal">[resolved = 1]</text>
+<path d="M876 486 L876 466" stroke="#21956c" stroke-width="1.6" fill="none" marker-end="url(#a-green)"/>
+<text x="886.0" y="478.0" font-size="8.6" fill="#21956c" text-anchor="start" font-weight="normal">补过账</text>
+<rect x="1300" y="380" width="340" height="164" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.25"/>
+<text x="1308.0" y="426.7" font-size="9.1" fill="#475569" text-anchor="start" font-weight="bold">两类跳过 · 别混（§4.3）</text>
+<text x="1308.0" y="439.4" font-size="9.1" fill="#475569" text-anchor="start" font-weight="normal">✅ 可补：no_product / no_conversion /</text>
+<text x="1308.0" y="452.1" font-size="9.1" fill="#475569" text-anchor="start" font-weight="normal">    bad_base_unit / bad_qty（数据问题）</text>
+<text x="1308.0" y="464.8" font-size="9.1" fill="#475569" text-anchor="start" font-weight="normal">❌ 不可补：not_tracking</text>
+<text x="1308.0" y="477.5" font-size="9.1" fill="#475569" text-anchor="start" font-weight="normal">    实盘数已含这批货，补了会重复计入</text>
+<text x="1308.0" y="490.2" font-size="9.1" fill="#475569" text-anchor="start" font-weight="normal">再点一次「过账」= 补过账；已入账行走幂等</text>
+<text x="1308.0" y="502.9" font-size="9.1" fill="#475569" text-anchor="start" font-weight="normal">⚠️ R14：product 悬空 FK 阻塞「补建档」</text>
+<text x="206.0" y="552.0" font-size="9.2" fill="#64748b" text-anchor="start" font-weight="normal">写入契约：stock_ledger 一律普通 INSERT，禁用 OR REPLACE / OR IGNORE / ON CONFLICT（§3.3）</text>
+<rect x="24" y="572" width="1632" height="230" rx="12" fill="#f8fafc" stroke="#dbe3ec" stroke-width="1.3"/>
+<rect x="24" y="572" width="6" height="230" rx="3" fill="#8b5cf6"/>
+<circle cx="52" cy="596" r="12" fill="#8b5cf6"/>
+<text x="52.0" y="600.0" font-size="11" fill="#ffffff" text-anchor="middle" font-weight="bold">3</text>
+<text x="72.0" y="601.0" font-size="13" fill="#0f172a" text-anchor="start" font-weight="bold">跟踪状态机</text>
+<text x="32.0" y="622.0" font-size="9" fill="#64748b" text-anchor="start" font-weight="normal">product_stock</text>
+<text x="32.0" y="634.5" font-size="9" fill="#64748b" text-anchor="start" font-weight="normal">.is_tracking</text>
+<text x="32.0" y="647.0" font-size="9" fill="#64748b" text-anchor="start" font-weight="normal">（仓 × SKU）</text>
+<text x="32.0" y="790.0" font-size="8.3" fill="#94a3b8" text-anchor="start" font-weight="normal">状态 → 转换 → 状态</text>
+<rect x="220" y="630" width="330" height="96" rx="9" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="230.0" y="649.0" font-size="12.2" fill="#334155" text-anchor="start" font-weight="bold">未启用 · NOT_TRACKING</text>
+<text x="230.0" y="663.0" font-size="8.8" fill="#94a3b8" text-anchor="start" font-weight="normal">is_tracking = 0</text>
+<text x="230.0" y="676.0" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">对外显示 0 · 不参与缺货判断</text>
+<text x="230.0" y="688.6" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">这是「没算」，不是「真 0」</text>
+<circle cx="205" cy="650" r="5.5" fill="#334155"/>
+<path d="M211 650 L218 650" stroke="#334155" stroke-width="1.5" fill="none" marker-end="url(#a-gray)"/>
+<rect x="1060" y="630" width="330" height="96" rx="9" fill="#f5f3ff" stroke="#8b5cf6" stroke-width="1.5"/>
+<text x="1070.0" y="649.0" font-size="12.2" fill="#5b21b6" text-anchor="start" font-weight="bold">已启用 · TRACKING</text>
+<text x="1070.0" y="663.0" font-size="8.8" fill="#8b5cf6" text-anchor="start" font-weight="normal">is_tracking = 1</text>
+<text x="1070.0" y="676.0" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">对外 = quantity · 参与缺货判断</text>
+<text x="1070.0" y="688.6" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">tracking_started_at = now</text>
+<path d="M550 650 L1060 650" stroke="#8b5cf6" stroke-width="1.7" fill="none" marker-end="url(#a-purple)"/>
+<text x="805.0" y="643.0" font-size="10" fill="#8b5cf6" text-anchor="middle" font-weight="bold">盘点 / 归零（唯一入口）</text>
+<text x="805.0" y="661.0" font-size="8.6" fill="#64748b" text-anchor="middle" font-weight="normal">[写 adjust 对齐实际数]  is_tracking = 1</text>
+<path d="M550 706 L1060 706" stroke="#94a3b8" stroke-width="1.7" fill="none" marker-end="url(#a-gray)"/>
+<text x="805.0" y="699.0" font-size="10" fill="#94a3b8" text-anchor="middle" font-weight="bold">停用</text>
+<text x="805.0" y="717.0" font-size="8.6" fill="#64748b" text-anchor="middle" font-weight="normal">[这个数我不敢信] 置 0，流水全部保留</text>
+<path d="M550 742 L1010 742" stroke="#dc2626" stroke-width="1.6" fill="none" stroke-dasharray="5 4" marker-end="url(#a-red)"/>
+<circle cx="1030" cy="742" r="9" fill="#fef2f2" stroke="#dc2626" stroke-width="1.4"/>
+<text x="1030.0" y="745.4" font-size="11" fill="#dc2626" text-anchor="middle" font-weight="bold">✕</text>
+<text x="780.0" y="733.0" font-size="8.8" fill="#dc2626" text-anchor="middle" font-weight="bold">⛔ 只置 flag 直接启用 / 显示内部累计 → A8 禁止（唯一入口 = 盘点 / 归零）</text>
+<path d="M288 630 L288 608 L462 608 L462 630" stroke="#94a3b8" stroke-width="1.3" fill="none" stroke-dasharray="4 3" marker-end="url(#a-gray)"/>
+<text x="375.0" y="603.0" font-size="8.2" fill="#64748b" text-anchor="middle" font-weight="normal">⟳ 过账：流水照记·内部累计·对外 0（绝不自动启用）</text>
+<path d="M1128 630 L1128 608 L1302 608 L1302 630" stroke="#94a3b8" stroke-width="1.3" fill="none" stroke-dasharray="4 3" marker-end="url(#a-gray)"/>
+<text x="1215.0" y="603.0" font-size="8.2" fill="#64748b" text-anchor="middle" font-weight="normal">⟳ 过账 +quantity；冲销到 0 仍是 1（真 0）</text>
+<text x="220.0" y="772.0" font-size="9.5" fill="#5b21b6" text-anchor="start" font-weight="normal">⭐ 盘点填「当前实际数」，天然包含未启用期间已入的货 → 不需要补过账、不会重复计入（§3.2）</text>
+<text x="220.0" y="790.0" font-size="9.5" fill="#991b1b" text-anchor="start" font-weight="normal">停用期间的累计同样「不敢信」→ 重新启用只能再走 ④ 盘点 / 归零写 adjust，不提供快捷启用（A8）</text>
+<rect x="24" y="814" width="1632" height="196" rx="12" fill="#f8fafc" stroke="#dbe3ec" stroke-width="1.3"/>
+<rect x="24" y="814" width="6" height="196" rx="3" fill="#d97706"/>
+<circle cx="52" cy="838" r="12" fill="#d97706"/>
+<text x="52.0" y="842.0" font-size="11" fill="#ffffff" text-anchor="middle" font-weight="bold">4</text>
+<text x="72.0" y="843.0" font-size="13" fill="#0f172a" text-anchor="start" font-weight="bold">盘点单状态机</text>
+<text x="32.0" y="864.0" font-size="9" fill="#64748b" text-anchor="start" font-weight="normal">stock_counts.status</text>
+<text x="32.0" y="876.5" font-size="9" fill="#64748b" text-anchor="start" font-weight="normal">open / closed</text>
+<text x="32.0" y="998.0" font-size="8.3" fill="#94a3b8" text-anchor="start" font-weight="normal">状态 → 转换 → 状态</text>
+<rect x="206" y="866" width="176" height="74" rx="9" fill="#f1f5f9" stroke="#94a3b8" stroke-width="1.5"/>
+<text x="216.0" y="885.0" font-size="12.2" fill="#334155" text-anchor="start" font-weight="bold">OPEN · 建单</text>
+<text x="216.0" y="899.0" font-size="8.8" fill="#94a3b8" text-anchor="start" font-weight="normal">status = 'open'</text>
+<text x="216.0" y="912.0" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">as_of 冻结时点</text>
+<text x="216.0" y="924.6" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">book_quantity 快照</text>
+<circle cx="191" cy="886" r="5.5" fill="#334155"/>
+<path d="M197 886 L204 886" stroke="#334155" stroke-width="1.5" fill="none" marker-end="url(#a-gray)"/>
+<rect x="502" y="866" width="176" height="74" rx="9" fill="#ecfdf5" stroke="#21956c" stroke-width="1.5"/>
+<text x="512.0" y="885.0" font-size="12.2" fill="#14664d" text-anchor="start" font-weight="bold">录入中</text>
+<text x="512.0" y="899.0" font-size="8.8" fill="#21956c" text-anchor="start" font-weight="normal">actual_quantity</text>
+<text x="512.0" y="912.0" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">PC 粘贴 / 导出表</text>
+<text x="512.0" y="924.6" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">/m/stock-count 现场录</text>
+<rect x="798" y="866" width="176" height="74" rx="9" fill="#fffbeb" stroke="#d97706" stroke-width="1.5"/>
+<text x="808.0" y="885.0" font-size="12.2" fill="#92400e" text-anchor="start" font-weight="bold">提交闸门</text>
+<text x="808.0" y="899.0" font-size="8.8" fill="#d97706" text-anchor="start" font-weight="normal">POST .../submit</text>
+<text x="808.0" y="912.0" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">基准 + 期间变动</text>
+<text x="808.0" y="924.6" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">逐笔人工确认</text>
+<rect x="1094" y="866" width="176" height="74" rx="9" fill="#e2e8f0" stroke="#64748b" stroke-width="1.5"/>
+<rect x="1097.5" y="869.5" width="169" height="67" rx="7" fill="none" stroke="#64748b" stroke-width="0.9"/>
+<text x="1262.0" y="881.0" font-size="8" fill="#64748b" text-anchor="end" font-weight="normal">终态</text>
+<text x="1104.0" y="885.0" font-size="12.2" fill="#1e293b" text-anchor="start" font-weight="bold">CLOSED · 已提交</text>
+<text x="1104.0" y="899.0" font-size="8.8" fill="#64748b" text-anchor="start" font-weight="normal">status = 'closed'</text>
+<text x="1104.0" y="912.0" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">delta≠0 写 adjust</text>
+<text x="1104.0" y="924.6" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">is_tracking = 1</text>
+<path d="M382 903.0 L502 903.0" stroke="#21956c" stroke-width="1.7" fill="none" marker-end="url(#a-green)"/>
+<text x="442.0" y="896.0" font-size="9.4" fill="#21956c" text-anchor="middle" font-weight="bold">建单</text>
+<text x="442.0" y="914.0" font-size="8.4" fill="#64748b" text-anchor="middle" font-weight="normal">[勾 SKU + as_of]</text>
+<path d="M678 903.0 L798 903.0" stroke="#d97706" stroke-width="1.7" fill="none" marker-end="url(#a-amber)"/>
+<text x="738.0" y="896.0" font-size="9.4" fill="#d97706" text-anchor="middle" font-weight="bold">录实盘数</text>
+<text x="738.0" y="914.0" font-size="8.4" fill="#64748b" text-anchor="middle" font-weight="normal">[NULL = 待录]</text>
+<path d="M974 903.0 L1094 903.0" stroke="#8b5cf6" stroke-width="1.7" fill="none" marker-end="url(#a-purple)"/>
+<text x="1034.0" y="896.0" font-size="9.4" fill="#8b5cf6" text-anchor="middle" font-weight="bold">提交</text>
+<text x="1034.0" y="914.0" font-size="8.4" fill="#64748b" text-anchor="middle" font-weight="normal">[delta 计算]</text>
+<rect x="1300" y="856" width="340" height="118" rx="8" fill="#fffbeb" stroke="#d97706" stroke-width="1.25"/>
+<text x="1308.0" y="892.4" font-size="9.1" fill="#92400e" text-anchor="start" font-weight="bold">A5 · 时点公式（顺序无关）</text>
+<text x="1308.0" y="905.1" font-size="9.1" fill="#475569" text-anchor="start" font-weight="normal">基准余额 = SUM(ledger WHERE occurred_at ≤ as_of)</text>
+<text x="1308.0" y="917.8" font-size="9.1" fill="#475569" text-anchor="start" font-weight="normal">期间变动 = SUM(ledger WHERE occurred_at &gt; as_of)</text>
+<text x="1308.0" y="930.5" font-size="9.1" fill="#475569" text-anchor="start" font-weight="normal">delta = 实盘 − 基准 − 期间变动</text>
+<text x="1308.0" y="943.1" font-size="9.1" fill="#475569" text-anchor="start" font-weight="normal">先数货后入库 / 先入库后数货 → 结果一致</text>
+<text x="206.0" y="984.0" font-size="9.3" fill="#64748b" text-anchor="start" font-weight="normal">重复提交 → 409  ·  草稿保护：只有 submit 才写库存流水  ·  open 期间可选简案：禁止对该范围 SKU 过账</text>
+<rect x="24" y="1022" width="1632" height="170" rx="12" fill="#f8fafc" stroke="#dbe3ec" stroke-width="1.3"/>
+<rect x="24" y="1022" width="6" height="170" rx="3" fill="#3b82f6"/>
+<circle cx="52" cy="1046" r="12" fill="#3b82f6"/>
+<text x="52.0" y="1050.0" font-size="11" fill="#ffffff" text-anchor="middle" font-weight="bold">5</text>
+<text x="72.0" y="1051.0" font-size="13" fill="#0f172a" text-anchor="start" font-weight="bold">统一写入层</text>
+<text x="32.0" y="1072.0" font-size="9" fill="#64748b" text-anchor="start" font-weight="normal">所有状态转换共用</text>
+<text x="32.0" y="1084.5" font-size="9" fill="#64748b" text-anchor="start" font-weight="normal">的事务出口 · 不变量</text>
+<text x="32.0" y="1180.0" font-size="8.3" fill="#94a3b8" text-anchor="start" font-weight="normal">状态 → 转换 → 状态</text>
+<rect x="206" y="1074" width="344" height="70" rx="8" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.3"/>
+<text x="216.0" y="1093.0" font-size="11" fill="#1e40af" text-anchor="start" font-weight="bold">BEGIN IMMEDIATE · 单一连接</text>
+<text x="216.0" y="1108.0" font-size="9" fill="#475569" text-anchor="start" font-weight="normal">模型层不得自行 commit / close（A2）</text>
+<text x="216.0" y="1123.0" font-size="9" fill="#475569" text-anchor="start" font-weight="normal">中途异常 → 4 张表全回滚</text>
+<rect x="574" y="1074" width="344" height="70" rx="8" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.3"/>
+<text x="584.0" y="1093.0" font-size="11" fill="#1e40af" text-anchor="start" font-weight="bold">4 表原子写</text>
+<text x="584.0" y="1108.0" font-size="9" fill="#475569" text-anchor="start" font-weight="normal">postings(1) + ledger(N 普通 INSERT)</text>
+<text x="584.0" y="1123.0" font-size="9" fill="#475569" text-anchor="start" font-weight="normal">product_stock(原子 +?) + skips(M)</text>
+<rect x="942" y="1074" width="344" height="70" rx="8" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.3"/>
+<text x="952.0" y="1093.0" font-size="11" fill="#1e40af" text-anchor="start" font-weight="bold">ledger 只追加（A3）</text>
+<text x="952.0" y="1108.0" font-size="9" fill="#475569" text-anchor="start" font-weight="normal">3 条守卫触发器禁 UPDATE/DELETE/REPLACE</text>
+<text x="952.0" y="1123.0" font-size="9" fill="#475569" text-anchor="start" font-weight="normal">触发器只做守卫，不承载业务计算</text>
+<rect x="1310" y="1074" width="344" height="70" rx="8" fill="#ecfdf5" stroke="#21956c" stroke-width="1.3"/>
+<text x="1320.0" y="1093.0" font-size="11" fill="#14664d" text-anchor="start" font-weight="bold">账可验证（A1 / A4 / A7）</text>
+<text x="1320.0" y="1108.0" font-size="9" fill="#475569" text-anchor="start" font-weight="normal">balance_after 链 + occurred_at = 订单 date</text>
+<text x="1320.0" y="1123.0" font-size="9" fill="#475569" text-anchor="start" font-weight="normal">abs(qty − SUM(ledger)) &lt; 1e-6</text>
+<text x="206.0" y="1170.0" font-size="9.3" fill="#64748b" text-anchor="start" font-weight="normal">verify_stock_balance.py 每阶段收尾必跑  ·  AuditLog.log() 自动注入 operator_id  ·  归零强制填 memo 原因  ·  stock_schema_check.py 扫触发器 SQL 白名单</text>
+<line x1="24" y1="1202" x2="1656" y2="1202" stroke="#e2e8f0" stroke-width="1.5"/>
+<text x="28.0" y="1224.0" font-size="12.5" fill="#0f172a" text-anchor="start" font-weight="bold">V1 边界 / V2 预留</text>
+<rect x="28" y="1234" width="800" height="34" rx="8" fill="#ecfdf5" stroke="#21956c" stroke-width="1.25"/>
+<text x="36.0" y="1253.9" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">✅ V1：入库过账(+)、红冲、盘点、归零、停用/重新启用、只读库存页、对账、审计留痕</text>
+<rect x="28" y="1272" width="800" height="34" rx="8" fill="#fef2f2" stroke="#dc2626" stroke-width="1.25"/>
+<text x="36.0" y="1291.9" font-size="9.4" fill="#475569" text-anchor="start" font-weight="normal">⛔ V1 不做：出货/装柜扣减、仓间调拨、金额成本账、allocated/available、批次效期、收发存汇总</text>
+<rect x="846" y="1234" width="810" height="72" rx="8" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.25"/>
+<text x="854.0" y="1260.0" font-size="9.2" fill="#475569" text-anchor="start" font-weight="normal">┄ V2（虚线）：出货 / 装柜扣减 = 同构状态机、符号相反，写 outbound / loading 流水；</text>
+<text x="854.0" y="1272.8" font-size="9.2" fill="#475569" text-anchor="start" font-weight="normal">扣减后 quantity 变负标红提示。调拨需成对流水 + pair_id，不是加个 biz_type 就行。</text>
+<text x="854.0" y="1285.6" font-size="9.2" fill="#475569" text-anchor="start" font-weight="normal">唯一口径：多仓过账方案 §3.9（v3.1）｜落地：开发计划阶段 1.5 / 3 / 5 / 7｜本图是设计态，非已实现</text>
+</svg></div>
+<div class="tip">读图顺序：① 单据状态机（is_locked × postings.status）→ ② 明细行（跳过 / 幂等 / 红冲）→ ③ 跟踪状态机（is_tracking，唯一启用入口）→ ④ 盘点单（open / closed）→ ⑤ 所有转换共用的事务出口。<br>
+箭头上方是<b>事件</b>，下方是<b>[守卫] / 动作</b>；红虚线 ✕ 表示被禁止的转换；⟳ 是自转换（状态不变但流水仍写）。口径以 <code>docs/superpowers/plans/2026-11-15-库存管理-多仓过账.md</code> §3.9（v3.1）为唯一来源，本图为设计态，不表示已实现。</div>
+<script>
+function dl(){const s=document.querySelector('#c svg').outerHTML;const b=new Blob(['<?xml version="1.0" encoding="UTF-8"?>\n'+s],{type:'image/svg+xml;charset=utf-8'});
+const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='库存状态机流转图.svg';a.click();URL.revokeObjectURL(a.href);}
+</script>
+</body></html>

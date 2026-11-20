@@ -1,0 +1,506 @@
+{% extends "base.html" %}
+{% block title %}归零 · 丰源工作台{% endblock %}
+{% block head %}
+<style>
+.stkz-page { max-width: 1400px; margin: 0 auto; padding: 1rem 0.75rem 6rem; }
+.stkz-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; margin-bottom: 0.9rem; flex-wrap: wrap; }
+.stkz-head h1 { font-size: 1.4rem; margin: 0; color: #2d3436; }
+.stkz-head .subtitle { color: #636e72; font-size: 0.9rem; margin: 0.25rem 0 0; }
+.stkz-head .subtitle b { color: #14664d; }
+.stkz-wh-tag {
+    display: inline-block; padding: 0.45rem 0.9rem; border-radius: 999px;
+    background: #e8f5ee; color: #14664d; font-weight: 700; font-size: 0.95rem;
+    border: 1px solid #c9e7d8;
+}
+.stkz-wh-form { display: flex; gap: 0.4rem; align-items: center; }
+.stkz-wh-form select {
+    border: 1px solid #d6dee0; border-radius: 8px; padding: 0.4rem 0.5rem;
+    font-size: 0.9rem; background: #fff;
+}
+
+.stkz-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 0.6rem; margin-bottom: 0.9rem; }
+.stkz-stat { background: #fff; border-radius: 12px; padding: 0.7rem 0.9rem; box-shadow: 0 2px 8px rgba(0,0,0,0.06); }
+.stkz-stat .num { font-size: 1.45rem; font-weight: 700; color: #2d3436; line-height: 1.2; }
+.stkz-stat .label { font-size: 0.78rem; color: #868e96; margin-top: 0.15rem; }
+.stkz-stat.ok .num { color: #14664d; }
+.stkz-stat.off .num { color: #868e96; }
+.stkz-stats-note { font-size: 0.8rem; color: #868e96; margin: -0.4rem 0 0.8rem; }
+.stkz-stats-note a { color: #14664d; text-decoration: none; }
+.stkz-stats-note a:hover { text-decoration: underline; }
+
+.stkz-note {
+    background: #e8f5ee; border: 1px solid #c9e7d8; color: #14664d;
+    border-radius: 10px; padding: 0.55rem 0.8rem; margin-bottom: 0.7rem; font-size: 0.86rem;
+}
+.stkz-note a { color: #14664d; font-weight: 700; text-decoration: underline; }
+
+.stkz-error {
+    background: #fdecea; color: #c0392b; border: 1px solid #f0c9c6;
+    border-radius: 10px; padding: 0.7rem 0.9rem; margin-bottom: 0.9rem; font-size: 0.9rem;
+}
+
+.stkz-body { display: flex; gap: 0.8rem; align-items: flex-start; }
+@media (max-width: 900px) { .stkz-body { flex-direction: column; } }
+
+.stkz-side {
+    flex: 0 0 210px; background: #fff; border-radius: 12px; padding: 0.6rem 0.75rem 0.8rem;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.06); max-height: 70vh; overflow: auto;
+}
+.stkz-side-title { font-size: 0.78rem; color: #868e96; font-weight: 700; letter-spacing: 0.5px; margin-bottom: 0.4rem; }
+.stkz-tree { list-style: none; margin: 0; padding: 0; font-size: 0.88rem; }
+.stkz-tree ul { list-style: none; margin: 0; padding-left: 0.7rem; border-left: 1px dashed #e4e8ec; }
+.stkz-tree li { margin: 0.1rem 0; }
+.stkz-tree a {
+    display: block; padding: 0.22rem 0.4rem; border-radius: 6px;
+    color: #2d3436; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.stkz-tree a:hover { background: #f1f8f4; color: #14664d; }
+.stkz-tree a.active { background: #14664d; color: #fff; font-weight: 600; }
+
+.stkz-main { flex: 1 1 auto; min-width: 0; }
+.stkz-toolbar { display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.6rem; }
+.stkz-search { display: flex; gap: 0.4rem; flex: 1 1 260px; }
+.stkz-search input[type="text"] {
+    flex: 1 1 auto; min-width: 140px; box-sizing: border-box;
+    border: 1px solid #d6dee0; border-radius: 8px; padding: 0.45rem 0.6rem; font-size: 0.9rem;
+}
+.stkz-filters { display: flex; gap: 0.3rem; }
+.stkz-filters a {
+    font-size: 0.82rem; padding: 0.35rem 0.65rem; border-radius: 999px;
+    background: #fff; border: 1px solid #d6dee0; color: #2d3436; text-decoration: none;
+}
+.stkz-filters a.active { background: #14664d; border-color: #14664d; color: #fff; font-weight: 600; }
+.stkz-btn {
+    font-size: 0.85rem; padding: 0.4rem 0.8rem; border-radius: 8px;
+    background: #fff; border: 1px solid #d6dee0; color: #2d3436; text-decoration: none; cursor: pointer;
+    display: inline-block;
+}
+.stkz-btn:hover { background: #f1f8f4; color: #14664d; border-color: #c9e7d8; }
+.stkz-btn.danger { background: #c0392b; border-color: #c0392b; color: #fff; font-weight: 700; }
+.stkz-btn.danger:hover { background: #a93226; color: #fff; }
+.stkz-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+
+.stkz-card { background: #fff; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); overflow: hidden; }
+.stkz-card table { width: 100%; border-collapse: collapse; }
+.stkz-card th, .stkz-card td { text-align: left; padding: 0.5rem 0.6rem; border-bottom: 1px solid #f1f3f5; font-size: 0.86rem; }
+.stkz-card th { background: #f8f9fa; font-weight: 600; color: #636e72; font-size: 0.74rem; letter-spacing: 0.4px; white-space: nowrap; }
+.stkz-card td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.stkz-card td.qty { font-weight: 700; color: #14664d; }
+.stkz-card td.qty.zero { color: #b2bec3; font-weight: 600; }
+.stkz-card td.pick { width: 34px; text-align: center; }
+.stkz-card tbody tr:hover { background: #f8fbf9; }
+.stkz-card tbody tr.picked { background: #f1f8f4; }
+.stkz-badge { display: inline-block; padding: 0.12rem 0.55rem; border-radius: 999px; font-size: 0.74rem; font-weight: 600; white-space: nowrap; }
+.stkz-badge.on { background: #dbf6e6; color: #146745; }
+.stkz-badge.off { background: #f1f3f5; color: #868e96; }
+.stkz-muted { color: #b2bec3; font-size: 0.8rem; }
+.stkz-empty { text-align: center; color: #868e96; padding: 2.5rem 1rem; }
+.stkz-pager { display: flex; gap: 0.3rem; align-items: center; justify-content: center; margin-top: 0.7rem; font-size: 0.85rem; }
+.stkz-pager a, .stkz-pager span {
+    padding: 0.28rem 0.6rem; border-radius: 6px; border: 1px solid #d6dee0;
+    background: #fff; color: #2d3436; text-decoration: none;
+}
+.stkz-pager a:hover { background: #f1f8f4; color: #14664d; }
+.stkz-pager .cur { background: #14664d; border-color: #14664d; color: #fff; font-weight: 600; }
+.stkz-pager .gap { border: 0; background: transparent; }
+
+/* 底部固定操作条 */
+.stkz-bar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 60;
+    background: #fff; border-top: 1px solid #e4e8ec; box-shadow: 0 -3px 14px rgba(0,0,0,0.07);
+    padding: 0.65rem 1rem; display: flex; gap: 0.8rem; align-items: center; flex-wrap: wrap;
+}
+.stkz-bar .count { font-size: 0.9rem; color: #2d3436; }
+.stkz-bar .count b { color: #14664d; font-size: 1.05rem; }
+.stkz-bar .spacer { flex: 1 1 auto; }
+.stkz-bar .hint { font-size: 0.78rem; color: #868e96; }
+
+/* 确认弹框 */
+.stkz-modal { position: fixed; inset: 0; background: rgba(20,30,26,0.45); display: none; z-index: 90; overflow: auto; padding: 2rem 1rem; }
+.stkz-modal.open { display: flex; align-items: flex-start; justify-content: center; }
+.stkz-modal-box { background: #fff; border-radius: 14px; width: 100%; max-width: 760px; box-shadow: 0 12px 40px rgba(0,0,0,0.22); }
+.stkz-modal-head { padding: 0.9rem 1.1rem; border-bottom: 1px solid #f1f3f5; display: flex; justify-content: space-between; align-items: center; }
+.stkz-modal-head h3 { margin: 0; font-size: 1.02rem; color: #2d3436; }
+.stkz-modal-head .x { border: 0; background: transparent; font-size: 1.3rem; cursor: pointer; color: #868e96; line-height: 1; }
+.stkz-modal-body { padding: 1rem 1.1rem; max-height: 70vh; overflow: auto; }
+.stkz-modal-foot { padding: 0.8rem 1.1rem; border-top: 1px solid #f1f3f5; display: flex; justify-content: flex-end; gap: 0.5rem; }
+.stkz-field { margin-bottom: 0.85rem; }
+.stkz-field label { display: block; font-size: 0.82rem; color: #636e72; font-weight: 600; margin-bottom: 0.3rem; }
+.stkz-field input[type="text"] {
+    width: 100%; box-sizing: border-box; border: 1px solid #d6dee0; border-radius: 8px;
+    padding: 0.45rem 0.6rem; font-size: 0.9rem; font-family: inherit;
+}
+.stkz-field .hint { font-size: 0.78rem; color: #868e96; margin-top: 0.25rem; }
+.stkz-field .hint.warn { color: #b8860b; }
+.stkz-list { max-height: 260px; overflow: auto; border: 1px solid #e4e8ec; border-radius: 8px; }
+.stkz-list table { width: 100%; border-collapse: collapse; }
+.stkz-list th, .stkz-list td { padding: 0.3rem 0.5rem; border-bottom: 1px solid #f1f3f5; font-size: 0.8rem; text-align: left; }
+.stkz-list th { background: #f8f9fa; color: #636e72; font-weight: 600; font-size: 0.74rem; }
+.stkz-list td.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* 页内二次确认(不用原生 confirm —— 原生弹框会卡住渲染进程) */
+.stkz-warn {
+    background: #fdecea; color: #c0392b; border: 1px solid #f0c9c6; border-radius: 10px;
+    padding: 0.6rem 0.8rem; margin-bottom: 0.8rem; font-size: 0.86rem; line-height: 1.5;
+}
+
+.stkz-toast { position: fixed; left: 50%; transform: translateX(-50%); top: 1.1rem; z-index: 120; display: none; padding: 0.6rem 1.1rem; border-radius: 999px; font-size: 0.88rem; font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,0.16); }
+.stkz-toast.ok { display: block; background: #dbf6e6; color: #146745; }
+.stkz-toast.err { display: block; background: #fdecea; color: #c0392b; }
+</style>
+{% endblock %}
+
+{% macro render_tree(nodes) %}
+  {% for n in nodes %}
+  <li>
+    <a href="/stock-zero?{{ qs(ids='', category_id=n.id, page=1) }}"
+       class="{{ 'active' if category_id and category_id == n.id|string else '' }}"
+       title="{{ n.category_name }}">{{ n.category_name }}</a>
+    {% if n.children %}<ul>{{ render_tree(n.children) }}</ul>{% endif %}
+  </li>
+  {% endfor %}
+{% endmacro %}
+
+{% block content %}
+<div class="stkz-page">
+  <div class="stkz-head">
+    <div>
+      <h1>⭕ 归零</h1>
+      <p class="subtitle">
+        把商品的库存余额<b>直接清成 0</b>,并置为「<b>已启用</b>」——
+        也就是「货确实在,但就是 0 支」的<b>真 0</b>(区别于「未启用」)。
+        归零会写一条 <b>adjust 流水</b>,事后查得到;并且<b>必须填原因</b>。
+      </p>
+    </div>
+    <div>
+      {% if warehouses_count <= 1 %}
+        <span class="stkz-wh-tag">🏭 {{ warehouse.name if warehouse else '—' }}</span>
+      {% else %}
+        <form method="get" class="stkz-wh-form" onsubmit="return true;">
+          <input type="hidden" name="q" value="{{ q }}">
+          <input type="hidden" name="category_id" value="{{ category_id }}">
+          <input type="hidden" name="only_tracking" value="{{ '' if only_tracking is none else ('1' if only_tracking else '0') }}">
+          <select name="warehouse_id" onchange="this.form.submit()">
+            {% for w in warehouses %}
+            <option value="{{ w.id }}" {{ 'selected' if warehouse and w.id == warehouse.id else '' }}>{{ w.name }}</option>
+            {% endfor %}
+          </select>
+        </form>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="stkz-stats">
+    <div class="stkz-stat"><div class="num">{{ stats.total }}</div><div class="label">当前筛选 SKU</div></div>
+    <div class="stkz-stat ok"><div class="num">{{ stats.tracking }}</div><div class="label">已启用</div></div>
+    <div class="stkz-stat off"><div class="num">{{ stats.untracked }}</div><div class="label">未启用</div></div>
+    <div class="stkz-stat"><div class="num">{{ stats_all.total }}</div><div class="label">全仓 SKU</div></div>
+  </div>
+
+  {% if error %}<div class="stkz-error">⚠️ {{ error }}</div>{% endif %}
+
+  <div class="stkz-body">
+    <aside class="stkz-side">
+      <div class="stkz-side-title">分类</div>
+      <ul class="stkz-tree">
+        <li><a href="/stock-zero?{{ qs(ids='', category_id='', page=1) }}" class="{{ 'active' if not category_id else '' }}">全部</a></li>
+        {{ render_tree(category_tree) }}
+      </ul>
+    </aside>
+
+    <section class="stkz-main">
+      <div class="stkz-toolbar">
+        <form method="get" class="stkz-search">
+          <input type="hidden" name="warehouse_id" value="{{ warehouse.id if warehouse else '' }}">
+          <input type="hidden" name="category_id" value="{{ category_id }}">
+          <input type="hidden" name="only_tracking" value="{{ '' if only_tracking is none else ('1' if only_tracking else '0') }}">
+          <input type="text" name="q" value="{{ q }}" placeholder="搜编号 / 品名 / 规格">
+          <button class="stkz-btn" type="submit">搜索</button>
+        </form>
+        <div class="stkz-filters">
+          <a href="/stock-zero?{{ qs(ids='', only_tracking='', page=1) }}" class="{{ 'active' if only_tracking is none else '' }}">全部</a>
+          <a href="/stock-zero?{{ qs(ids='', only_tracking='1', page=1) }}" class="{{ 'active' if only_tracking else '' }}">仅看已启用</a>
+          <a href="/stock-zero?{{ qs(ids='', only_tracking='0', page=1) }}" class="{{ 'active' if only_tracking is false else '' }}">仅看未启用</a>
+        </div>
+        <a class="stkz-btn" href="/stock?{{ qs(ids='', only_tracking='', q='', category_id='', page=1) }}">📦 去库存页</a>
+      </div>
+
+      {% if preselected %}
+      <div class="stkz-note">
+        📌 从库存页带过来 <b>{{ preselected | length }}</b> 个商品,已<b>全部勾选</b>并锁定在下面
+        —— 想改范围?<a href="/stock-zero?{{ qs(ids='', only_tracking='', page=1) }}">看全部商品</a>
+      </div>
+      {% endif %}
+
+      <div class="stkz-card">
+        <table>
+          <thead>
+            <tr>
+              <th class="pick"><input type="checkbox" id="pickAll" title="全选本页"></th>
+              <th>编号</th>
+              <th>品名</th>
+              <th>规格</th>
+              <th>单位</th>
+              <th style="text-align:right;">当前仓库存</th>
+              <th>状态</th>
+            </tr>
+          </thead>
+          <tbody>
+          {% if rows %}
+            {% for r in rows %}
+            <tr class="stkz-row" data-pid="{{ r.product_id }}"
+                data-code="{{ r.product_code }}"
+                data-name="{{ r.product_name }}"
+                data-spec="{{ r.specification or '' }}"
+                data-unit="{{ r.base_unit or '' }}"
+                data-qty="{{ r.display_quantity }}"
+                data-internal="{{ r.internal_total }}">
+              <td class="pick"><input type="checkbox" class="pickBox" value="{{ r.product_id }}"></td>
+              <td>{{ r.product_code }}</td>
+              <td>{{ r.product_name }}</td>
+              <td>{{ r.specification or '' }}</td>
+              <td>{{ r.base_unit or '' }}</td>
+              <td class="num qty {{ 'zero' if not r.display_quantity else '' }}">
+                {{ r.display_quantity }}{{ ' ' ~ r.base_unit if r.base_unit else '' }}
+              </td>
+              <td>
+                {% if r.is_tracking %}
+                  <span class="stkz-badge on">已启用</span>
+                {% else %}
+                  <span class="stkz-badge off">未启用</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          {% else %}
+            <tr><td colspan="7" class="stkz-empty">
+              {% if q %}没有匹配「{{ q }}」的商品{% else %}没有匹配当前筛选条件的商品{% endif %}
+            </td></tr>
+          {% endif %}
+          </tbody>
+        </table>
+      </div>
+
+      {% if pages > 1 %}
+      <div class="stkz-pager">
+        {% if page > 1 %}<a href="/stock-zero?{{ qs(page=page-1) }}">‹ 上一页</a>{% endif %}
+        {% for p in range(1, pages + 1) %}
+          {% if p == page %}
+            <span class="cur">{{ p }}</span>
+          {% elif p <= 2 or p > pages - 2 or (p >= page - 2 and p <= page + 2) %}
+            <a href="/stock-zero?{{ qs(page=p) }}">{{ p }}</a>
+          {% elif p == 3 or p == pages - 2 %}
+            <span class="gap">…</span>
+          {% endif %}
+        {% endfor %}
+        {% if page < pages %}<a href="/stock-zero?{{ qs(page=page+1) }}">下一页 ›</a>{% endif %}
+        <span class="stkz-muted">共 {{ total }} 条 / {{ pages }} 页</span>
+      </div>
+      {% else %}
+        <div class="stkz-pager"><span class="stkz-muted">共 {{ total }} 条</span></div>
+      {% endif %}
+    </section>
+  </div>
+</div>
+
+<!-- 底部固定操作条 -->
+<div class="stkz-bar">
+  <span class="count">已选 <b id="selCount">0</b> 个商品</span>
+  <span class="hint">归零会写 adjust 流水 · 必须填原因 · 不可撤销</span>
+  <span class="spacer"></span>
+  <a class="stkz-btn" href="/stock-count">📋 改用盘点</a>
+  <button class="stkz-btn danger" id="zeroBtn" disabled onclick="openZeroModal()">⭕ 归零所选</button>
+</div>
+
+<!-- 归零确认弹框 -->
+<div class="stkz-modal" id="zeroModal">
+  <div class="stkz-modal-box">
+    <div class="stkz-modal-head">
+      <h3>⭕ 确认归零</h3>
+      <button class="x" onclick="closeZeroModal()">×</button>
+    </div>
+    <div class="stkz-modal-body">
+      <div class="stkz-warn" id="zeroWarn" style="display:none;"></div>
+      <div class="stkz-field">
+        <label>归零原因（必填，会写进每条流水的备注）</label>
+        <input type="text" id="zeroReason" placeholder="例：这批货清仓了 / 11 月底盘点修正">
+        <div class="hint warn">⚠️ 原因不填不能提交 —— 事后查账要能看懂这批货为什么没了。</div>
+      </div>
+      <div class="stkz-field">
+        <label>受影响的商品（<b id="modalCount">0</b> 个）</label>
+        <div class="stkz-list">
+          <table>
+            <thead><tr><th>编号</th><th>品名</th><th>规格</th><th style="text-align:right;">当前库存</th></tr></thead>
+            <tbody id="modalBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="stkz-modal-foot">
+      <button class="stkz-btn" onclick="closeZeroModal()">取消</button>
+      <button class="stkz-btn danger" id="modalBtn" onclick="doZero()">确认归零</button>
+    </div>
+  </div>
+</div>
+
+<div class="stkz-toast" id="toast"></div>
+
+<script>
+(function () {
+  var WH = {{ (warehouse.id if warehouse else 1) | tojson }};
+  var PRESELECT = {{ preselected | tojson }};
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function toast(msg, ok) {
+    var t = document.getElementById('toast');
+    t.textContent = msg;
+    t.className = 'stkz-toast ' + (ok ? 'ok' : 'err');
+    setTimeout(function () { t.className = 'stkz-toast'; }, 3200);
+  }
+
+  function rows() {
+    return Array.prototype.slice.call(document.querySelectorAll('tr.stkz-row'));
+  }
+
+  function selectedRows() {
+    return rows().filter(function (tr) {
+      var b = tr.querySelector('.pickBox');
+      return b && b.checked;
+    });
+  }
+
+  function refreshCount() {
+    var n = selectedRows().length;
+    document.getElementById('selCount').textContent = n;
+    document.getElementById('zeroBtn').disabled = (n === 0);
+    rows().forEach(function (tr) {
+      var b = tr.querySelector('.pickBox');
+      tr.classList.toggle('picked', !!(b && b.checked));
+    });
+    var all = document.getElementById('pickAll');
+    if (all) {
+      var boxes = rows().map(function (tr) { return tr.querySelector('.pickBox'); })
+                       .filter(function (b) { return b; });
+      var checked = boxes.filter(function (b) { return b.checked; }).length;
+      all.checked = boxes.length > 0 && checked === boxes.length;
+      all.indeterminate = checked > 0 && checked < boxes.length;
+    }
+  }
+
+  // 行内勾选
+  document.querySelectorAll('.pickBox').forEach(function (b) {
+    b.addEventListener('change', refreshCount);
+  });
+
+  // 从库存页带过来的预选 id
+  if (PRESELECT && PRESELECT.length) {
+    var set = {};
+    PRESELECT.forEach(function (v) { set[String(v)] = true; });
+    document.querySelectorAll('.pickBox').forEach(function (b) {
+      if (set[String(b.value)]) { b.checked = true; }
+    });
+  }
+
+  // 表头全选
+  var pickAll = document.getElementById('pickAll');
+  if (pickAll) {
+    pickAll.addEventListener('change', function () {
+      rows().forEach(function (tr) {
+        var b = tr.querySelector('.pickBox');
+        if (b) { b.checked = pickAll.checked; }
+      });
+      refreshCount();
+    });
+  }
+
+  refreshCount();
+
+  // ── 弹框 ──
+  var armed = false;
+  function resetArm() {
+    armed = false;
+    var w = document.getElementById('zeroWarn');
+    w.style.display = 'none';
+    w.innerHTML = '';
+    var btn = document.getElementById('modalBtn');
+    btn.textContent = '确认归零';
+    btn.disabled = false;
+  }
+
+  window.openZeroModal = function () {
+    resetArm();
+    var sel = selectedRows();
+    if (!sel.length) { toast('先勾要归零的商品', false); return; }
+    var html = '';
+    sel.forEach(function (tr) {
+      var qty = tr.getAttribute('data-qty');
+      var unit = tr.getAttribute('data-unit');
+      html += '<tr><td>' + esc(tr.getAttribute('data-code')) + '</td>'
+        + '<td>' + esc(tr.getAttribute('data-name')) + '</td>'
+        + '<td>' + esc(tr.getAttribute('data-spec')) + '</td>'
+        + '<td class="num">' + esc(qty) + (unit ? (' ' + esc(unit)) : '') + '</td></tr>';
+    });
+    document.getElementById('modalBody').innerHTML = html;
+    document.getElementById('modalCount').textContent = sel.length;
+    document.getElementById('zeroModal').classList.add('open');
+  };
+
+  window.closeZeroModal = function () {
+    document.getElementById('zeroModal').classList.remove('open');
+    resetArm();
+  };
+
+  window.doZero = function () {
+    var sel = selectedRows();
+    if (!sel.length) { toast('先勾要归零的商品', false); return; }
+    var reason = (document.getElementById('zeroReason').value || '').trim();
+    if (!reason) {
+      toast('归零必须填原因', false);
+      document.getElementById('zeroReason').focus();
+      return;
+    }
+    var btn = document.getElementById('modalBtn');
+    // ── 页内二次确认:第一次点进确认态,第二次点才真提交 ──
+    if (!armed) {
+      armed = true;
+      var w = document.getElementById('zeroWarn');
+      w.innerHTML = '⚠️ <b>这会把 ' + sel.length + ' 个商品的库存清零</b>,'
+        + '并写 <b>' + sel.length + '</b> 条 adjust 流水。归零后不可撤销。';
+      w.style.display = 'block';
+      btn.textContent = '⚠ 确定归零';
+      return;
+    }
+    var ids = sel.map(function (tr) { return parseInt(tr.getAttribute('data-pid'), 10); });
+    btn.disabled = true;
+    btn.textContent = '归零中…';
+    fetch('/api/v1/stock/zero', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ warehouse_id: WH, product_ids: ids, reason: reason })
+    })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (res) {
+        if (!res.ok || !res.d || !res.d.success) {
+          toast((res.d && res.d.error) || '归零失败', false);
+          btn.disabled = false;
+          btn.textContent = '⚠ 确定归零';
+          return;
+        }
+        closeZeroModal();
+        toast(res.d.message || '已归零', true);
+        setTimeout(function () { location.reload(); }, 900);
+      })
+      .catch(function (e) {
+        toast('归零失败：' + e.message, false);
+        btn.disabled = false;
+        btn.textContent = '⚠ 确定归零';
+      });
+  };
+})();
+</script>
+{% endblock %}

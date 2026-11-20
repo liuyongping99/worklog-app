@@ -140,6 +140,8 @@
       <a class="stkcs-btn" href="/api/v1/stock/counts/{{ count.id }}/export.csv">⬇ 导出盘点表</a>
       {% if count.status == 'open' %}
       <button class="stkcs-btn" onclick="openBulkModal()">📋 批量粘贴</button>
+      {# 7.2:一键把本单所有行的实盘数填 0(**不提交** —— 单据还是进行中,可撤销) #}
+      <button class="stkcs-btn" onclick="zeroAllRows(this)" title="把本单所有行的实盘数填成 0(填完还要提交才生效)">⭕ 一键归零</button>
       <button class="stkcs-btn primary" onclick="openSubmitModal()">✅ 提交盘点</button>
       {% endif %}
     </div>
@@ -348,6 +350,36 @@ async function delItem(pid, btn) {
   } catch (e) {
     btn.disabled = false;
     toast('删除失败：' + e.message, false);
+  }
+}
+
+/* ── 7.2:一键把本单所有行的实盘数填 0(⭐ 不提交 —— 单据还是「进行中」)──
+   填完还要走正常的「提交盘点」才写流水、才把余额归零。
+   二次确认用**按钮变红**的方式,不用原生 confirm(原生弹框会卡住渲染进程)。
+   ⚠️ 武装状态是**粘性**的(不靠计时器自动撤销):用户看完警告再点第二次,
+      不该被计时器逼着赶时间。 */
+async function zeroAllRows(btn) {
+  if (!btn) { return; }
+  if (btn.getAttribute('data-armed') !== '1') {
+    btn.setAttribute('data-armed', '1');
+    btn.classList.add('danger');
+    btn.textContent = '⚠ 确定全填 0';
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/v1/stock/counts/' + CS_COUNT_ID + '/zero-all', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({})
+    });
+    const data = await res.json();
+    if (!res.ok || !data.success) { toast(data.error || '操作失败', false); btn.disabled = false; return; }
+    toast(data.message || '已全填 0', true);
+    setTimeout(function () { location.reload(); }, 800);
+  } catch (e) {
+    toast('操作失败：' + e.message, false);
+    btn.disabled = false;
   }
 }
 

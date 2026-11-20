@@ -175,6 +175,9 @@ def create_app():
     from blueprints.stock_count import bp as stock_count_bp, bp_api as stock_count_api_bp
     # 阶段 6:盘点单(移动端)—— 页面 /m/stock-count;写操作复用阶段 5 的同一套 API
     from blueprints.stock_count_mobile import bp as stock_count_mobile_bp
+    # 阶段 7:归零 + 启用/停用 —— 页面 /stock-zero,bp_api 走
+    #   /api/v1/stock/zero、/api/v1/stock/<pid>/tracking
+    from blueprints.stock_zero import bp as stock_zero_bp, bp_api as stock_zero_api_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(upload_bp)
@@ -200,6 +203,8 @@ def create_app():
     app.register_blueprint(stock_count_bp)
     app.register_blueprint(stock_count_api_bp)
     app.register_blueprint(stock_count_mobile_bp)
+    app.register_blueprint(stock_zero_bp)
+    app.register_blueprint(stock_zero_api_bp)
 
     return app
 

@@ -81,10 +81,25 @@
 .stk-card td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .stk-card td.qty { font-weight: 700; color: #14664d; }
 .stk-card td.qty.zero { color: #b2bec3; font-weight: 600; }
-.stk-badge { display: inline-block; padding: 0.12rem 0.55rem; border-radius: 999px; font-size: 0.74rem; font-weight: 600; white-space: nowrap; }
+.stkz-badge { display: inline-block; padding: 0.12rem 0.55rem; border-radius: 999px; font-size: 0.74rem; font-weight: 600; white-space: nowrap; }
 .stk-badge.on { background: #dbf6e6; color: #146745; }
 .stk-badge.off { background: #f1f3f5; color: #868e96; }
 .stk-muted { color: #b2bec3; font-size: 0.8rem; }
+.stk-card td.pick { width: 34px; text-align: center; }
+.stk-card tbody tr.picked { background: #f1f8f4; }
+.stk-mini {
+    font-size: 0.74rem; padding: 0.16rem 0.45rem; border-radius: 6px; margin-left: 0.25rem;
+    border: 1px solid #d6dee0; background: #fff; color: #636e72; cursor: pointer;
+}
+.stk-mini:hover { background: #f1f8f4; color: #14664d; border-color: #c9e7d8; }
+.stk-mini.armed { background: #c0392b; border-color: #c0392b; color: #fff; font-weight: 700; }
+.stk-toast {
+    position: fixed; left: 50%; transform: translateX(-50%); top: 1.1rem; z-index: 120;
+    display: none; padding: 0.6rem 1.1rem; border-radius: 999px; font-size: 0.88rem;
+    font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,0.16);
+}
+.stk-toast.ok { display: block; background: #dbf6e6; color: #146745; }
+.stk-toast.err { display: block; background: #fdecea; color: #c0392b; }
 .stk-detail td { background: #fbfcfc; padding: 0; }
 .stk-detail-inner { padding: 0.6rem 0.9rem 0.8rem; }
 .stk-detail-inner h4 { margin: 0 0 0.45rem; font-size: 0.85rem; color: #636e72; }
@@ -120,7 +135,7 @@
   <div class="stk-head">
     <div>
       <h1>📦 库存</h1>
-      <p class="subtitle">按仓库查看每个 SKU 的当前库存 —— <b>入库过账</b>前后端已就绪（阶段 3 / 4）；<b>盘点</b>单据页已就绪（阶段 5）；归零在阶段 7</p>
+      <p class="subtitle">按仓库查看每个 SKU 的当前库存 —— <b>入库过账</b>前后端已就绪（阶段 3 / 4）；<b>盘点</b>单据页已就绪（阶段 5 / 6）；<b>归零与启停</b>已就绪（阶段 7）</p>
     </div>
     <div>
       {# 单仓 → 静态标签(一个只有一项的下拉框很怪);多仓 → 下拉 #}
@@ -185,12 +200,16 @@
         <button class="stk-btn" type="button" id="stkToggleInternal">隐藏内部累计</button>
         <a class="stk-btn" href="/api/v1/stock/export.csv?{{ qs() }}">⬇ 导出 CSV</a>
         <a class="stk-btn" href="/stock-count" title="建一张盘点单,数完货把数粘回来提交对齐">📋 去盘点</a>
+        <button class="stk-btn" type="button" id="stkAddCount" title="把勾选的商品建成一张盘点单(复用盘点 API)">📋 加入盘点单</button>
+        <button class="stk-btn" type="button" id="stkZeroSel" title="把勾选的商品库存清零(要填原因)">⭕ 归零所选</button>
+        <span class="stk-muted" id="stkSelCount">已选 0 个</span>
       </div>
 
       <div class="stk-card">
         <table>
           <thead>
             <tr>
+              <th class="pick"><input type="checkbox" id="stkPickAll" title="全选本页"></th>
               <th>编号</th>
               <th>品名</th>
               <th>规格</th>
@@ -206,6 +225,7 @@
             {% for r in rows %}
             <tr class="stk-row" data-pid="{{ r.product_id }}"
                 data-warehouse="{{ warehouse.id if warehouse else '' }}">
+              <td class="pick"><input type="checkbox" class="stkPickBox" value="{{ r.product_id }}"></td>
               <td>{{ r.product_code }}</td>
               <td>{{ r.product_name }}</td>
               <td>{{ r.specification or '' }}</td>
@@ -216,8 +236,11 @@
               <td>
                 {% if r.is_tracking %}
                   <span class="stk-badge on">已启用</span>
+                  {# ⭐ A8:只有「停用」,没有「重新启用」—— 重新启用必须走盘点 / 归零 #}
+                  <button class="stk-mini" onclick="toggleTracking(event, {{ r.product_id }}, false, this)">停用</button>
                 {% else %}
                   <span class="stk-badge off">未启用</span>
+                  <a class="stk-mini" href="/stock-count" title="重新启用必须走盘点单或归零(余额按实盘数重算)">去盘点启用</a>
                 {% endif %}
               </td>
               <td class="num stk-internal-col">{{ r.internal_total }}</td>
@@ -225,7 +248,7 @@
             </tr>
             {% endfor %}
           {% else %}
-            <tr><td colspan="8" class="stk-empty">
+            <tr><td colspan="9" class="stk-empty">
               {% if q %}没有匹配「{{ q }}」的商品{% else %}没有匹配当前筛选条件的商品{% endif %}
             </td></tr>
           {% endif %}
@@ -255,9 +278,50 @@
   </div>
 </div>
 
+<div class="stk-toast" id="stkToast"></div>
+
 <script>
 (function () {
   var WH = {{ (warehouse.id if warehouse else 1) | tojson }};
+
+  function toast(msg, ok) {
+    var t = document.getElementById('stkToast');
+    if (!t) { return; }
+    t.textContent = msg;
+    t.className = 'stk-toast ' + (ok ? 'ok' : 'err');
+    setTimeout(function () { t.className = 'stk-toast'; }, 3200);
+  }
+
+  function stkRows() {
+    return Array.prototype.slice.call(document.querySelectorAll('tr.stk-row'));
+  }
+
+  function selectedIds() {
+    return stkRows()
+      .filter(function (tr) {
+        var b = tr.querySelector('.stkPickBox');
+        return b && b.checked;
+      })
+      .map(function (tr) { return parseInt(tr.getAttribute('data-pid'), 10); });
+  }
+
+  function refreshSel() {
+    var n = selectedIds().length;
+    var lab = document.getElementById('stkSelCount');
+    if (lab) { lab.textContent = '已选 ' + n + ' 个'; }
+    stkRows().forEach(function (tr) {
+      var b = tr.querySelector('.stkPickBox');
+      tr.classList.toggle('picked', !!(b && b.checked));
+    });
+    var all = document.getElementById('stkPickAll');
+    if (all) {
+      var boxes = stkRows().map(function (tr) { return tr.querySelector('.stkPickBox'); })
+                           .filter(function (b) { return b; });
+      var checked = boxes.filter(function (b) { return b.checked; }).length;
+      all.checked = boxes.length > 0 && checked === boxes.length;
+      all.indeterminate = checked > 0 && checked < boxes.length;
+    }
+  }
 
   // 内部累计列折叠
   var toggleBtn = document.getElementById('stkToggleInternal');
@@ -269,6 +333,25 @@
         el.classList.toggle('stk-hidden-col', hidden);
       });
       toggleBtn.textContent = hidden ? '显示内部累计' : '隐藏内部累计';
+    });
+  }
+
+  // 勾选框:点它**不要**触发行展开
+  document.querySelectorAll('.stkPickBox').forEach(function (b) {
+    b.addEventListener('click', function (e) { e.stopPropagation(); });
+    b.addEventListener('change', refreshSel);
+  });
+
+  // 表头全选
+  var pickAll = document.getElementById('stkPickAll');
+  if (pickAll) {
+    pickAll.addEventListener('click', function (e) { e.stopPropagation(); });
+    pickAll.addEventListener('change', function () {
+      stkRows().forEach(function (tr) {
+        var b = tr.querySelector('.stkPickBox');
+        if (b) { b.checked = pickAll.checked; }
+      });
+      refreshSel();
     });
   }
 
@@ -284,7 +367,7 @@
       var detail = document.createElement('tr');
       detail.className = 'stk-detail';
       var td = document.createElement('td');
-      td.colSpan = 8;
+      td.colSpan = 9;
       td.innerHTML = '<div class="stk-detail-inner"><h4>加载流水明细…</h4></div>';
       detail.appendChild(td);
       tr.after(detail);
@@ -321,6 +404,94 @@
         });
     });
   });
+
+  refreshSel();
+
+  // ── 📋 加入盘点单(复用阶段 5 的建单 API,同一套逻辑)──
+  var addCountBtn = document.getElementById('stkAddCount');
+  if (addCountBtn) {
+    addCountBtn.addEventListener('click', function () {
+      var ids = selectedIds();
+      if (!ids.length) { toast('先勾要盘点的商品', false); return; }
+      addCountBtn.disabled = true;
+      var d = new Date();
+      var stamp = d.getFullYear() + '-' +
+                  String(d.getMonth() + 1).padStart(2, '0') + '-' +
+                  String(d.getDate()).padStart(2, '0');
+      fetch('/api/v1/stock/counts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: '库存勾选盘点 ' + stamp,
+          scope: 'selected',
+          product_ids: ids,
+          warehouse_id: WH
+        })
+      })
+        .then(function (r) { return r.json().then(function (d2) { return { ok: r.ok, d: d2 }; }); })
+        .then(function (res) {
+          if (!res.ok || !res.d || !res.d.success) {
+            toast((res.d && res.d.error) || '建单失败', false);
+            addCountBtn.disabled = false;
+            return;
+          }
+          location.href = '/stock-count/' + res.d.count_id;
+        })
+        .catch(function (e) {
+          toast('建单失败：' + e.message, false);
+          addCountBtn.disabled = false;
+        });
+    });
+  }
+
+  // ── ⭕ 归零所选 → 带 id 去归零页(归零 UI 只有那一份)──
+  var zeroSelBtn = document.getElementById('stkZeroSel');
+  if (zeroSelBtn) {
+    zeroSelBtn.addEventListener('click', function () {
+      var ids = selectedIds();
+      if (!ids.length) { toast('先勾要归零的商品', false); return; }
+      location.href = '/stock-zero?warehouse_id=' + encodeURIComponent(WH) +
+                      '&only_tracking=&ids=' + ids.join(',');
+    });
+  }
+
+  // ── ⭐ 停用(A8:只有停用,没有「直接重新启用」)──
+  // 二次确认用**按钮变红**的方式,不用原生 confirm(原生弹框会卡住渲染进程)。
+  // ⚠️ 武装状态是**粘性**的(不靠计时器自动撤销):用户看完警告再点第二次,
+  //    不该被计时器逼着赶时间。状态由按钮文案明示(「停用」→「⚠ 确定停用」)。
+  window.toggleTracking = function (e, pid, enable, btn) {
+    if (e) { e.stopPropagation(); }
+    if (!btn) { return; }
+    if (btn.getAttribute('data-armed') !== '1') {
+      btn.setAttribute('data-armed', '1');
+      btn.classList.add('armed');
+      btn.textContent = '⚠ 确定停用';
+      return;
+    }
+    btn.disabled = true;
+    fetch('/api/v1/stock/' + pid + '/tracking', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ warehouse_id: WH, enable: enable })
+    })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (res) {
+        if (!res.ok || !res.d || !res.d.success) {
+          toast((res.d && res.d.error) || '操作失败', false);
+          btn.disabled = false;
+          btn.setAttribute('data-armed', '0');
+          btn.classList.remove('armed');
+          btn.textContent = '停用';
+          return;
+        }
+        toast(res.d.message || '已停用', true);
+        setTimeout(function () { location.reload(); }, 800);
+      })
+      .catch(function (e) {
+        toast('操作失败：' + e.message, false);
+        btn.disabled = false;
+      });
+  };
 })();
 </script>
 {% endblock %}

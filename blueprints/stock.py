@@ -193,26 +193,44 @@ def _parse_date(raw, label):
     return s
 
 
-def _parse_stock_query():
+# 「不覆盖」的哨兵 —— only_tracking 的合法值有 True / False / None 三个,
+#   None 既是合法值(全部)又可能是「没传」,所以用一个独立对象当哨兵。
+_UNSET = object()
+
+
+def _parse_stock_query(only_tracking=_UNSET, product_ids=None):
     """页面 / API / 导出共用的查询参数解析。
+
+    `only_tracking` 传了就**强制**用它(不再看 request.args),
+    不传就走 URL 参数 —— 归零页默认「仅看未启用」就靠这个覆盖,
+    这样筛选口径仍然只有这一份实现,不会分叉。
+
+    `product_ids` 传了就只查这几个 SKU(阶段 7 归零页带 id 跳过来时用)。
 
     返回 dict:
         warehouse(仓库 dict) / only_tracking / category_ids / q
         page / page_size / offset / total
     """
     warehouse = _resolve_warehouse(request.args.get('warehouse_id'))
-    only_tracking = _parse_tracking(request.args.get('only_tracking'))
+    if only_tracking is _UNSET:
+        only_tracking = _parse_tracking(request.args.get('only_tracking'))
+    elif only_tracking is not None and only_tracking not in (True, False):
+        # ⚠️ **不能写 `bool(only_tracking)`** —— 那会把 None(「全部」)压成
+        #    False(「仅看未启用」)。None / True / False 三个值都要原样保留。
+        raise ValueError('only_tracking 只能是 True / False / None')
     category_ids = _parse_category(request.args.get('category_id'))
     q = (request.args.get('q') or '').strip() or None
     page, page_size = _parse_paging()
     wid = int(warehouse['id'])
     total = ProductStock.count_stock_view(
-        wid, only_tracking=only_tracking, category_ids=category_ids, q=q)
+        wid, only_tracking=only_tracking, category_ids=category_ids, q=q,
+        product_ids=product_ids)
     return {
         'warehouse': warehouse,
         'only_tracking': only_tracking,
         'category_ids': category_ids,
         'q': q,
+        'product_ids': product_ids,
         'page': page,
         'page_size': page_size,
         'offset': (page - 1) * page_size,
@@ -236,6 +254,7 @@ def _fetch_stock_rows(params, limit=None, offset=None):
         category_ids=params['category_ids'],
         q=params['q'],
         limit=lim, offset=off,
+        product_ids=params.get('product_ids'),
     )
     totals = StockLedger.sum_by_warehouse(wid)
     for r in rows:

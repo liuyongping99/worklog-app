@@ -104,9 +104,18 @@ class StockReadOnlyTests(unittest.TestCase):
 
     @staticmethod
     def _page_codes(html):
-        """从页面 HTML 里抽出表格里出现过的商品编号(按出现顺序)。"""
+        """从页面 HTML 里抽出表格里出现过的商品编号(按出现顺序)。
+
+        ⚠️ 阶段 7 给库存页加了**勾选列**(第一个 td 是 checkbox),
+           所以这里要跳过可选的勾选格,再取「编号」那一格。
+           语义没变:仍然抽的是编号列,顺序仍是页面顺序。
+        """
         import re
-        return re.findall(r'<tr class="stk-row" data-pid="\d+"[^>]*>\s*<td>([^<]*)</td>', html)
+        return re.findall(
+            r'<tr class="stk-row" data-pid="\d+"[^>]*>'
+            r'(?:\s*<td[^>]*>.*?</td>)?'          # 可选的勾选列
+            r'\s*<td>([^<]*)</td>',                 # 编号列
+            html)
 
     # ── 1. 页面 ───────────────────────────────────────────────────
     def test_page_renders(self):

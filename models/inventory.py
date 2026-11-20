@@ -302,7 +302,7 @@ class ProductStock:
     # ── 阶段 2:库存页查询 ────────────────────────────────────────
     @staticmethod
     def list_stock_view(warehouse_id, only_tracking=None, category_ids=None,
-                        q=None, limit=50, offset=0):
+                        q=None, limit=50, offset=0, product_ids=None):
         """库存页主查询(阶段 2)。**以 product 为驱动表** LEFT JOIN product_stock。
 
         ⚠️⚠️ 为什么不用 product_stock 驱动(阶段 2 踩到的第一坑):
@@ -314,6 +314,10 @@ class ProductStock:
         ⚠️ `quantity` 取的是 product_stock 的**内部累计**;
            对外显示值 = is_tracking=1 时才是 quantity,否则恒为 0。
            页面用 `display_quantity` 字段承载「对外显示值」,两者分开放,别混。
+
+        ⚠️ `product_ids`(阶段 7 加):只返回这几个 SKU。
+           归零页从库存页「带 id 跳过来」时用它 —— 否则带过来的 SKU
+           可能不在当前分页里,页面上根本找不到,勾都勾不上。
 
         返回字段:
             product_id / product_code / product_name / specification / base_unit
@@ -345,6 +349,9 @@ class ProductStock:
         if category_ids:
             sql.append('AND p.category_id IN (%s)' % ','.join(['?'] * len(category_ids)))
             params.extend([int(c) for c in category_ids])
+        if product_ids:
+            sql.append('AND p.product_id IN (%s)' % ','.join(['?'] * len(product_ids)))
+            params.extend([int(c) for c in product_ids])
         if q:
             sql.append('AND (p.product_name LIKE ? OR p.specification LIKE ? '
                        'OR p.product_code LIKE ?)')
@@ -361,7 +368,8 @@ class ProductStock:
         return [dict(r) for r in rows]
 
     @staticmethod
-    def count_stock_view(warehouse_id, only_tracking=None, category_ids=None, q=None):
+    def count_stock_view(warehouse_id, only_tracking=None, category_ids=None, q=None,
+                         product_ids=None):
         """和 list_stock_view 配套的总数(分页用)。筛选条件必须完全一致。"""
         sql = ['''SELECT COUNT(*) n
                   FROM product p
@@ -376,6 +384,9 @@ class ProductStock:
         if category_ids:
             sql.append('AND p.category_id IN (%s)' % ','.join(['?'] * len(category_ids)))
             params.extend([int(c) for c in category_ids])
+        if product_ids:
+            sql.append('AND p.product_id IN (%s)' % ','.join(['?'] * len(product_ids)))
+            params.extend([int(c) for c in product_ids])
         if q:
             sql.append('AND (p.product_name LIKE ? OR p.specification LIKE ? '
                        'OR p.product_code LIKE ?)')
