@@ -155,6 +155,16 @@ tools/_shot_*.png
 /*-shot-*.png
 /debug-*.png
 
+# ===== tools/ 下的开发过程产物（不进仓） =====
+# ① 截图裁剪目录：OCR 识读 / 台账导入时，把用户截图按「行组 × 左右列块」裁成放大图，
+#    单次批次就几十 MB（tools/_crops_* 共 41 个目录 ≈ 680 MB）。
+#    源图在 C:\Users\Administrator\.workbuddy\clipboard-images\，
+#    裁图可由已入库的 tools/_crop_*.py 重新生成 → 不进仓，磁盘上保留即可。
+tools/_crops_*/
+# ② 脚本输出：审计 / 预检 / 插入 / 校验的运行结果，由脚本重新生成。
+#    （脚本本体 tools/_*.py 是审计凭证，要入库；只有 .out 结果不进）
+tools/_*.out
+
 # ===== 调试 / 一次性残留 =====
 paddle_engine_dump.py
 patch_lines.txt
