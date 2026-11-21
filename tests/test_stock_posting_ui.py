@@ -15,11 +15,18 @@
 
 ⚠️ 测试跑在 worklog_test.db(conftest 从生产库复制一份),不碰生产数据。
 ⚠️ 排查失败必须**串行**跑 pytest —— 并发跑会抢同一个 worklog_test.db。
+
+⚠️ 2026-11-21:订单日期**必须用当天**,不能硬编码。
+   /inbound-records 默认日期窗口是「今天往前 2 天」(blueprints/inbound.py:
+   `end = today; start = end - timedelta(days=2)`)—— 硬编码日期一旦掉出这个
+   窗口,订单就不渲染 → `_order_block()` 找不到 `data-order-id` → 整页前 6000
+   字符被当成订单区块 → 断言全部误报失败(今天掉了 3 条:过账按钮 / 徽章 / 冲销徽章)。
 """
 import os
 import re
 import sqlite3
 import sys
+from datetime import date as date_cls
 
 import pytest
 
@@ -56,9 +63,13 @@ def _make_product(name, spec='', base_unit='码'):
 
 
 def _make_order(client, supplier, lines):
-    """建入库单 + 明细(明细一行一次调用,订单未锁定才能加)。"""
+    """建入库单 + 明细(明细一行一次调用,订单未锁定才能加)。
+
+    ⚠️ 日期用**当天** —— /inbound-records 默认只显示「今天往前 2 天」的订单,
+    写死的日期掉出窗口后订单根本不渲染,断言会整片误报失败。
+    """
     r = client.post('/api/v1/inbound-orders',
-                    json={'date': '2026-11-18', 'supplier': supplier})
+                    json={'date': date_cls.today().isoformat(), 'supplier': supplier})
     assert r.status_code == 201, r.get_data(as_text=True)[:200]
     oid = int(r.get_json()['id'])
     for pn, sp, qty in lines:
