@@ -16,8 +16,7 @@ sort=4 / status=1，无子节点、原 0 条商品（0304% 商品 0 行）。外
 字段映射（沿用已拍板口径）：
   商品编号->product_code, 商品全名->product_name, 规格->specification,
   型号->model, 基本单位->base_unit, 基本条码->barcode(NULL),
-  辅助单位->aux_unit, 库存数量->stock_quantity, 辅助数量->aux_quantity,
-  预设售价1 **** 脱敏 -> preset_price NULL；空白单元格一律 NULL。
+  辅助单位->aux_unit, 库存数量->辅助数量->预设售价1 **** 脱敏 -> preset_price NULL；空白单元格一律 NULL。
   cost_price / conversion_rate / preset_price / barcode 一律 NULL；status=1。
 
 按图原样保留：规格「多正285 13kg」在 285 与 13kg 之间有一个空格
@@ -149,14 +148,14 @@ cur.execute('BEGIN IMMEDIATE')
 INSERT_SQL = ('INSERT INTO product '
               '(product_code, product_name, category_id, specification, model, '
               ' barcode, cost_price, base_unit, aux_unit, conversion_rate, '
-              ' stock_quantity, aux_quantity, preset_price, status) '
-              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+              ' preset_price, status) '
+              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
 
 
 def values(r):
     no, code, spec, model, base, aux, stock, auxq = r
     return (code, NAME, CATEGORY_ID, spec, model, None, None,
-            base, aux, None, stock, auxq, None, 1)
+            base, aux, None, None, 1)
 
 
 for r in ROWS:
@@ -237,14 +236,9 @@ for r in ROWS:
     g = by_code[code]
     for field, want in (('product_name', NAME), ('specification', spec),
                         ('model', model), ('base_unit', base), ('aux_unit', aux),
-                        ('aux_quantity', auxq), ('category_id', CATEGORY_ID), ('status', 1)):
+                        ('category_id', CATEGORY_ID), ('status', 1)):
         if g[field] != want:
             mismatches.append((code, field, g[field], want))
-    if stock is None:
-        if g['stock_quantity'] is not None:
-            mismatches.append((code, 'stock_quantity', g['stock_quantity'], None))
-    elif g['stock_quantity'] is None or abs(g['stock_quantity'] - stock) > 1e-6:
-        mismatches.append((code, 'stock_quantity', g['stock_quantity'], stock))
 print('FIELD-BY-FIELD MISMATCHES =', mismatches)
 print('all NULL columns (barcode/cost_price/conversion_rate/preset_price) =',
       all(all(x[f] is None for f in ('barcode', 'cost_price', 'conversion_rate', 'preset_price'))
@@ -254,7 +248,7 @@ print('--- read-back ---')
 for x in got:
     print(' ', x['product_id'], x['product_code'], x['product_name'],
           repr(x['specification']), 'model=', repr(x['model']), x['base_unit'],
-          x['aux_unit'], x['stock_quantity'], repr(x['aux_quantity']), x['created_at'])
+          x['aux_unit'], '(retired)', '(retired)', x['created_at'])
 v.close()
 if mismatches:
     fail('read-back mismatch; restore from %s' % BAK)

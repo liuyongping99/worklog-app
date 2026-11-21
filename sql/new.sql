@@ -46,10 +46,14 @@ VARCHAR(50) COMMENT '主单位',
 VARCHAR(50) COMMENT '辅助单位',
     conversion_rate   
 VARCHAR(100) COMMENT '换算关系',
+    -- ⚠️ 阶段 8(2026-11-21)：下面两列**已退役** —— product 表不再存任何数量。
+    --    数量只有一个真来源：product_stock(当前余额) + stock_ledger(流水)。
+    --    库里的两列**保留不用**(用户 2026-11-21 决定不 DROP,留作回滚退路),
+    --    但**业务代码一律不读不写**。
     stock_quantity    
-INTEGER COMMENT '库存数量*100后保存',
+INTEGER COMMENT '【已退役】建档期初数,别用',
     aux_quantity      
-VARCHAR(100) COMMENT '辅助数量',
+VARCHAR(100) COMMENT '【已退役】辅助数量,别用',
     preset_price      
 DECIMAL(18,4) COMMENT '预设售价',
     status            TINYINT DEFAULT 1 COMMENT '0禁用 1启用',

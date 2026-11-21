@@ -7,7 +7,7 @@
 - /api/v1/products (RESTful JSON API)
 """
 from flask import Blueprint, render_template, request, redirect, url_for, flash, jsonify
-from models import ProductUnit, ProductCategory, Product
+from models import ProductUnit, ProductCategory, Product, Warehouse, ProductStock
 from models.products import ProductConflictError
 
 bp = Blueprint('products', __name__)
@@ -192,10 +192,45 @@ def products():
     return render_template('products.html', categories=tree, page_title='产品管理')
 
 
+def _attach_stock(products):
+    """给产品列表补 `stock` / `is_tracking`（当前仓快照，阶段 8）。
+
+    ⭐ `stock` = **对外显示值**：is_tracking=0（未启用）时恒为 0
+       （未启用 ≠ 真 0 —— 与库存页口径一致）。
+    ⭐ `is_tracking` = 1 已启用 / 0 未启用，前端据此置灰。
+    """
+    if not products:
+        return products
+    warehouse = Warehouse.get_default()
+    smap = {}
+    if warehouse:
+        smap = ProductStock.stock_map(warehouse['id'],
+                                       [p['product_id'] for p in products])
+    for p in products:
+        st = smap.get(int(p['product_id']))
+        tracking = int(st['is_tracking']) if st else 0
+        p['is_tracking'] = tracking
+        p['stock'] = float(st['quantity']) if st and tracking else 0.0
+        # ⭐ 阶段 8：把两个「已退役」的数量字段**从响应里摘掉** ——
+        #    `SELECT p.*` 会把它们带出来；留着就等于「还在对外提供」，
+        #    前端/第三方随时可能又用错。库里保留不用 ≠ API 还给。
+        p.pop('stock_quantity', None)
+        p.pop('aux_quantity', None)
+    return products
+
+
 # ── 产品 API (RESTful v1) ──────────────────────────────────────────────
 @bp.route('/api/v1/products', methods=['GET'])
 def api_v1_products_list():
-    """按分类查询产品列表"""
+    """按分类查询产品列表（**带当前仓的库存快照**，阶段 8）。
+
+    ⭐ 每个商品多两个字段：
+       `stock`       —— 对外显示值（is_tracking=0 时恒为 0，与库存页口径一致）
+       `is_tracking` —— 1=已启用 0=未启用（前端据此置灰）
+
+    ⚠️ 阶段 8 之前，这里返回的 `stock_quantity` 是**建档时从目录图抄的期初数**
+       （且前端还错除了一个 100）—— 早就不是实时库存了，退役。
+    """
     category_id = request.args.get('category_id', '').strip()
     if category_id:
         try:
@@ -204,7 +239,8 @@ def api_v1_products_list():
             return jsonify({'success': False, 'error': 'category_id 必须是整数'}), 400
     else:
         products = Product.get_all()
-    return jsonify({'success': True, 'products': products})
+    return jsonify({'success': True, 'products': _attach_stock(products),
+                    'warehouse': Warehouse.get_default()})
 
 
 @bp.route('/api/v1/products', methods=['POST'])
@@ -230,13 +266,12 @@ def api_v1_products_create():
             base_unit=data.get('base_unit', ''),
             aux_unit=data.get('aux_unit', ''),
             conversion_rate=data.get('conversion_rate', ''),
-            stock_quantity=data.get('stock_quantity'),
-            aux_quantity=data.get('aux_quantity', ''),
             preset_price=data.get('preset_price'),
             status=data.get('status', 1)
         )
         product = Product.get_by_id(product_id)
-        return jsonify({'success': True, 'id': product_id, 'product': product}), 201
+        return jsonify({'success': True, 'id': product_id,
+                        'product': _attach_stock([product])[0]}), 201
     except ProductConflictError as e:
         # 「品名+规格」重复 / 编号重复 —— 400 + 人话,别把 sqlite 原文吐给用户
         return jsonify({'success': False, 'error': e.message}), 400
@@ -258,7 +293,7 @@ def api_v1_products_update(product_id):
     except ProductConflictError as e:
         return jsonify({'success': False, 'error': e.message}), 400
     updated = Product.get_by_id(product_id)
-    return jsonify({'success': True, 'product': updated})
+    return jsonify({'success': True, 'product': _attach_stock([updated])[0]})
 
 
 @bp.route('/api/v1/products/<int:product_id>', methods=['DELETE'])

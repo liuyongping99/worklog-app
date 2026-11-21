@@ -103,14 +103,14 @@ if 'product_weight_categories' not in fk_on_err:
 INSERT_SQL = ('INSERT INTO product '
               '(product_code, product_name, category_id, specification, model, '
               ' barcode, cost_price, base_unit, aux_unit, conversion_rate, '
-              ' stock_quantity, aux_quantity, preset_price, status) '
-              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+              ' preset_price, status) '
+              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
 
 
 def values(r):
     no, code, name, spec, model, base, aux, stock, auxq = r
     return (code, NAME, CATEGORY_ID, spec, model, None, None,
-            base, aux, None, stock, auxq, None, 1)
+            base, aux, None, None, 1)
 
 
 mem.execute('PRAGMA foreign_keys = OFF')
@@ -195,14 +195,9 @@ for r in ROWS:
     g = by_code[code]
     for field, want in (('product_name', NAME), ('specification', spec),
                         ('model', model), ('base_unit', base), ('aux_unit', aux),
-                        ('aux_quantity', auxq), ('category_id', CATEGORY_ID), ('status', 1)):
+                        ('category_id', CATEGORY_ID), ('status', 1)):
         if g[field] != want:
             mismatches.append((code, field, g[field], want))
-    if stock is None:
-        if g['stock_quantity'] is not None:
-            mismatches.append((code, 'stock_quantity', g['stock_quantity'], None))
-    elif g['stock_quantity'] is None or abs(g['stock_quantity'] - stock) > 1e-6:
-        mismatches.append((code, 'stock_quantity', g['stock_quantity'], stock))
 print('FIELD-BY-FIELD MISMATCHES =', mismatches)
 print('all NULL columns (barcode/cost_price/conversion_rate/preset_price) =',
       all(all(x[f] is None for f in ('barcode', 'cost_price', 'conversion_rate', 'preset_price'))
@@ -214,7 +209,7 @@ print('--- read-back ---')
 for x in got:
     print(' ', x['product_id'], x['product_code'], repr(x['specification']),
           'model=', repr(x['model']), x['base_unit'], x['aux_unit'],
-          x['stock_quantity'], repr(x['aux_quantity']), x['created_at'])
+          '(retired)', '(retired)', x['created_at'])
 print('r41 spec bytes =', [hex(ord(c)) for c in by_code['020139']['specification']])
 print('r56 spec bytes =', [hex(ord(c)) for c in by_code['020154']['specification']])
 print('r56 model bytes =', [hex(ord(c)) for c in by_code['020154']['model']])

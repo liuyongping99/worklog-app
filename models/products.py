@@ -543,20 +543,29 @@ class Product:
     @staticmethod
     def create(product_code, product_name, category_id, specification='', model='', barcode='',
                cost_price=None, base_unit='', aux_unit='', conversion_rate='',
-               stock_quantity=None, aux_quantity='', preset_price=None, status=1):
+               preset_price=None, status=1):
+        """建产品。
+
+        ⚠️ **阶段 8（2026-11-21）**：`stock_quantity` / `aux_quantity` 两个「数量」
+        字段**已退役** —— product 表不再存任何数量，数量一律走
+        `product_stock`（当前余额）+ `stock_ledger`（流水）。
+
+        这两列在**库里保留不用**（用户 2026-11-21 决定不 DROP COLUMN，
+        留作回滚退路），但**本方法不再写它们** —— 不传就是 NULL。
+        """
         conn = get_db()
         cursor = conn.cursor()
         try:
             cursor.execute('''
                 INSERT INTO product (product_code, product_name, category_id, specification, model, barcode,
                                      cost_price, base_unit, aux_unit, conversion_rate,
-                                     stock_quantity, aux_quantity, preset_price, status,
+                                     preset_price, status,
                                      created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
                         datetime('now','localtime'), datetime('now','localtime'))
             ''', (product_code, product_name, category_id, specification, model, barcode,
                   cost_price, base_unit, aux_unit, conversion_rate,
-                  stock_quantity, aux_quantity, preset_price, status))
+                  preset_price, status))
             conn.commit()
         except sqlite3.IntegrityError as e:
             conn.rollback()
@@ -568,9 +577,11 @@ class Product:
 
     @staticmethod
     def update(product_id, data):
+        # ⚠️ 阶段 8：`stock_quantity` / `aux_quantity` 已从白名单里摘掉 —— 数量字段退役，
+        #    即使前端传了也不写（两列在库里保留不用）。
         allowed = ['product_code', 'product_name', 'category_id', 'specification', 'model',
                    'barcode', 'cost_price', 'base_unit', 'aux_unit', 'conversion_rate',
-                   'stock_quantity', 'aux_quantity', 'preset_price', 'status']
+                   'preset_price', 'status']
         sets = []
         vals = []
         for k in allowed:

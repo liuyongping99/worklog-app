@@ -99,7 +99,7 @@ worklog-app/
 │   ├── audit.py            # AuditLog（58 行）
 │   ├── audit_query.py      # OcrEventAudit：OCR 事件审计只读查询（273 行）
 │   ├── category_prompt.py  # CategoryPrompt + classify_record：自适应提示词（647 行）
-│   ├── inventory.py        # ⭐ 库存 7 模型：Warehouse / ProductStock / StockLedger / StockPosting / StockPostingSkip / StockCount / StockCountItem（1,350 行；含 ⭐A5 `StockLedger.split_by_as_of()`，2026-11-16 建 / 2026-11-18 扩 / 2026-11-19 `list_by_count` 加分类列 / 2026-11-20 `list_stock_view`/`count_stock_view` 加可选 product_ids 过滤）
+│   ├── inventory.py        # ⭐ 库存 7 模型：Warehouse / ProductStock / StockLedger / StockPosting / StockPostingSkip / StockCount / StockCountItem（1,395 行；含 ⭐A5 `StockLedger.split_by_as_of()`，2026-11-16 建 / 2026-11-18 扩 / 2026-11-19 `list_by_count` 加分类列 / 2026-11-20 `list_stock_view`/`count_stock_view` 加可选 product_ids 过滤 / 2026-11-21 ⭐`ProductStock.stock_map()` 给产品页取当前仓快照）
 │   └── daily_check.py      # DailyOrderCheck 日终盘点（手填当日单据总量）（95 行）★
 ├── blueprints/             # 35 个文件（22 个蓝图文件 → 26 个 Blueprint 实例 + 12 个辅助模块 + 包标记）
 │   ├── __init__.py         # 包标记（1 行）
@@ -117,7 +117,7 @@ worklog-app/
 │   ├── basic_records.py    # 蓝图：经验/错误/待办/车辆维护/消防检查 + 改记录/维护记录图片/消防检查图片（298 行）
 │   ├── info_pages.py       # 蓝图：首页/价格板/通知/流程/仓库/要点/缺货（87 行）
 │   ├── notice.py           # 蓝图：/notice + REST API（220 行）
-│   ├── products.py         # 蓝图：商品管理（326 行）
+│   ├── products.py         # 蓝图：商品管理（369 行；⭐`_attach_stock()` 给列表/新建/更新三个响应补 `stock`+`is_tracking` 并 **pop 掉已退役的 stock_quantity/aux_quantity**）
 │   ├── shipping.py         # 蓝图：出货页 + YPP 核查 + REST + AI/OCR + 自适应提示词 + placement + copy-paper + _is_no_ai_match_item（2,508 行）
 │   ├── inbound.py          # 蓝图：入库页 + 行级图片 + placement + align 复制至出货（1,891 行）
 │   ├── loading.py          # 蓝图：装柜页 + 行级图片 + placement + img_cols + copy-paper 后端（1,737 行）
@@ -135,7 +135,7 @@ worklog-app/
 │   ├── stock_zero.py       # 蓝图：⭐/stock-zero 归零页 + 3 个 REST 端点（270 行，含 bp+bp_api 两个 Blueprint；归零 / 停用 / 重新启用纠错）★ 2026-11-20
 │   └── audit.py            # 蓝图：OCR 事件审计页 + 聚合/钻取/CSV（132 行）★
 ├── templates/              # 59 个 Jinja2 模板（49 主目录 + 10 mobile/）
-│   ├── base.html           # 公共布局 + 导航 + Tailwind + 顶栏头像（448 行）
+│   ├── base.html           # 公共布局 + 导航 + Tailwind + 顶栏头像（454 行）
 │   ├── _record_image_script.html # 共享行级图片 JS（1,185 行，31 具名 function + 5 箭头函数 + 3 个 window 导出，三订单共用）
 │   ├── _smart_add_modal.html    # 共享智能添加弹框（1,741 行）
 │   ├── _image_upload_modal.html # 共享图片上传弹框（432 行）
@@ -144,7 +144,7 @@ worklog-app/
 │   ├── _voice_input_modal.html   # 共享语音录入弹框（129 行，仅出货页引入）
 │   ├── _ypp_review_include.html   # 共享 YPP 核查逻辑 + 样式（166 行，三页 YPP 页共用）★
 │   ├── 三大订单: shipping-records.html（2,585）/ inbound-records.html（2,456）/ loading-orders.html（1,819）
-│   ├── 商品管理: product-units.html（273）/ product-categories.html（449）/ products.html（478）/ piece-conversions.html（125）
+│   ├── 商品管理: product-units.html（273）/ product-categories.html（449）/ products.html（1,088）/ piece-conversions.html（125）
 │   ├── 信息页: notice.html（428）/ notice-color.html（477）/ priceboard.html（523）/ workflow.html（71）/ warehouse.html（46）
 │   ├── 操作要点: count-tips.html（741） / huandan-guide.html（642） / billing-tips.html（569）
 │   ├── 基础记录: experience.html（48）/ errorlog.html（72）/ todolist.html（50）/ vehicle-maintenance.html（174）/ fire-checks.html（612）/ stockout.html（220）
@@ -177,8 +177,8 @@ worklog-app/
 │                            # ⚠️ 铁律：只增不删。任何脚本/命令都不许删这里面的文件(见「踩坑点 11」)
 ├── log/                     # 业务日志（log/YYYYMM/ 按天分文件，OCR/AI 落盘）
 ├── logging_setup.py        # 日志初始化（166 行）：trace_id ContextVar + 线程上下文传播 + 日志格式
-├── tests/                  # 测试套件（130 个 .py = 顶层 127 + tests/regression/ 3）
-├── tools/                  # 工具脚本（345 个 .py + 4 个 .js，含路径迁移/校验/OCR fixture/回归验证/CLAUDE.md 审计/红章白名单覆盖率审计/前端逻辑验证/库存体检与对账）
+├── tests/                  # 测试套件（131 个 .py = 顶层 128 + tests/regression/ 3）
+├── tools/                  # 工具脚本（363 个 .py + 5 个 .js，含路径迁移/校验/OCR fixture/回归验证/CLAUDE.md 审计/红章白名单覆盖率审计/前端逻辑验证/库存体检与对账/建档脚本字段退役改造器）
 ├── docs/superpowers/       # 设计文档：specs/（20）+ plans/（19）+ e2e/ + regression/（截图）
 ├── sql/                    # SQL 脚本（15 个 = 13 .sql + 1 .json + 1 .txt；new.sql 为商品分类标准源 / new_sqlite.sql 为 SQLite 导入脚本，其余为历史导出与转换产物）
 ├── pyrightconfig.json      # Pyright 类型检查配置（仅覆盖 app.py + models/_db.py + models/__init__.py + models/_init.py）
@@ -358,7 +358,7 @@ worklog-app/
 
 - `/product-units` 商品单位（83 条数据）
 - `/product-categories` 商品类型（`product_categories` 表，205 条 = 1 根 + 9 大类 + 分类树，以 `sql/new.sql` 为最终标准源）
-- `/products` 产品管理（`product` 表，2026-11-20 为 1,807 条）；商品信息区表头 **10 列**：`序号 | 商品编号 | 品名 | 规格 | 型号 | 主单位 | 辅单位 | 库存 | 辅数量 | 操作`（2026-11-15：「编号」改名「商品编号」、最前加序号列从 1 计数）。序号是**显示态**、不落库：`templates/products.html` 的 `renumberProductRows()` 按 tbody 内 `tr[data-pid]` 当前顺序重排，加载(2)/编辑替换(1)/新增(1)/删除(1) 共 **5 处调用**，`buildProductRow()` 首格为 `<td class="rowno-cell"></td>` 占位，骨架屏同步 `colspan=10` + 10 个占位格。验证：`node tools/_verify_products_rowno.js`（静态列数 + jsdom 增删改序号）、`python tools/_verify_products_render.py`（真实 Jinja 渲染）。
+- `/products` 产品管理（`product` 表，2026-11-21 为 1,828 条）；商品信息区表头 **9 列**：`序号 | 商品编号 | 品名 | 规格 | 型号 | 主单位 | 辅单位 | 库存 | 操作`（2026-11-15：「编号」改名「商品编号」、最前加序号列从 1 计数；2026-11-21 阶段 8 删「辅数量」列）。序号是**显示态**、不落库：`templates/products.html` 的 `renumberProductRows()` 按 tbody 内 `tr[data-pid]` 当前顺序重排，加载(2)/编辑替换(1)/新增(1)/删除(1) 共 **5 处调用**，`buildProductRow()` 首格为 `<td class="rowno-cell"></td>` 占位，骨架屏同步 `colspan=9` + 9 个占位格。⭐ **「库存」列口径 = 库存页的对外显示值**（来自 `/api/v1/products` 的 `stock` + `is_tracking`；未启用 → 灰色「未启用」角标，**未启用 ≠ 真 0**）。验证：`node tools/_verify_products_rowno.js`（静态列数 + jsdom 增删改序号）、`python tools/_verify_products_render.py`（真实 Jinja 渲染）。
 - `/piece-conversions` 件数换算规则（16 条）
 - `/api/v1/products` REST API（GET/POST/PUT/DELETE）
 - `GET /api/v1/product-categories/<id>/children` 分类树子节点懒加载
@@ -1580,6 +1580,57 @@ COMMIT / ROLLBACK(任何异常 → 四表全回滚)
   没找到时 `split` 返回**整页**，不会报错，只会静默给出错误区块。
   更稳的写法是 `html.split(sep, 1)[1][:N]`（越界会 IndexError）或先 `assert sep in html`。
 
+### 35. ⚠️ 原生 `alert()` / `confirm()` 会**卡死渲染进程**（2026-11-21 · 阶段 8 浏览器实测踩中）
+
+**现象**：在嵌入式（Electron）浏览器里点「添加产品」按钮 → **直接超时 275 秒**，
+页面彻底没反应；连 `reload` 都超时，只能靠 `press_key Enter` 把原生弹框关掉才活过来。
+点「删除」按钮同样超时。
+
+**真因**：`templates/products.html` 的
+`openProductModal()` 里有 `alert('请先在左侧选择要归属的分类…')`，
+`deleteProduct()` 里有 `confirm('确定删除该产品吗？')`。
+**原生弹框是同步阻塞的** —— JS 停在那一行不动，整个渲染进程就没法响应任何输入。
+（服务端完全正常：API 一直 200，日志也干净。）
+
+⚠️ 这也解释了项目为什么早就定下「**不要用原生 confirm()**」这条规矩：
+原生弹框不只是"不好看"，它会**卡住渲染进程**，自动化测试直接没法跑。
+
+**修法**（阶段 8 已落地）：
+- 7 处 `alert()` → 页内 `showToast()`（页面本来就有这个组件）。
+- 1 处 `confirm()` → **粘性武装式页内二次确认**：第一次点删除按钮 → 按钮变红 + 文案变
+  「⚠ 确定」，第二次点才真删；武装态**不靠计时器撤销**（同 `stock.html` 停用 /
+  `stock-zero.html` 归零的口径）。失败时 `_resetDeleteArm()` 复位允许重试。
+- 加静态断言防复发：`tests/test_stock_product_retire.py::test_products_page_has_no_native_dialog`
+  （扫 `alert(` / `confirm(` / `prompt(`，注释行除外）。
+
+**教训**：写前端交互时，**任何原生弹框都是定时炸弹** ——
+用户能忍，但**自动化测试会直接卡死**，而且现象是"页面没反应"，
+很容易被误判成后端挂了或模板写崩了。
+→ 统一用页内 toast + 页内二次确认。
+
+### 36. ⚠️ 批量改造器的**校验器**会自己把自己判死（2026-11-21 · 阶段 8 改造 64 个建档脚本时踩中）
+
+**现象**：`tools/_retire_product_qty_fields_stage8.py --apply` 跑完，
+**64 个文件全报 FAIL「改后找不到 INSERT」**。但逐个 `git diff` 看，
+**文件其实全改对了**（14 列 → 12 列、? 数量同步、元组同步）。
+
+**真因**：改造器用同一个 `_find_insert_block()` 做两件事 ——
+① 改造前定位「列清单**含**目标列」的块；② 改完后校验「这个块还对不对」。
+但 ① 的筛选条件是 `{'stock_quantity','aux_quantity'} & set(cols)`，
+**改完之后列里已经没有目标列了** → ② 必然找不到块 → 必然 FAIL。
+**校验器复用了带前置条件的查找器**，于是自己把自己判死。
+
+**修法**：给查找器加参数 `require_targets=True/False`，
+**校验路径传 `False`**（只认「这是个 `INSERT INTO product` 块」，不关心列里有没有目标列）。
+同时收紧表名正则 `INSERT\s+INTO\s+product\b`（原来会误匹配 `product_categories`）。
+
+**教训**：
+- **「定位用的筛选条件」不能拿来当「校验用的判据」** —— 校验要问的是
+  「改完之后结构还自洽吗」，不是「改完之后还能按老条件找到吗」。
+- 批量改造器**必须先在副本上演练**（本轮：`--verify-only` 逐个文件校验
+  列数 == ? 数 == 元组长度 + `py_compile` + 临时库试插，64/64 通过才算数）。
+- 改造器的**自检失败 ≠ 改造失败**：报 FAIL 时先看 diff 再下结论。
+
 ## §34 盘点单（移动端 · 阶段 6）★ 2026-11-19
 
 站在货堆前用手机逐个数/拍，录进**同一张盘点单**（PC 和手机写同一单）。
@@ -1715,6 +1766,68 @@ COMMIT / ROLLBACK(任何异常 → 四表全回滚)
 ⚠️ 核对时抓到 3 条「**日期腐烂**」的老失败（`tests/test_stock_posting_ui.py` 写死了 `'2026-11-18'`，
 而入库页默认窗口是「今天往前 2 天」→ 11-21 起订单掉出窗口 → 区块切不到 → 3 条误报）。
 已修（改用 `date_cls.today()`）→ 详见**踩坑点 34**。
+
+## §36 产品页改造 + 两个「数量」字段退役（阶段 8）★ 2026-11-21
+
+先说结论：**两列没删**（用户 2026-11-21 拍板：不 DROP COLUMN，留作回滚退路），
+但**业务层一律不读不写** —— 模型 / API / 建档脚本 / 页面全部退役。
+「数量」的唯一真来源 = `product_stock`（当前余额）+ `stock_ledger`（流水）。
+
+| 层 | 文件 | 内容 |
+|---|---|---|
+| 模型 | `models/products.py` | `Product.create()` 签名去掉 `stock_quantity`/`aux_quantity`；`Product.update()` 白名单摘掉两列（传了也不写） |
+| 模型 | `models/inventory.py` | ⭐`ProductStock.stock_map(warehouse_id, product_ids)` → `{pid: {quantity, is_tracking}}` |
+| 蓝图 | `blueprints/products.py` | ⭐`_attach_stock()`：list/create/update 三个响应补 `stock`+`is_tracking`，并 **pop 掉两个退役字段** |
+| 模板 | `templates/products.html` | 9 列；「库存」列走 `p.stock`，未启用 → 灰色「未启用」角标；删「辅数量」列 + `fStockQty`/`fAuxQty` 两个输入框；仓库静态标签 🏭 |
+| 模板 | `templates/base.html` | 「📦 库存 ▾」下拉：库存查询 / 盘点 / 归零 / 🏭 仓库布局（从「运营信息」**移入**，不是复制） |
+| 工具 | `tools/_retire_product_qty_fields_stage8.py` | 64 个建档脚本的机械改造器（演练/落库双模）+ `--verify-only` 自检 |
+| 测试 | `tests/test_stock_product_retire.py`（**20 条**） | 模型 / API / 口径 / 页面 / 导航 / 静态扫描 / DDL 七组 |
+
+⭐ **三个口径，缺一不可**：
+
+1. **「库存」列 = 库存页的对外显示值** —— `is_tracking=0`（未启用）时**恒为 0**，
+   并显示灰色「未启用」角标。**未启用 ≠ 真 0**（内部累计照样留着，只是不对外显示）。
+2. **API 响应要 `pop` 掉两个退役字段** —— 库里保留不用 ≠ API 还给。
+   `SELECT p.*` 会把它们带出来；留着就等于「还在对外提供」，前端/第三方随时可能又用错。
+3. **DDL 保留两列** —— `models/_init.py:811-812` 原样不动 →
+   全新库与生产库结构一致 → 阶段 1.6 的「全新库 vs 生产库逐列对比」仍然通过。
+
+⚠️ **修掉的显示 bug**：阶段 8 之前产品页拿 `stock_quantity / 100` 当库存显示，
+但表头写的是「×100」而库里存的是**原值** → `15971.777` 显示成 `159.72`。
+换成 API 的 `stock` 字段后这个 bug 自然消失。
+
+⚠️ **建档脚本是 64 个不是 49 个**（计划低估）—— 实测 `_insert_*_from_image.py` 37 个 +
+`_apply_*` / `_backup_drill_*` 28 个，共 65 个 INSERT 块 / 64 个文件。
+少改一个 → 建档直接报 `no such column` → 建档闭环断掉。
+
+**建档脚本改造器**（`tools/_retire_product_qty_fields_stage8.py`）——
+不手改 64 个文件，用**机械改造器 + 强校验**：
+逐个找「列清单含目标列」的 `INSERT INTO product` 块 → 删列名 → 同步删 `?` →
+同步删值元组元素 → 清理读回校验；然后强校验
+**列数 == ? 数 == 值元组长度** 三方一致 + `py_compile` + 临时库试插。
+`--verify-only` 只校验不改文件（收尾回归用）。
+`_update_tanlijiao14.py` 的 `UPDATE_SQL`（同时写两列）**通用改造器不覆盖**，手工改。
+
+**浏览器实测**（5050 正式实例，2026-11-21）：
+| 环节 | 结果 |
+|---|---|
+| 产品页 | 9 列全可见；「库存」列灰「未启用」角标完整（横向溢出清零） |
+| 仓库标签 | 🏭 芙蓉仓（单仓阶段用静态标签，不做只有一项的下拉） |
+| 指标卡 | 当前视图 1828 / 已启用 0 / 未启用 1828 |
+| 导航 | 「📦 库存 ▾」下拉 4 项：库存查询 / 盘点 / 归零 / 仓库布局 |
+| 新增商品 | 不 500；落库 `stock_quantity=NULL` / `aux_quantity=NULL`；新行「未启用」角标 |
+| 删除商品 | 页内二次确认（按钮变红「⚠ 确定」）→ 删除生效 |
+
+**阶段 8 踩到的 3 个坑（写进代码注释，别改）**：
+1. ⚠️ **改造器自己的校验器会误报** —— `_find_insert_block()` 原本只认
+   「列清单含目标列」的块，**改完后列里已经没有目标列** → 改完必然「找不到 INSERT」→
+   64 个文件全报 FAIL，但**文件其实改对了**。校验器必须传 `require_targets=False`。
+2. ⚠️ **原生 `alert()` / `confirm()` 会卡死渲染进程** —— 嵌入式浏览器里点一下
+   「添加产品」/「删除」直接超时 275 秒，页面彻底没反应。全部改成
+   页内 `showToast()` / 粘性武装二次确认（口径同 `stock.html` 停用 / `stock-zero.html` 归零）。
+3. ⚠️ **粘性「操作」列会盖住「库存」列** —— 大字模式下操作列 `min-width:176px`
+   把表格撑出容器 54px，右列 sticky 盖在库存角标上（只露出「未」）。
+   收到 132px + 横向内边距 15→13px → 溢出归零。
 
 ## 出货页面功能流程
 
@@ -1992,10 +2105,10 @@ COMMIT / ROLLBACK(任何异常 → 四表全回滚)
 | `stock-count-session.html`     | 575   | ⭐盘点详情（明细 + 失焦即存 + 批量粘贴 + **A5 提交确认弹框** + 「⭕ 一键归零」）★ 2026-11-18 阶段 5 / 2026-11-20 阶段 7 |
 | `stock-count-detail.html`      | 411   | ⭐**移动端盘点详情**（按分类分组 + 搜索 + 大按钮录数 + 拍照预填 + A5 提交确认）★ 2026-11-19 阶段 6 |
 | `priceboard.html`              | 523   | 码数报价                                                                       |
-| `products.html`                | 478   | 产品管理                                                                       |
+| `products.html`                | 1,088 | 产品管理（9 列；库存列走 API `stock` + 未启用置灰）                                    |
 | `notice-color.html`            | 477   | 通知彩色版                                                                      |
 | `product-categories.html`      | 449   | 商品类型                                                                       |
-| `base.html`                    | 448   | 公共布局 + 导航（6 下拉 + 6 单链 + 顶栏头像 + 「⭕ 归零」入口）                             |
+| `base.html`                    | 454   | 公共布局 + 导航（6 下拉 + 6 单链 + 顶栏头像 + 「📦 库存 ▾」子菜单）                          |
 | `stock-count.html`             | 385   | ⭐盘点单列表 + 新建弹框（4 种范围）★ 2026-11-18 阶段 5                                |
 | `_image_upload_modal.html`     | 432   | 共享图片上传弹框（旋转 90° 落盘）                                                        |
 | `notice.html`                  | 428   | 通知管理                                                                       |

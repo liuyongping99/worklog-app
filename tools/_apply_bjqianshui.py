@@ -36,13 +36,13 @@ if cur.execute("SELECT COUNT(*) FROM product WHERE weight_category_id IS NOT NUL
 start = cur.execute("SELECT MAX(product_id) FROM product").fetchone()[0] + 1
 SQL = ("INSERT INTO product "
        "(product_id, product_code, product_name, category_id, specification, model, "
-       " base_unit, aux_unit, conversion_rate, stock_quantity, aux_quantity, "
+       " base_unit, aux_unit, conversion_rate, "
        " barcode, cost_price, preset_price, status) "
-       "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+       "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
 rc = 0
 for i, r in enumerate(ROWS):
     cur.execute(SQL, (start + i, r[1], r[2], CAT, r[3], r[4], r[5], r[6],
-                      None, r[7], r[8], None, None, None, 1))
+                      None, None, None, None, 1))
     rc += 1
 if rc != len(ROWS):
     cur.execute("ROLLBACK"); fail("rowcount=%d" % rc)

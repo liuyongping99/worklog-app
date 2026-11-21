@@ -41,8 +41,12 @@ CREATE TABLE product (
     base_unit         TEXT,
     aux_unit          TEXT,
     conversion_rate   TEXT,
-    stock_quantity    INTEGER,
-    aux_quantity      TEXT,
+    -- ⚠️ 阶段 8(2026-11-21)：下面两列**已退役** —— product 表不再存任何数量。
+    --    数量只有一个真来源：product_stock(当前余额) + stock_ledger(流水)。
+    --    库里的两列**保留不用**(用户 2026-11-21 决定不 DROP，留作回滚退路)，
+    --    但**业务代码一律不读不写**。将来若要 DROP，先备好期初存档 CSV。
+    stock_quantity    INTEGER,   -- 已退役：建档期初数，别用
+    aux_quantity      TEXT,      -- 已退役：辅助数量，别用
     preset_price      REAL,
     status            INTEGER DEFAULT 1,
     created_at        TEXT DEFAULT CURRENT_TIMESTAMP,

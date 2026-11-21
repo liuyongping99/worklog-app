@@ -262,7 +262,6 @@
                     <a href="/notice" class="{% if request.endpoint == 'notice' %}active{% endif %}">📢 公司通知</a>
                     <a href="/notice-color" class="{% if request.endpoint == 'notice_color' %}active{% endif %}">🎨 通知彩色版</a>
                     <a href="/workflow" class="{% if request.endpoint == 'workflow' %}active{% endif %}">🔀 业务流程</a>
-                    <a href="/warehouse" class="{% if request.endpoint == 'warehouse' %}active{% endif %}">🏭 仓库布局</a>
                     <a href="{{ url_for('audit.audit_ocr_events') }}" class="{% if request.endpoint == 'audit.audit_ocr_events' %}active{% endif %}">📊 OCR 事件审计</a>
                 </div>
             </li>
@@ -277,9 +276,15 @@
                     <a href="{{ url_for('manage_category_prompts.manage_page') }}" class="{% if request.endpoint == 'manage_category_prompts.manage_page' %}active{% endif %}">📚 分类提示词</a>
                 </div>
             </li>
-            <li><a href="/stock" class="{% if request.endpoint == 'stock.stock_page' %}active{% endif %}" title="按仓库查看库存(阶段 4·入库过账前端已就绪)">📦 库存</a></li>
-            <li><a href="/stock-count" class="{% if request.endpoint in ('stock_count.stock_count_page', 'stock_count.stock_count_detail_page') %}active{% endif %}" title="盘点单：建单 → 数货 → 粘贴回填 → 提交对齐(阶段 5)">📋 盘点</a></li>
-            <li><a href="/stock-zero" class="{% if request.endpoint == 'stock_zero.stock_zero_page' %}active{% endif %}" title="归零：把库存余额清成 0 并置为「已启用」(阶段 7)">⭕ 归零</a></li>
+            <li class="nav-dropdown">
+                <a href="#" class="nav-dropdown-toggle">📦 库存 ▾</a>
+                <div class="nav-dropdown-menu">
+                    <a href="/stock" class="{% if request.endpoint == 'stock.stock_page' %}active{% endif %}" title="按仓库查看每个 SKU 的当前库存（阶段 2~4）">📊 库存查询</a>
+                    <a href="/stock-count" class="{% if request.endpoint in ('stock_count.stock_count_page', 'stock_count.stock_count_detail_page') %}active{% endif %}" title="盘点单：建单 → 数货 → 粘贴回填 → 提交对齐（阶段 5 / 6）">📋 盘点</a>
+                    <a href="/stock-zero" class="{% if request.endpoint == 'stock_zero.stock_zero_page' %}active{% endif %}" title="归零：把库存余额清成 0 并置为「已启用」（阶段 7）">⭕ 归零</a>
+                    <a href="/warehouse" class="{% if request.endpoint == 'warehouse' %}active{% endif %}" title="仓库布局图">🏭 仓库布局</a>
+                </div>
+            </li>
             <li><a href="/priceboard" class="{% if request.endpoint == 'priceboard' %}active{% endif %}">🧰 码数报价</a></li>
             <li class="nav-dropdown">
                 <a href="#" class="nav-dropdown-toggle">📝 操作要点 ▾</a>

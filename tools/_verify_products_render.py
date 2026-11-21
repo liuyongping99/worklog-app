@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""真实渲染 /products 模板：确认表头「序号 / 商品编号」与 10 列结构、脚本无语法错误。"""
+"""真实渲染 /products 模板：确认表头「序号 / 商品编号」与 9 列结构、脚本无语法错误。"""
 import re
 import sys
 
@@ -15,12 +15,12 @@ assert m, 'FAIL: 渲染结果找不到 product-table 表头'
 ths = re.findall(r'<th[^>]*>(.*?)</th>', m.group(1), re.S)
 ths = [re.sub(r'<[^>]+>', '', t).strip() for t in ths]
 print('rendered ths =', ths)
-assert len(ths) == 10, 'FAIL: 表头不是 10 列'
+assert len(ths) == 9, 'FAIL: 表头不是 9 列'
 assert ths[0] == '序号', 'FAIL: 第 1 列不是序号'
 assert ths[1] == '商品编号', 'FAIL: 第 2 列不是商品编号'
 assert '编号' not in ths, 'FAIL: 旧「编号」表头残留'
 assert 'renumberProductRows' in html, 'FAIL: 序号重排函数未渲染'
-assert 'colspan="10"' in html, 'FAIL: 骨架屏 colspan 未同步'
+assert 'colspan="9"' in html, 'FAIL: 骨架屏 colspan 未同步'
 print('TEMPLATE RENDER PASS')
 
 with app.test_client() as c:

@@ -8,6 +8,9 @@
   * 只覆盖截图可见的 7 个业务字段（品名/规格/型号/基本单位/辅助单位/库存/辅助数量）；
     barcode/cost_price/conversion_rate/preset_price/status/created_at/updated_at
     不在截图范围内，一律保持库内原值（updated_at 无 ON UPDATE 触发器，不擅自改时间口径）。
+  * 阶段 8（2026-11-21）：stock_quantity / aux_quantity **已退役** ——
+    两列保留在 product 表里但业务代码不再读写，
+    本脚本的 UPDATE/INSERT 也已去掉这两列（源清单里的库存/辅助数量仍参与自检）。
 
 Source: clipboard-2026-11-15T06-29-59-839Z-4cae0211.png
 清单单一数据源: tools/_tanlijiao14_data.py
@@ -32,13 +35,13 @@ STAMP = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
 BAK = r'D:/BAK/worklog_%s.db' % STAMP
 
 UPDATE_SQL = ('UPDATE product SET product_name=?, specification=?, model=?, '
-              'base_unit=?, aux_unit=?, stock_quantity=?, aux_quantity=? '
+              'base_unit=?, aux_unit=? '
               'WHERE product_code=? AND category_id=?')
 INSERT_SQL = ('INSERT INTO product '
               '(product_code, product_name, category_id, specification, model, '
               ' barcode, cost_price, base_unit, aux_unit, conversion_rate, '
-              ' stock_quantity, aux_quantity, preset_price, status) '
-              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+              ' preset_price, status) '
+              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
 
 
 def fail(msg):
@@ -46,14 +49,16 @@ def fail(msg):
 
 
 def up_values(r):
+    # 阶段 8：stock_quantity / aux_quantity 已退役（列保留在库但不再读写），
+    # UPDATE 只覆盖 品名/规格/型号/基本单位/辅助单位 五列。
     no, code, name, spec, model, base, aux, stock, auxq = r
-    return (name, spec, model, base, aux, stock, auxq, code, CATEGORY_ID)
+    return (name, spec, model, base, aux, code, CATEGORY_ID)
 
 
 def ins_values(r):
     no, code, name, spec, model, base, aux, stock, auxq = r
     return (code, name, CATEGORY_ID, spec, model, None, None,
-            base, aux, None, stock, auxq, None, 1)
+            base, aux, None, None, 1)
 
 
 def apply_changes(cur):
@@ -206,7 +211,7 @@ got = {x['product_code']: dict(x) for x in v.execute(
 print('=== POST-WRITE FIELD-BY-FIELD VERIFY ===')
 print('cat138 rows =', len(got))
 FIELDS = [('product_name', 2), ('specification', 3), ('model', 4),
-          ('base_unit', 5), ('aux_unit', 6), ('aux_quantity', 8)]
+          ('base_unit', 5), ('aux_unit', 6)]
 mismatches = []
 for r in ROWS:
     no, code, name, spec, model, base, aux, stock, auxq = r
@@ -217,11 +222,6 @@ for r in ROWS:
     for field, idx in FIELDS:
         if g[field] != r[idx]:
             mismatches.append((code, field, g[field], r[idx]))
-    if stock is None:
-        if g['stock_quantity'] is not None:
-            mismatches.append((code, 'stock_quantity', g['stock_quantity'], None))
-    elif g['stock_quantity'] is None or abs(g['stock_quantity'] - stock) > 1e-6:
-        mismatches.append((code, 'stock_quantity', g['stock_quantity'], stock))
     if g['category_id'] != CATEGORY_ID or g['status'] != 1:
         mismatches.append((code, 'category/status', g['category_id'], g['status']))
     for f in ('barcode', 'cost_price', 'conversion_rate', 'preset_price'):
@@ -239,7 +239,7 @@ for code in sorted(got):
     g = got[code]
     print(' ', g['product_id'], code, repr(g['product_name']),
           repr(g['specification']), 'model=', repr(g['model']),
-          g['base_unit'], g['aux_unit'], g['stock_quantity'], repr(g['aux_quantity']))
+          g['base_unit'], g['aux_unit'], '(retired)', '(retired)')
 v.close()
 if mismatches:
     fail('read-back mismatch; restore from %s' % BAK)

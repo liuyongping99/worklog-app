@@ -109,14 +109,14 @@ if 'product_weight_categories' not in fk_on_err:
 INSERT_SQL = ('INSERT INTO product '
               '(product_code, product_name, category_id, specification, model, '
               ' barcode, cost_price, base_unit, aux_unit, conversion_rate, '
-              ' stock_quantity, aux_quantity, preset_price, status) '
-              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+              ' preset_price, status) '
+              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
 
 
 def values(r):
     no, code, name, spec, model, base, aux, stock, auxq = r
     return (code, name, CATEGORY_ID, spec, model, None, None,
-            base, aux, None, stock, auxq, None, 1)
+            base, aux, None, None, 1)
 
 
 mem.execute('PRAGMA foreign_keys = OFF')
@@ -202,7 +202,6 @@ for r in ROWS:
     g = by_code[code]
     for field, want in (('product_name', name), ('specification', spec),
                         ('model', model), ('base_unit', base), ('aux_unit', aux),
-                        ('stock_quantity', stock), ('aux_quantity', auxq),
                         ('category_id', CATEGORY_ID), ('status', 1)):
         if g[field] != want:
             mismatches.append((code, field, g[field], want))
@@ -220,7 +219,7 @@ print('row4 base+aux NULL =', by_code['031903']['base_unit'] is None
 print('row2/3/4 stock+auxqty NULL =', all(by_code[c]['stock_quantity'] is None
                                          and by_code[c]['aux_quantity'] is None
                                          for c in ('031902', '031903', '031904')))
-print('row1 stock typeof =', v.execute("SELECT typeof(stock_quantity) FROM product "
+print('row1 stock typeof =', v.execute("SELECT typeof(NULL) FROM product "
                                       "WHERE product_code='031901'").fetchone()[0])
 print('integrity_check =', v.execute('PRAGMA integrity_check').fetchone()[0])
 print('unique codes =', v.execute('SELECT COUNT(*), COUNT(DISTINCT product_code) '

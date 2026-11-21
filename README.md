@@ -186,7 +186,7 @@ worklog-app/
 | -------------------- | --------------------- | ---------------------------------------------------------------------------------------------------------------- | ----- |
 | `product_units`      | 商品单位/规格 + YPP 码/支换算   | product_name / spec_keyword / yards_per_piece / is_usingyardforcounting                                          | 77    |
 | `product_categories` | 3 级树(1 根 + 9 大类 + 叶子) | category_code / category_name / level(1-4)/ parent_id / sort_order / status                                      | 205   |
-| `product`            | 产品库                   | product_code / product_name / category_id / specification / barcode / cost_price / stock_quantity / preset_price | 1,145 |
+| `product`            | 产品库                   | product_code / product_name / category_id / specification / barcode / cost_price / preset_price<br>⚠️ `stock_quantity` / `aux_quantity` **已退役**（阶段 8）：product 表不再存任何数量，数量走 `product_stock` + `stock_ledger`；两列**保留不用**（不 DROP），业务代码不读不写 | 1,807 |
 | `piece_conversions`  | 件数换算规则(件→张/只/令)       | product_name / units_per_piece / target_unit                                                                     | 16    |
 
 > 迁移残留:`product_units_new` 在 `_init.py` 出现,实际为旧迁移 ALTER 残留,业务上不直接用。

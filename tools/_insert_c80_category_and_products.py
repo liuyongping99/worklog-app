@@ -20,8 +20,7 @@ Source: clipboard-2026-11-14T10-04-56-823Z-975222e3.png
 商品字段映射（沿用 2026-11-14 已拍板口径）：
   商品编号->product_code, 商品全名->product_name, 规格->specification,
   型号->model, 基本单位->base_unit, 基本条码->barcode(NULL),
-  辅助单位->aux_unit, 库存数量->stock_quantity, 辅助数量->aux_quantity,
-  预设售价1 **** 脱敏 -> preset_price NULL；空格/脱敏一律 NULL。
+  辅助单位->aux_unit, 库存数量->辅助数量->预设售价1 **** 脱敏 -> preset_price NULL；空格/脱敏一律 NULL。
   cost_price / conversion_rate / preset_price / barcode 一律 NULL；status=1。
 
 两层算术自检：
@@ -158,10 +157,10 @@ for r in ROWS:
     cur.execute('INSERT INTO product '
                 '(product_code, product_name, category_id, specification, model, '
                 ' barcode, cost_price, base_unit, aux_unit, conversion_rate, '
-                ' stock_quantity, aux_quantity, preset_price, status) '
-                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                ' preset_price, status) '
+                'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
                 (code, name, probe_cat_id, spec, model, None, None,
-                 base, aux, None, stock, auxq, None, 1))
+                 base, aux, None, None, 1))
 mem.commit()
 reh = {
     'cat': mem.execute('SELECT COUNT(*) FROM product_categories WHERE category_code=?',
@@ -225,10 +224,10 @@ try:
         cur.execute('INSERT INTO product '
                     '(product_code, product_name, category_id, specification, model, '
                     ' barcode, cost_price, base_unit, aux_unit, conversion_rate, '
-                    ' stock_quantity, aux_quantity, preset_price, status) '
-                    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                    ' preset_price, status) '
+                    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
                     (code, name, cat_id, spec, model, None, None,
-                     base, aux, None, stock, auxq, None, 1))
+                     base, aux, None, None, 1))
         affected += cur.rowcount
     n_cat = cur.execute('SELECT COUNT(*) FROM product WHERE category_id=?', (cat_id,)).fetchone()[0]
     after_p = cur.execute('SELECT COUNT(*) FROM product').fetchone()[0]
@@ -268,11 +267,9 @@ for r in ROWS:
     g = by_code[code]
     for field, want in (('product_name', name), ('specification', spec),
                         ('model', model), ('base_unit', base), ('aux_unit', aux),
-                        ('aux_quantity', auxq), ('category_id', node['id']), ('status', 1)):
+                        ('category_id', node['id']), ('status', 1)):
         if g[field] != want:
             mismatches.append((code, field, g[field], want))
-    if abs((g['stock_quantity'] or 0) - stock) > 1e-6:
-        mismatches.append((code, 'stock_quantity', g['stock_quantity'], stock))
 print('FIELD-BY-FIELD MISMATCHES =', mismatches)
 print('all NULL columns =', all(all(x[f] is None for f in
       ('barcode', 'cost_price', 'conversion_rate', 'preset_price')) for x in got))
@@ -281,7 +278,7 @@ print('--- read-back ---')
 for x in got:
     print(' ', x['product_id'], x['product_code'], x['product_name'],
           repr(x['specification']), repr(x['model']), x['base_unit'], x['aux_unit'],
-          x['stock_quantity'], repr(x['aux_quantity']), x['created_at'])
+          '(retired)', '(retired)', x['created_at'])
 v.close()
 if mismatches:
     fail('read-back mismatch; restore from %s' % BAK)

@@ -35,13 +35,13 @@ for pid in IDS:
 
 SQL = ("INSERT INTO product "
        "(product_id, product_code, product_name, category_id, specification, model, "
-       " base_unit, aux_unit, conversion_rate, stock_quantity, aux_quantity, "
+       " base_unit, aux_unit, conversion_rate, "
        " barcode, cost_price, preset_price, status) "
-       "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+       "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
 written = 0
 for pid, r in zip(IDS, ROWS):
     cur.execute(SQL, (pid, r[1], r[2], CAT, r[3], r[4], r[5], r[6],
-                      None, r[7], r[8], None, None, None, 1))
+                      None, None, None, None, 1))
     written += cur.rowcount
 if written != len(ROWS):
     print("FAIL written != rows:", written, len(ROWS)); sys.exit(2)

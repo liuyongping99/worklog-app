@@ -299,6 +299,50 @@ class ProductStock:
         conn.close()
         return n
 
+    # ── 阶段 8:产品页要显示「当前仓库存」 ──────────────────────────
+    @staticmethod
+    def stock_map(warehouse_id, product_ids=None):
+        """取一批 SKU 在某仓的库存快照 → {product_id: {...}}（阶段 8 用）。
+
+        ⚠️ 为什么不用 `product.stock_quantity`：
+           那是**建档时从目录图上抄的期初数**，不是实时库存 —— 阶段 8 之前
+           产品页就是拿它当「库存」显示的，还额外错除了一个 100
+           （15971.777 显示成 159.72）。数量只有一个真来源：
+           `product_stock`（当前余额）+ `stock_ledger`（流水）。
+
+        返回：{product_id: {'quantity': float, 'is_tracking': 0/1}}
+              **没有行的 SKU 不会出现在字典里**（调用方按「查不到 = 未启用」处理）。
+
+        ⚠️ 对外显示值口径与库存页一致：**is_tracking=0 → 对外恒为 0**
+           （未启用 ≠ 真 0），由调用方决定怎么渲染。
+        """
+        conn = get_db()
+        sql = ('SELECT product_id, COALESCE(quantity, 0) AS quantity, '
+               'COALESCE(is_tracking, 0) AS is_tracking '
+               'FROM product_stock WHERE warehouse_id = ?')
+        params = [int(warehouse_id)]
+        if product_ids is not None:
+            ids = []
+            for p in product_ids:
+                try:
+                    ids.append(int(p))
+                except (TypeError, ValueError):
+                    continue
+            if not ids:
+                conn.close()
+                return {}
+            sql += ' AND product_id IN (%s)' % ','.join('?' * len(ids))
+            params.extend(ids)
+        rows = conn.execute(sql, params).fetchall()
+        conn.close()
+        return {
+            int(r['product_id']): {
+                'quantity': float(r['quantity'] or 0),
+                'is_tracking': int(r['is_tracking'] or 0),
+            }
+            for r in rows
+        }
+
     # ── 阶段 2:库存页查询 ────────────────────────────────────────
     @staticmethod
     def list_stock_view(warehouse_id, only_tracking=None, category_ids=None,

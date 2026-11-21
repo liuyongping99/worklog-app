@@ -39,14 +39,14 @@ maxid = cur.execute("SELECT MAX(product_id) FROM product").fetchone()[0]
 start = maxid + 1
 SQL = ("INSERT INTO product "
        "(product_id, product_code, product_name, category_id, specification, model, "
-       " base_unit, aux_unit, conversion_rate, stock_quantity, aux_quantity, "
+       " base_unit, aux_unit, conversion_rate, "
        " barcode, cost_price, preset_price, status) "
-       "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+       "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
 rc = 0
 for i, r in enumerate(ROWS):
     line, code, name, spec, model, bu, au, stock, auxq = r
     cur.execute(SQL, (start + i, code, name, CAT, spec, model, bu, au,
-                      None, stock, auxq, None, None, None, 1))
+                      None, None, None, None, 1))
     rc += 1
 if rc != 17:
     cur.execute("ROLLBACK"); fail("rowcount=%d" % rc)

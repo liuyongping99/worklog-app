@@ -108,14 +108,14 @@ if 'product_weight_categories' not in fk_on_err:
 INSERT_SQL = ('INSERT INTO product '
               '(product_code, product_name, category_id, specification, model, '
               ' barcode, cost_price, base_unit, aux_unit, conversion_rate, '
-              ' stock_quantity, aux_quantity, preset_price, status) '
-              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+              ' preset_price, status) '
+              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
 
 
 def values(r):
     no, code, name, spec, model, base, aux, stock, auxq = r
     return (code, name, CATEGORY_ID, spec, model, None, None,
-            base, aux, None, stock, auxq, None, 1)
+            base, aux, None, None, 1)
 
 
 mem.execute('PRAGMA foreign_keys = OFF')
@@ -201,7 +201,6 @@ for r in ROWS:
     g = by_code[code]
     for field, want in (('product_name', name), ('specification', spec),
                         ('model', model), ('base_unit', base), ('aux_unit', aux),
-                        ('stock_quantity', stock), ('aux_quantity', auxq),
                         ('category_id', CATEGORY_ID), ('status', 1)):
         if g[field] != want:
             mismatches.append((code, field, g[field], want))
@@ -214,8 +213,8 @@ print('4 always-NULL columns verified =',
                                      'conversion_rate', 'preset_price'))
           for x in got))
 print('only row4 has qty =',
-      [(x['product_code'], x['stock_quantity'], x['aux_quantity'])
-       for x in got if x['stock_quantity'] is not None or x['aux_quantity'] is not None])
+      [(x['product_code'], '(retired)', '(retired)')
+       for x in got if '(retired)' is not None or '(retired)' is not None])
 print('row8 model =', repr(by_code['060308']['model']),
       '| spec =', repr(by_code['060308']['specification']))
 print('row25 model =', repr(by_code['060324']['model']))

@@ -54,9 +54,9 @@ print("NEW IDS:", start, "..", start + 16)
 
 SQL = ("INSERT INTO product "
        "(product_id, product_code, product_name, category_id, specification, model, "
-       " base_unit, aux_unit, conversion_rate, stock_quantity, aux_quantity, "
+       " base_unit, aux_unit, conversion_rate, "
        " barcode, cost_price, preset_price, status) "
-       "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+       "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
 
 mem.execute("PRAGMA foreign_keys=OFF")
 mem.execute("BEGIN IMMEDIATE")
@@ -64,7 +64,7 @@ for i, r in enumerate(ROWS):
     line, code, name, spec, model, bu, au, stock, auxq = r
     mem.execute(SQL, (
         start + i, code, name, CAT, spec, model,
-        bu, au, None, stock, auxq,
+        bu, au, None,
         None, None, None, 1,
     ))
 mem.execute("COMMIT")
@@ -80,7 +80,7 @@ print("  FK violations:", mem.execute("SELECT COUNT(*) FROM pragma_foreign_key_c
 print("  new rows readback:")
 for r in mem.execute(
     "SELECT product_id, product_code, product_name, specification, model, base_unit, aux_unit, "
-    "stock_quantity, aux_quantity, status FROM product WHERE category_id=? ORDER BY product_id", (CAT,)
+    "status FROM product WHERE category_id=? ORDER BY product_id", (CAT,)
 ):
     print("   ", dict(r))
 mem.close()

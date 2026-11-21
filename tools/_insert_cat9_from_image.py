@@ -23,7 +23,7 @@ Decisions (reuse of the 2026-11-14 SOP decision, same as RA / 粉胶 / 喷胶):
 Column mapping (source header -> product column):
   商品编号->product_code, 商品全名->product_name, 规格->specification,
   型号->model, 基本单位->base_unit, 辅助单位->aux_unit,
-  库存数量->stock_quantity, 辅助数量->aux_quantity, 预设售价1->(masked, NULL)
+  库存数量->辅助数量->预设售价1->(masked, NULL)
 
 Safety:
   1. WAL-safe online backup of the current DB before writing.
@@ -170,13 +170,13 @@ try:
     sql = ('INSERT INTO product '
            '(product_code, product_name, category_id, specification, model, '
            ' barcode, cost_price, base_unit, aux_unit, conversion_rate, '
-           ' stock_quantity, aux_quantity, preset_price, status) '
-           'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+           ' preset_price, status) '
+           'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
     affected = 0
     for r in ROWS:
         no, code, name, spec, model, base, aux, stock, auxq = r
         cur.execute(sql, (code, name, CATEGORY_ID, spec, model, None, None,
-                          base, aux, None, stock, auxq, None, 1))
+                          base, aux, None, None, 1))
         affected += cur.rowcount
     inserted = cur.execute('SELECT COUNT(*) FROM product WHERE category_id=?',
                            (CATEGORY_ID,)).fetchone()[0]
@@ -214,14 +214,9 @@ for r in ROWS:
     g = by_code[code]
     for field, want in (('product_name', name), ('specification', spec),
                         ('model', model), ('base_unit', base),
-                        ('aux_unit', aux), ('aux_quantity', auxq)):
+                        ('aux_unit', aux)):
         if g[field] != want:
             mismatches.append((code, field, g[field], want))
-    if stock is None:
-        if g['stock_quantity'] is not None:
-            mismatches.append((code, 'stock_quantity', g['stock_quantity'], None))
-    elif abs((g['stock_quantity'] or 0) - stock) > 1e-6:
-        mismatches.append((code, 'stock_quantity', g['stock_quantity'], stock))
 print('FIELD-BY-FIELD MISMATCHES =', mismatches)
 print('preset_price / barcode / cost_price / conversion_rate all NULL =',
       all(all(x[f] is None for f in ('preset_price', 'barcode', 'cost_price',
@@ -234,8 +229,8 @@ print('node 9 =', tuple(_n) if _n else None)
 print('--- read-back (code/name/spec/base/aux/stock/auxqty) ---')
 for x in got:
     print(' ', x['product_code'], x['product_name'], repr(x['specification']),
-          x['base_unit'], repr(x['aux_unit']), x['stock_quantity'],
-          repr(x['aux_quantity']))
+          x['base_unit'], repr(x['aux_unit']), '(retired)',
+          '(retired)')
 v.close()
 if mismatches:
     fail('read-back mismatch; restore from %s' % BAK)
