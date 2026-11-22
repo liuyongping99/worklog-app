@@ -13,7 +13,7 @@
     (SQLite 里 NULL 互不相同,普通 UNIQUE(name, spec) 拦不住)
 
 被测:
-  1. 索引存在且键是 COALESCE 表达式
+  1. 索引状态与「有没有重复键」一致(⭐ 2026-11-21 20:06 口径变更后重写,见 TestIndexShape)
   2. 精确重复 → ProductConflictError(400)
   3. 规格为空的重复 → ProductConflictError(400)
   4. 空格变体 → **允许**并存(不报错)
@@ -74,16 +74,118 @@ class _TempDb(unittest.TestCase):
 
 
 class TestIndexShape(unittest.TestCase):
-    def test_index_exists_with_coalesce_key(self):
-        """索引必须存在,且键是 COALESCE 表达式(否则 NULL 规格重复拦不住)。"""
+    """⭐ **2026-11-21 20:06 用户拍板后口径变了** —— 本类跟着改,别改回去。
+
+    旧口径(阶段 1 立):生产库**必须**有 `uk_product_name_spec` 唯一索引。
+    新口径:**全库允许重复 (品名,规格)** —— 建档时图上有两行同名同规格
+    (海绵 / 10mm中密),用户决定「按图原样硬导入」→ 库里**已经有重复键**。
+    此时**不能**建唯一索引:建了会 `IntegrityError` → **init_db 失败**
+      ① 生产服务重启即崩(Flask 启动就炸)
+      ② 整个 pytest 套件全挂(测试库是生产库的副本 → 同样炸)
+    → 改成:**先探有没有重复键 —— 没有才建(新鲜库仍带这道护栏);有就跳过 + 留日志,
+      绝不抛异常。**
+
+    ⚠️ **应用层的老口径不变**:`Product.create` 遇重复仍抛 `ProductConflictError`。
+    ⚠️ **引擎侧兜底不变**:重复键一律作废 → 落「待人工」,绝不静默挑一个。
+    """
+
+    _PROD_DB = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'worklog.db')
+
+    def _index_sql(self, db_path):
         import sqlite3
-        conn = sqlite3.connect(os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'worklog.db'))
-        row = conn.execute("SELECT sql FROM sqlite_master WHERE type='index' "
-                           "AND name='uk_product_name_spec'").fetchone()
-        conn.close()
-        self.assertIsNotNone(row, 'uk_product_name_spec 索引不存在')
-        self.assertIn('COALESCE', row[0].upper())
+        conn = sqlite3.connect(db_path)
+        try:
+            return conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type='index' "
+                "AND name='uk_product_name_spec'").fetchone()
+        finally:
+            conn.close()
+
+    def _dup_group_count(self, db_path):
+        import sqlite3
+        conn = sqlite3.connect(db_path)
+        try:
+            return conn.execute(
+                "SELECT COUNT(*) FROM ("
+                "  SELECT product_name, COALESCE(specification, '') AS sk"
+                "  FROM product GROUP BY product_name, sk HAVING COUNT(*) > 1)"
+            ).fetchone()[0]
+        finally:
+            conn.close()
+
+    def _drop_tmp(self, path):
+        for ext in ('', '-wal', '-shm'):
+            p = path + ext
+            if os.path.exists(p):
+                try:
+                    os.unlink(p)
+                except OSError:
+                    pass
+
+    def test_prod_db_index_state_matches_dup_count(self):
+        """索引状态必须与「有没有重复键」一致:
+        有重复 → **不能**建(建了 init_db 会崩);没重复 → **必须**建(护栏不能丢)。"""
+        dups = self._dup_group_count(self._PROD_DB)
+        row = self._index_sql(self._PROD_DB)
+        if dups:
+            self.assertIsNone(
+                row, '库里有 %d 组重复(品名,规格),却还建着唯一索引 → init_db 会崩' % dups)
+        else:
+            self.assertIsNotNone(row, '库里没有重复,却没建唯一索引 → 护栏丢了')
+            self.assertIn('COALESCE', row[0].upper())
+
+    def test_fresh_db_still_has_index(self):
+        """新鲜库(没有重复)仍要建唯一索引 —— 这道护栏没丢。"""
+        tmp = tempfile.NamedTemporaryFile(suffix='.db', delete=False)
+        tmp.close()
+        orig = _db.DB_PATH
+        try:
+            _db.DB_PATH = tmp.name
+            from models import init_db
+            init_db()
+            row = self._index_sql(tmp.name)
+            self.assertIsNotNone(row, '新鲜库没有建 uk_product_name_spec')
+            self.assertIn('COALESCE', row[0].upper())
+        finally:
+            _db.DB_PATH = orig
+            self._drop_tmp(tmp.name)
+
+    def test_init_db_with_duplicate_does_not_crash(self):
+        """⭐ 阶段 9 的核心修复:库里已有重复键时,再跑 `init_db()` **不许抛异常**。
+
+        旧实现裸建唯一索引 → IntegrityError → init_db 失败
+        → Flask 起不来 + 整个 pytest 套件全挂。这条是那条崩溃的**回归防线**。
+        """
+        tmp = tempfile.NamedTemporaryFile(suffix='.db', delete=False)
+        tmp.close()
+        orig = _db.DB_PATH
+        try:
+            _db.DB_PATH = tmp.name
+            from models import init_db
+            init_db()
+            import sqlite3
+            conn = sqlite3.connect(tmp.name)
+            # 模拟生产态:用户 2026-11-21 20:06 拍板「全库允许重复」→ 索引已被删掉,
+            # 然后图上有两行同名同规格被按图原样硬导入进来。
+            conn.execute("DROP INDEX IF EXISTS uk_product_name_spec")
+            conn.execute("INSERT INTO product_categories (category_code, category_name,"
+                         " parent_id, level, sort_order, status)"
+                         " VALUES ('T900','重复测试类', NULL, 1, 1, 1)")
+            cid = conn.execute("SELECT id FROM product_categories WHERE category_code='T900'").fetchone()[0]
+            conn.execute("INSERT INTO product (product_code, product_name, category_id,"
+                         " specification, base_unit) VALUES ('DUP1','重复品',?,'0.9','码')", (cid,))
+            conn.execute("INSERT INTO product (product_code, product_name, category_id,"
+                         " specification, base_unit) VALUES ('DUP2','重复品',?,'0.9','码')", (cid,))
+            conn.commit()
+            conn.close()
+            # 再跑一次 init_db —— 旧实现在这一行 IntegrityError 崩掉
+            init_db()
+            row = self._index_sql(tmp.name)
+            self.assertIsNone(row, '有重复键时不该建唯一索引')
+        finally:
+            _db.DB_PATH = orig
+            self._drop_tmp(tmp.name)
 
 
 class TestUniqueness(_TempDb):

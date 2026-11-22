@@ -108,7 +108,7 @@ worklog-app/
 │   ├── ocr_pipeline.py     # 辅助：行级图 OCR pipeline 共享层（RecordImageProcessor，三订单共用，437 行）
 │   ├── ocr_log.py          # 辅助：业务日志上下文（set_log_context / clear_log_context，242 行）
 │   ├── inventory_engine.py # 辅助：库存折算/SKU 匹配引擎（纯函数，无 DB 依赖；L0~L5 级联 + 单位折算 + 重复键作废，259 行）★ 2026-11-16 新增
-│   ├── stock_posting.py    # 辅助：⭐入库过账服务层（阶段 3；A2 单事务 + A1/A4 契约，494 行）★
+│   ├── stock_posting.py    # 辅助：⭐过账服务层（阶段 3 入库 → 阶段 9 参数化；A2 单事务 + A1/A4 契约，1,036 行；`PostingSpec` + `SPECS` 白名单，入库/出货/装柜**共用同一条写路径**）★
 │   ├── stock_counting.py   # 辅助：⭐盘点服务层（阶段 5；A5 差额计算 + 建单 / 粘贴 / 导出 / 提交，440 行）★ 2026-11-18 新增
 │   ├── stock_zeroing.py    # 辅助：⭐归零 + 启停服务层（阶段 7；zero_products / set_tracking / zero_all_in_count，自管 BEGIN IMMEDIATE 单一事务，372 行）★ 2026-11-20 新增
 │   ├── voice_pipeline.py / voice_llm.py / voice_fuzzy.py / voice_baidu.py  # 辅助：语音三档管线（150 / 176 / 135 / 90 行）★
@@ -118,9 +118,9 @@ worklog-app/
 │   ├── info_pages.py       # 蓝图：首页/价格板/通知/流程/仓库/要点/缺货（87 行）
 │   ├── notice.py           # 蓝图：/notice + REST API（220 行）
 │   ├── products.py         # 蓝图：商品管理（369 行；⭐`_attach_stock()` 给列表/新建/更新三个响应补 `stock`+`is_tracking` 并 **pop 掉已退役的 stock_quantity/aux_quantity**）
-│   ├── shipping.py         # 蓝图：出货页 + YPP 核查 + REST + AI/OCR + 自适应提示词 + placement + copy-paper + _is_no_ai_match_item（2,508 行）
+│   ├── shipping.py         # 蓝图：出货页 + YPP 核查 + REST + AI/OCR + 自适应提示词 + placement + copy-paper + _is_no_ai_match_item + ⭐A6 解锁守卫（2,552 行）
 │   ├── inbound.py          # 蓝图：入库页 + 行级图片 + placement + align 复制至出货（1,891 行）
-│   ├── loading.py          # 蓝图：装柜页 + 行级图片 + placement + img_cols + copy-paper 后端（1,737 行）
+│   ├── loading.py          # 蓝图：装柜页 + 行级图片 + placement + img_cols + copy-paper 后端 + ⭐A6 解锁守卫（1,763 行）
 │   ├── search.py           # 蓝图：/unified-search 综合查找（80 行）
 │   ├── staff.py            # 蓝图：/staff 人员档案（177 行）
 │   ├── vehicles.py         # 蓝图：/vehicles 车辆档案（140 行）
@@ -129,7 +129,7 @@ worklog-app/
 │   ├── category_prompts_manage.py # 蓝图：/manage/category-prompts + REST（117 行）★
 │   ├── mobile_shipping.py  # 蓝图：/m/* 移动端当天出货（231 行）★
 │   ├── point_count.py      # 蓝图：/tools/point-count 独立点数 + REST（408 行，含 bp+bp_api 两个 Blueprint）★
-│   ├── stock.py            # 蓝图：/stock 库存查询 + 入库过账端点 + 停用/启用端点（570 行，含 bp+bp_api 两个 Blueprint；`_parse_stock_query(only_tracking=_UNSET, product_ids=None)` 覆盖参数）★
+│   ├── stock.py            # 蓝图：/stock 库存查询 + 入库过账端点 + 停用/启用端点（701 行，含 bp+bp_api 两个 Blueprint；`_parse_stock_query(only_tracking=_UNSET, product_ids=None)` 覆盖参数）★
 │   ├── stock_count.py      # 蓝图：⭐/stock-count 盘点单页 + 11 个 REST 端点（622 行，含 bp+bp_api 两个 Blueprint；录数端点加可选 client_counted_at → 并发冲突提示）★ 2026-11-18
 │   ├── stock_count_mobile.py # 蓝图：⭐/m/stock-count 移动端盘点（348 行；**只读 + 2 个辅助端点，不含任何写路径** —— 写操作复用阶段 5 同一套 API）★ 2026-11-19
 │   ├── stock_zero.py       # 蓝图：⭐/stock-zero 归零页 + 3 个 REST 端点（270 行，含 bp+bp_api 两个 Blueprint；归零 / 停用 / 重新启用纠错）★ 2026-11-20
@@ -140,10 +140,10 @@ worklog-app/
 │   ├── _smart_add_modal.html    # 共享智能添加弹框（1,741 行）
 │   ├── _image_upload_modal.html # 共享图片上传弹框（432 行）
 │   ├── _placement_count_modal.html # 共享摆放图清点弹框（102 行，三订单共用）
-│   ├── _stock_posting_modal.html   # 共享入库过账弹框 + 冲销二次确认（560 行，仅入库页引入）★ 2026-11-18
+│   ├── _stock_posting_modal.html   # 共享过账弹框 + 冲销二次确认（665 行，**入库 / 出货 / 装柜三页共用**；阶段 9 参数化为 `window.STOCK_BIZ` + `_spApi`）★ 2026-11-22
 │   ├── _voice_input_modal.html   # 共享语音录入弹框（129 行，仅出货页引入）
 │   ├── _ypp_review_include.html   # 共享 YPP 核查逻辑 + 样式（166 行，三页 YPP 页共用）★
-│   ├── 三大订单: shipping-records.html（2,585）/ inbound-records.html（2,456）/ loading-orders.html（1,819）
+│   ├── 三大订单: shipping-records.html（2,696）/ inbound-records.html（2,546）/ loading-orders.html（1,898）
 │   ├── 商品管理: product-units.html（273）/ product-categories.html（449）/ products.html（1,088）/ piece-conversions.html（125）
 │   ├── 信息页: notice.html（428）/ notice-color.html（477）/ priceboard.html（523）/ workflow.html（71）/ warehouse.html（46）
 │   ├── 操作要点: count-tips.html（741） / huandan-guide.html（642） / billing-tips.html（569）
@@ -332,7 +332,9 @@ worklog-app/
 - `_smart_add_modal.html`（1,588 行）—— 智能添加明细：📷 AI 图片识别（`#aiEngine` 四选项：Moonshot / **PaddleOCR+MiniMax（默认，推荐）** / PaddleOCR+DeepSeek / 纯 PaddleOCR）+ 📝 文本输入（DeepSeek 结构化）
 - `_record_image_script.html`（1,185 行）—— 行级图片所有交互：匹配徽章列动态插入、异步 OCR+AI 比对、人工 ✓ 确认 / 👤 已确认、re-ocr/fuzzy/ai-judge/ocr-detail 按钮、自适应提示词弹框；出货页初始化会调用 `bindReOcrButtons()` 让「重 OCR」按钮在每次刷新后也能响应。内含 31 个具名 `function` + 5 个箭头函数变量 + 3 个 `window.*` 导出（`setImgCols` / `openImageModalForRecord` / `recordImageUploaded`）
 - `_placement_count_modal.html`（102 行）—— 摆放图交互式清点弹框，三订单共用；内部同时引入 `placement_count.js` 与 `loading_placement_count.js` ★
-- `_stock_posting_modal.html`（560 行）—— **入库过账弹框 + 冲销二次确认弹框**（**仅入库页引入**，2026-11-18 阶段 4）：`openStockPostModal` / `confirmStockPost` / `openStockReverseModal` / `confirmStockReverse` / `refreshStockBadges` + 轻提示 toast（`#spToast`）★
+- `_stock_posting_modal.html`（665 行）—— **过账弹框 + 冲销二次确认弹框**（**入库 / 出货 / 装柜三页共用**，阶段 9 参数化）：`openStockPostModal` / `confirmStockPost` / `openStockReverseModal` / `confirmStockReverse` / `refreshStockBadges` + 轻提示 toast（`#spToast`）★
+  - ⭐ 阶段 9 起由页面注入 `window.STOCK_BIZ`（`inbound` / `outbound` / `loading`）决定标题、端点前缀与徽章刷新目标 → **一份模板三种业务，绝不复制第二份弹框**
+  - ⭐ D1 对冲：弹框内「余额对账表」显示 **当前余额 / 本单扣减 / 扣后余额** 三列，负数标红并给预警
 - `_voice_input_modal.html`（129 行）—— 语音录入弹框（**仅出货页引入**，入口 `/api/v1/voice/recognize`/`/confirm`）
 
 ### `blueprints/inbound.py` — 入库（39 个端点，2026-10-28 盘点）
@@ -457,7 +459,7 @@ PC 端的 `/m/inbound` + `/m/inbound/order/<oid>` / `/m/loading` + `/m/loading/o
 
 用于"独立点数"场景：临时开会话 → 连续拍照 → 标记支/散码 → 导出 CSV。不挂订单/明细，纯独立工具。
 
-### `blueprints/stock.py` — 库存查询 + 入库过账（bp + bp_api 两个 Blueprint，9 个端点，2026-11-17）★
+### `blueprints/stock.py` — 库存查询 + 过账端点（bp + bp_api 两个 Blueprint，15 个端点，2026-11-22 阶段 9 后）★
 
 **阶段 2 · 只读**：不写任何库存数据。
 **阶段 3 · 写库**：过账 / 冲销 —— **事务与写入契约在 `blueprints/stock_posting.py`（服务层）**，
@@ -475,20 +477,45 @@ PC 端的 `/m/inbound` + `/m/inbound/order/<oid>` / `/m/loading` + `/m/loading/o
 - `POST /inbound-orders/<int:order_id>/post` 📥 **入库过账**（阶段 3）
 - `POST /inbound-orders/<int:order_id>/reverse` ↩ **红字冲销**（阶段 3）
 - `GET /inbound-orders/<int:order_id>/stock-status` 过账状态 + 跳过清单 + 未启用提示（阶段 4 徽章数据源）
+- `POST /shipping-orders/<int:order_id>/post` 📤 **出货扣减**（阶段 9 新增）
+- `POST /shipping-orders/<int:order_id>/reverse` ↩ **出货红字冲销**（阶段 9 新增）
+- `GET /shipping-orders/<int:order_id>/stock-status` 出货扣减状态（阶段 9 新增）
+- `POST /loading-orders/<int:order_id>/post` 📤 **装柜扣减**（阶段 9 新增）
+- `POST /loading-orders/<int:order_id>/reverse` ↩ **装柜红字冲销**（阶段 9 新增）
+- `GET /loading-orders/<int:order_id>/stock-status` 装柜扣减状态（阶段 9 新增）
+
+⭐ 阶段 9 的 6 个新端点**全部走同一套服务层**（`stock_posting.py` 的 `post_order` / `reverse_order` / `get_stock_status`），
+差别只有 `PostingSpec` 的 `biz_type` 与 `sign` —— **没有第二份写路径**。
 
 ⚠️ `/api/*` 不在登录闸门白名单 → 这套 API **自己判 session**，没登录返回 401 + JSON。
 ⭐ **改账类端点**（post / reverse）额外走 `_require_operator()`：session 里没有 `operator_id` 直接 401
 （A7：改账必须留痕，`audit_log.user_id` 不允许为 NULL）。
 
-### `blueprints/stock_posting.py` — 入库过账服务层（2026-11-17 新增）★
+### `blueprints/stock_posting.py` — 过账服务层（阶段 3 新增 · 阶段 9 参数化，2026-11-22）★
 
 阶段 3 的**核心**。过账要跨 4 张表写在**同一个事务**里，这活儿不该塞在 HTTP 层。
 
-- `post_inbound_order(order_id, operator_id, operator_name)` → 入库过账
-- `reverse_inbound_order(order_id, operator_id, operator_name)` → 红字冲销
-- `get_stock_status(order_id)` → 过账状态 / 跳过清单 / 未启用提示（含 `warehouse` 仓库名 + 每行 `resolvable`）
-- `get_stock_status_bulk(order_ids)` → **批量**版（2026-11-18 阶段 4）—— 列表页徽章用，
-  一次连接查完所有单，避免前端逐单请求
+⭐ **阶段 9 把它参数化成三业务共用**（`PostingSpec` + `SPECS` 白名单，829 → 1,036 行）：
+
+```python
+@dataclass(frozen=True)
+class PostingSpec:
+    biz_type: str        # 'inbound' / 'outbound' / 'loading'
+    order_table: str     # 单据表
+    record_table: str    # 明细表
+    label: str           # '入库单' / '出货单' / '装柜单'
+    sign: int            # +1 = 入库（加库存） / -1 = 出库装柜（减库存）
+```
+
+- `SPECS` —— **白名单注册表**（`inbound` / `outbound` / `loading`）；`get_spec()` 只认这里的 key，
+  未知类型直接 `PostingError(400)` —— **不猜、不兜底**
+- ⚠️ `order_table` / `record_table` **只从 `SPECS` 取，绝不接受外部传参** —— 表名要拼进 SQL 字符串
+- `post_order(spec, order_id, operator_id, operator_name)` → **三业务共用的写路径**
+- `reverse_order(spec, order_id, operator_id, operator_name)` → **三业务共用的红字冲销**
+- `get_stock_status(order_id, spec=None)` / `get_stock_status_bulk(order_ids, spec=None)` → 状态 / 跳过清单 / 未启用提示
+- `has_live_posting(biz_type, order_pk)` → **A6 解锁守卫**的唯一判定口径（入库 / 出货 / 装柜共用）
+- `post_inbound_order(...)` / `reverse_inbound_order(...)` → **阶段 3 的薄包装**（保留给既有调用方，行为零变化）
+- `post_message(spec, result)` / `reverse_message(spec, result)` → 统一提示文案
 - `PostingError(message, status)` → 带 HTTP 状态码的业务异常，蓝图直接转 JSON
 
 ⭐ **A2 事务边界**：`_tx_conn()` 把 `conn.isolation_level = None`（Python sqlite3 默认会隐式管事务，
@@ -1631,6 +1658,30 @@ COMMIT / ROLLBACK(任何异常 → 四表全回滚)
   列数 == ? 数 == 元组长度 + `py_compile` + 临时库试插，64/64 通过才算数）。
 - 改造器的**自检失败 ≠ 改造失败**：报 FAIL 时先看 diff 再下结论。
 
+### 37. ⚠️⚠️ 内联 `<script>` 里的**字面量 `</script>`** 会腰斩整个脚本块（2026-11-22 · 阶段 9 浏览器实测踩中）
+
+**现象**：出货页点「📤 扣减」→ **弹框打不开、按钮像没绑事件**；
+但页面其余部分完全正常，后端 API 手工调也正常 —— 第一反应是「前端没绑 onclick」。
+
+**真因**：`templates/_stock_posting_modal.html` 的 JS **注释**里写了
+`<script>window.STOCK_BIZ = ...;</script>` 当示例。
+HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 script 元素** →
+弹框的脚本块被腰成两半 → **SyntaxError** → 弹框的
+`openStockPostModal` / `confirmStockPost` 全部没定义 → **功能静默失效**。
+（**入库页、入库过账弹框也一起中招** —— 一个共享模板污染三个页面。）
+
+**修法**：
+- 注释里只写 JS 那一行，**绝不带 HTML 标签**；并加一条警示注释说明原因。
+- ⭐ 新增 `tools/check_inline_script_tags.py`：**全站 54 个页面渲染 → 逐个内联块 `node --check`**
+  → 当前 **0 问题**。这是**长期守门**，以后任何人往内联块里贴 HTML 标签都会被体检抓出来。
+- `tests/test_stock_outbound.py` 第 10 组加静态断言（全仓模板内联块无字面量 `</script>`）。
+
+**教训**：
+- **内联脚本里出现 `</script>` = 静默的功能失效** —— 不报错、不 500，只是那个功能不工作了。
+  这种 bug 极难靠「读代码」发现（注释看起来完全正常），只能靠**渲染后跑语法检查**。
+- 共享模板的**一个字符**能同时废掉三个页面 —— 改共享模板后要**逐页实测**，别只测一个。
+- 页面里"按钮点了没反应"时，**先查浏览器 Console 有没有 SyntaxError**，别急着查后端。
+
 ## §34 盘点单（移动端 · 阶段 6）★ 2026-11-19
 
 站在货堆前用手机逐个数/拍，录进**同一张盘点单**（PC 和手机写同一单）。
@@ -1828,6 +1879,141 @@ COMMIT / ROLLBACK(任何异常 → 四表全回滚)
 3. ⚠️ **粘性「操作」列会盖住「库存」列** —— 大字模式下操作列 `min-width:176px`
    把表格撑出容器 54px，右列 sticky 盖在库存角标上（只露出「未」）。
    收到 132px + 横向内边距 15→13px → 溢出归零。
+
+## §37 出货 / 装柜扣减库存（阶段 9 · V2 上线）★ 2026-11-22
+
+先说结论：**出货和装柜都能扣库存了** —— 两页订单头各多一个「📤 扣减」按钮，
+和入库的「📥 过账」完全对称；「↩ 冲销」写反向流水把余额退回去。
+**零表结构变更**（不做预留/占用 → `available = on_hand` 仍成立）。
+
+| 层 | 文件 | 内容 |
+|---|---|---|
+| 服务层 | `blueprints/stock_posting.py`（797 → **1,036 行**） | ⭐`PostingSpec` + `SPECS` 白名单；`post_order` / `reverse_order` / `get_stock_status` / `has_live_posting` —— **三业务共用一条写路径** |
+| HTTP 层 | `blueprints/stock.py`（570 → **701 行**） | 6 个新端点（出货 3 + 装柜 3）；入库端点降级为**薄包装**，行为零变化 |
+| 蓝图 | `blueprints/shipping.py`（2,552 行）/ `blueprints/loading.py`（1,763 行） | ⭐**A6 解锁守卫** + 页面注入 `group['stock_post']`（出货主键 `id`，装柜主键 `order_pk`） |
+| 前端 | `templates/_stock_posting_modal.html`（546 → **665 行**） | ⭐**参数化**：入库 / 出货 / 装柜**三页共用一份弹框**（`window.STOCK_BIZ` + `_spApi` + `_spFindGroup`） |
+| 前端 | `templates/shipping-records.html`（2,696 行）/ `loading-orders.html`（1,898 行） | 徽章区 + 「📤 扣减」+「↩ 冲销」（**独立容器**，不受 `lock-hide`/`lock-show` 控制 → 锁定前也看得见禁用态） |
+| 前端 | `templates/stock.html`（500 行）/ `stock-zero.html`（509 行） | 负数标红（`.stk-card td.qty.neg`） |
+| 模型 | `models/_init.py` | ⭐`init_db()` 建 `uk_product_name_spec` 唯一索引前**先探重复键** —— 有重复就跳过并留日志，**绝不抛异常**（见下方「init_db 崩溃根因」） |
+| 测试 | `tests/test_stock_outbound.py`（**24 条 / 十组**，794 行） | 服务层 / 出货 / 装柜 / 冲销 / A6 / 负数 / 盘点兼容 / 余额可见 / 静态扫描 / 内联脚本 |
+| 守门 | `tools/check_inline_script_tags.py`（137 行） | ⭐全站 54 页内联 JS 语法体检（逐块 `node --check`）—— 长期守门，防「静默失效」 |
+
+⭐ **`init_db()` 崩溃根因（阶段 9 顺手修的）**：
+用户 2026-11-21 20:06 拍板「全库允许重复 (品名,规格)」（建档时图上有两行同名同规格，按图原样硬导入）
+→ 生产库**有 1 组重复键** → 旧代码裸建唯一索引 → `IntegrityError` → **`init_db()` 失败**
+→ ① 生产服务重启即崩（Flask 启动就炸）② **整个 pytest 套件全挂**（测试库是生产库的副本 → 同样炸）。
+修法：**先探有没有重复键 —— 没有才建**（新鲜库仍带这道护栏）；有就跳过 + 留日志，**绝不抛异常**。
+⚠️ 应用层老口径**不变**（`Product.create` 遇重复仍抛 `ProductConflictError`）；
+引擎侧兜底**不变**（重复键一律作废 → 落「待人工」）。
+
+⭐ **服务层是泛化，不是复制**：`PostingSpec` 的 `sign` 是**唯一**的新增维度
+（入库 `+1` 加库存 / 出货 · 装柜 `-1` 减库存），`biz_type` 决定幂等键前缀与流水分区。
+**绝不复制第二份写路径** —— 复制写路径 = 两套逻辑 = 两套 bug。
+
+### ⭐ 阶段 9 的关键口径（拍板后写进代码注释，别改）
+
+| # | 口径 | 结论 |
+|---|---|---|
+| 1 | 扣减时点 | 订单**锁定后**点独立的「📤 扣减」按钮（与入库对称；锁定 = 核查完成） |
+| 2 | 自动还是手动 | **手动**（独立按钮 + 徽章 + 冲销）—— 主流进销存都是"出库单审核时扣减" |
+| 3 | 装柜扣不扣 | ✅ **两个都扣**（用户 2026-11-21 拍板），**不做单据关联** |
+| 4 | 历史单补不补扣 | ✅ **不补**（896 张已锁定出货单不管）—— 库存从没入过账，补扣 = 大负数 |
+| 5 | 预留/占用 | ✅ **不做** → `available = on_hand` 仍成立 → **零表结构变更** |
+| 6 | 幂等键 | 出货 `outbound:{record_id}`、装柜 `loading:{record_id}`（行级）—— 前缀不同，两表 record_id 撞号也不冲突 |
+| 7 | 流水符号 | `quantity` 取负；`raw_quantity` 保留正数原值；`posted_qty` 存**绝对值**（符号由流水承载） |
+| 8 | 业务日期 | `occurred_at` = 出货/装柜单的 `date`（A4：补录上周的单，流水就归上周） |
+| 9 | 未启用商品 | 流水照记、对外显示 0、**不自动启用**（与入库对称；A8：启用只走盘点 / 归零） |
+| 10 | 库存变负 | **允许**（超卖/账实不符），库存页标红，**不阻断**扣减 |
+| 11 | 移动端 | ✅ **不做**扣减（口径 13） |
+| 12 | 冲销符号 | 冲销量 = `-原流水.quantity` → **符号无关**，正负单都能冲 |
+
+### ⭐ A6 解锁守卫补齐（阶段 9 前只有入库有）
+
+| 单据 | 阶段 9 前 | 阶段 9 后 |
+|---|---|---|
+| 入库 | ✅ `has_live_posting('inbound', order_id)` → 403 | 不变（`blueprints/inbound.py`） |
+| 出货 | ❌ **无守卫**，直接解锁 | ✅ `has_live_posting('outbound', order_id)` → 403 |
+| 装柜 | ❌ **无守卫**，直接解锁 | ✅ `has_live_posting('loading', order_id)` → 403 |
+
+403 文案：**「该订单已扣减库存,请先红字冲销后再解锁」** —— 必须**原样透出到界面**，
+前端不能吞成笼统的「请求失败」（用户看不懂就不知道下一步该干什么）。
+
+### ⚠️ 阶段 9 浏览器实测查出的 3 个真 bug（**写进代码注释，别改**）
+
+1. ⚠️⚠️ **内联 `<script>` 里出现字面量 `</script>` → 整个脚本块被腰斩**。
+   `_stock_posting_modal.html` 的 JS 注释里原本写了
+   `<script>window.STOCK_BIZ = ...;</script>` 作为示例 → HTML 解析器**提前截断 script 元素**
+   → 弹框脚本块 SyntaxError → **出货 / 装柜 / 入库三个页面的过账弹框全部静默失效**
+   （页面照常渲染、服务端 API 也正常，极易误判成"按钮没绑定"）。
+   → **内联块里绝不能出现字面量 `</script>`**；已加 `tools/check_inline_script_tags.py` 全站体检
+   （54 页 → 当前 0 问题）+ `tests/test_stock_outbound.py` 静态断言。
+2. ⚠️⚠️ **A6 守卫走原生 `alert()` → 冻结整个渲染线程**。
+   阶段 9 让「已扣减后解锁 → 403」成为**日常可达路径**，而 `toggleLock` 失败分支用原生 `alert()`
+   → 嵌入式浏览器里点一下直接超时 275 秒、整页无响应，**而服务端 API 一直 200** → 极易误判成后端挂了。
+   → 已全部改成页内 toast（`_pageToast` → 共享弹框的 `_spToast`），装柜页 `handleApiError` 一并改。
+   （与 §35 / §36 的告警同源：**页面里不要用原生 `alert()` / `confirm()` / `prompt()`**。）
+3. ⚠️ **余额对账表对「已扣减行」做幽灵预估**。
+   已扣减的行仍按"再扣一次"算扣后余额（实测：当前 -99、预估扣后 -199），
+   但幂等本来就会挡住重复扣减、实际余额纹丝不动 → **显示了一个不会发生的余额**。
+   → `get_stock_status` 对 `state == 'posted'` 的行 `planned_qty = None`、`balance_after = balance`；
+   前端「本单扣减」列改显示 `posted_quantity`（已扣减量）。
+
+### 浏览器实测结果（5051 副本实例 · 2026-11-22）
+
+| 环节 | 结果 |
+|---|---|
+| 出货扣减 | 弹框标题「📤 出货扣减」；余额对账表 50 码 → **-1162.5 码** + 负数预警；确认后徽章「✓ 已扣减」 |
+| 出货流水 | `outbound:4608` `quantity=-1212.5` / `raw_quantity=1212.5` / `balance_after=-1162.5` / `posted_qty=1212.5`（绝对值） |
+| A6 守卫（出货） | PATCH → **403**，toast「该订单已扣减库存,请先红字冲销后再解锁」，页面 **273ms** 返回（不冻结） |
+| 库存页负数 | `<td class="num qty neg">-1162.5 码</td>` —— 红色加粗 + 浅红底 |
+| 出货冲销 | `outbound:4608:rev` `+1212.5`（`is_reversal=1`，`balance_after=50`）；徽章「↩ 已冲销」 |
+| **冲销后解锁** | PATCH → **200**，`data-locked` 由 `1` → `0` ✅（A6 守卫放行） |
+| 装柜扣减 | 徽章「✓ 已扣减」+「⚠ 2 行未扣减」；弹框标题「📤 装柜扣减」；余额对账表 3 行；跳过原因（product 表匹配不到） |
+| **装柜 A6 → 冲销 → 解锁** | PATCH **403** → POST reverse **200**（toast「已冲销 3 行 / 180,余额回到扣减前」）→ PATCH **200** ✅ 全链路闭环 |
+| 余额勾稽 | 7 个 SKU 全 OK：`balance_after` 链连续 ✅、孤儿流水 ✅ 无 |
+| 幂等键 | `outbound:4608` vs `loading:1/2/4` —— **不撞** |
+
+### 阶段 9 收尾回归核对（2026-11-22）
+
+| | failed | passed | skipped | errors |
+|---|---|---|---|---|
+| 全量（含 24 条新测试） | **33** | **1227** | 4 | **8** |
+| 对照（排除 `tests/test_stock_outbound.py`） | **33** | **1203** | 4 | **8** |
+| **阶段 8 基线** | **33** | **1201** | 4 | **8** |
+| **差值** | **0** | **+26**（+24 新测试 +2 索引测试拆分） | 0 | 0 |
+
+⭐ **41 条 FAILED/ERROR 条目与阶段 8 基线逐条 ID 比对一致 —— 零回归**。
+对照回归排除新测试后 passed 恰好少 24 条、failed/errors 一条不差
+→ 新测试文件**没有污染其他测试文件**。
+
+其余体检：`check_fresh_db_schema` **0 FAIL**（49 表一致，`init_db()` 幂等）·
+`stock_schema_check --idempotent` 通过 · `verify_stock_balance --detail` **0 差异** ·
+`check_inline_script_tags` **54 页 0 问题** · 渲染冒烟 **0 失败**。
+
+### ⚠️ 收尾回归查出的 3 条新失败（**全是「口径变更的连带影响」，不是代码 bug**）
+
+阶段 9 第一轮全量回归：**36 failed**（基线 33）→ 多出 3 条，逐条查清后**全部处理**：
+
+| # | 失败条目 | 根因 | 处理 |
+|---|---|---|---|
+| 1 | `test_product_name_spec_unique.py::TestIndexShape::test_index_exists_with_coalesce_key` | 测试编码的是**旧口径**（「生产库必须有唯一索引」）—— 而用户 20:06 已拍板全库允许重复 → 索引**故意不建** | ⭐**重写该测试类**（1 条 → 3 条）：① 索引状态必须与「有没有重复键」一致 ② **新鲜库仍要建**（护栏没丢）③ ⭐**有重复键时 `init_db()` 不许抛异常**（那条崩溃的回归防线） |
+| 2 | `test_stock_product_retire.py::test_no_sql_writes_retired_fields` | 用户在阶段 8 改造器跑完之后（11-21 16:30）**新建**的 3 个建档脚本 `_insert_324` / `_insert_330` / `_insert_tegui`（18:52~20:07）**没经过改造器**，仍在写已退役的两列 | 用**阶段 8 的改造器** `--apply` 处理（列 / `?` / 元组 各减 2 → 12/12/12 一致）；备份在 `D:\BAK\stage9_pre_retire_buildscripts\` |
+| 3 | `test_stock_product_retire.py::test_build_scripts_insert_without_retired_columns` | 同上（同一个文件里的另一条静态扫描） | 同上 |
+
+⭐ **教训**：
+- **改口径 → 改测试**。旧口径写进测试后，**口径一变测试就成了「假回归」** ——
+  看到失败先问「这条测试编码的是哪一版口径」，别急着改生产代码。
+- **批量改造器有「时效」**：改完那 64 个脚本之后**新写的脚本不会自动被改造** ——
+  只要仓库里还有「新建脚本写退役列」的可能，就得**定期重跑 `--apply`**（它是幂等的，只碰还含目标列的块）。
+- 静态扫描类测试是**仓库级**的：新增任何写 SQL 的脚本都可能触发它 → 这类测试失败往往**不是**你刚改的代码坏了。
+
+### 阶段 9 的两处**已知遗留**（⚠️ 需用户拍板，不在阶段 9 范围）
+
+1. **两页还剩约 20+ 处原生 `alert()` / `confirm()`**（删除单据 / AI 匹配 / 备注等**历史路径**，
+   **阶段 9 没有引入**）→ 与 §35 / §36 同源风险，嵌入式浏览器里会冻页。建议单独排一轮清理。
+2. **装柜 ↔ 出货有 58% 同名同规格重叠** → 两张单都扣时重叠部分会扣两次。
+   阶段 9 用 **D1 对冲**（弹框显示当前余额 / 本单扣减 / 扣后余额 + 负数标红）**暴露**给用户，
+   但**没有做单据关联去重**（用户拍板"两个都扣、不做关联"）→ 重复扣减要靠用户看余额对账表自己发现。
 
 ## 出货页面功能流程
 
@@ -2031,13 +2217,13 @@ COMMIT / ROLLBACK(任何异常 → 四表全回滚)
 | `blueprints/loading.py`                 | 1,551 | 装柜 REST + 行级图片 + placement + copy-paper（复用 shipping `_is_no_ai_match_item` 硬拦截）+ img_cols + 移动端 /m/*                                                                     |
 | `blueprints/_helpers.py`                | 1,269 | 共享：图片上传校验、YPP 匹配、支数换算、备注校验、导入即校验（annotate_import_validation / summarize_import_validation）、compute_placement_expected_zhi、compute_daily_check_status、apply_user_rotation                                                       |
 | `blueprints/task_flow.py`               | 516   | 任务流 REST + 状态机 + 证据闸门 + 建单/推进/退单/退货                                                                                                                                      |
-| `blueprints/stock_posting.py`           | 494   | ⭐**入库过账服务层**（阶段 3）：`post_inbound_order` / `reverse_inbound_order` / `get_stock_status` + `PostingError`；A2 单事务 BEGIN IMMEDIATE + A1/A4 写入契约 + 三道幂等防线 ★ 2026-11-17 新增 |
+| `blueprints/stock_posting.py`           | 1,036 | ⭐**过账服务层**（阶段 3 入库 → 阶段 9 参数化）：`PostingSpec` + `SPECS` 白名单 + `post_order` / `reverse_order` / `get_stock_status` / `has_live_posting`；**入库/出货/装柜共用一条写路径**（`sign` 唯一差异点）；A2 单事务 BEGIN IMMEDIATE + A1/A4 写入契约 + 三道幂等防线 ★ 2026-11-22 |
 | `blueprints/stock_count.py`             | 622   | ⭐**盘点蓝图**（阶段 5，bp + bp_api 两个 Blueprint）：页面 `/stock-count` + `/stock-count/<id>` + 11 个 REST 端点（建单/详情/改/删/录数/删行/粘贴/导出/预览/提交）；录数端点加可选 `client_counted_at` → 并发冲突提示 ★ 2026-11-18 新增 / 2026-11-19 扩展 |
 | `blueprints/stock_count_mobile.py`     | 348   | ⭐**移动端盘点蓝图**（阶段 6）：页面 `/m/stock-count` + `/m/stock-count/<id>` + `/identity` + `/ocr-prefill`；**不含任何写路径**（写操作复用阶段 5 同一套 API）★ 2026-11-19 新增 |
 | `blueprints/stock_counting.py`          | 440   | ⭐**盘点服务层**（阶段 5）：`resolve_scope` / `create_count` / `bulk_input` / `export_csv` / `preview_submit` / `submit_count`；⭐A5 差额 = 实盘 − 基准余额 − 期间变动 ★ 2026-11-18 新增 |
 | `blueprints/stock_zero.py`              | 270   | ⭐**归零蓝图**（阶段 7，bp + bp_api 两个 Blueprint）：页面 `/stock-zero` + 3 个 REST 端点（批量归零 / 停用启用 / 单内全表归零）；**业务全在服务层** ★ 2026-11-20 新增 |
 | `blueprints/stock_zeroing.py`           | 372   | ⭐**归零 + 启停服务层**（阶段 7）：`zero_products` / `set_tracking` / `zero_all_in_count` / `parse_ids`；自管 `BEGIN IMMEDIATE` 单一事务，幂等键 `adjust:zero:{batch}:{pid}` ★ 2026-11-20 新增 |
-| `blueprints/stock.py`                   | 570   | 库存查询页 + 只读 API + ⭐入库过账/冲销/状态 3 个写端点（阶段 2+3）+ ⭐停用/启用端点（阶段 7）+ `_parse_stock_query` 覆盖参数 ★ |
+| `blueprints/stock.py`                   | 701   | 库存查询页 + 只读 API + ⭐入库过账/冲销/状态 3 个写端点（阶段 2+3）+ ⭐停用/启用端点（阶段 7）+ ⭐**出货/装柜扣减 + 冲销 + 状态 6 个写端点**（阶段 9）+ `_parse_stock_query` 覆盖参数 ★ |
 | `blueprints/ocr_pipeline.py`            | 389   | 行级图 OCR pipeline 共享层：RecordImageProcessor（三套订单共用）+ 糊图标记 + 模块级 \_OCR_LOCK/\_ASYNC_JOBS ★                                                                                  |
 | `blueprints/point_count.py`             | 353   | 独立点数（bp + bp_api 两个 Blueprint）★                                                                                                                                          |
 | `blueprints/inventory_engine.py`        | 259   | 库存折算/SKU 匹配引擎（纯函数，无 Flask/无 DB）：`resolve_product` L0~L5 级联 + `convert_to_base_unit` 三级优先级折算 + 重复键作废 ★ 2026-11-16 新增                                              |
@@ -2090,16 +2276,16 @@ COMMIT / ROLLBACK(任何异常 → 四表全回滚)
 
 | 文件                             | 行数    | 说明                                                                         |
 | ------------------------------ | ----- | -------------------------------------------------------------------------- |
-| `shipping-records.html`        | 2,585 | 出货记录（行级图片 + 摆放图清点弹框 + YPP focus 跳转 + 标签图双按钮 + 日终盘点 + `is_no_ai_match` 守卫） |
+| `shipping-records.html`        | 2,696 | 出货记录（行级图片 + 摆放图清点弹框 + YPP focus 跳转 + 标签图双按钮 + 日终盘点 + `is_no_ai_match` 守卫 + ⭐**📤 扣减 / ↩ 冲销 徽章区** 阶段 9） |
 | `inbound-records.html`         | 2,456 | 入库记录（行级图片 + **摆放图清点弹框** + 移动端入口）                                           |
-| `loading-orders.html`          | 1,819 | 装柜订单（行级图片 + 摆放图清点弹框 + 移动端入口 + **免 AI 比对标签图按钮**）                 |
+| `loading-orders.html`          | 1,898 | 装柜订单（行级图片 + 摆放图清点弹框 + 移动端入口 + **免 AI 比对标签图按钮** + ⭐**📤 扣减 / ↩ 冲销 徽章区** 阶段 9）                 |
 | `_smart_add_modal.html`        | 1,741 | 共享智能添加弹框（AI 图片识别，默认引擎 `paddleocr_minimax` + 文本批量）                          |
 | `_record_image_script.html`    | 1,185 | 共享行级图片 JS（三订单 include 复用，31 具名 function + 5 箭头函数）★                         |
 | `manage-category-prompts.html` | 817   | 分类提示词管理页                                                                   |
 | `count-tips.html`              | 741   | 点数要点                                                                       |
 | `huandan-guide.html`           | 642   | 换单要点                                                                       |
 | `billing-tips.html`            | 569   | 开单要点                                                                       |
-| `_stock_posting_modal.html`    | 560   | 共享入库过账弹框 + 冲销二次确认（仅入库页引入）★ 2026-11-18 阶段 4             |
+| `_stock_posting_modal.html`    | 665   | 共享过账弹框 + 冲销二次确认（**入库 / 出货 / 装柜三页共用**，阶段 9 参数化为 `window.STOCK_BIZ`）★ 2026-11-22 |
 | `stock-zero.html`              | 506   | ⭐**归零页**（阶段 7）：勾选 / 全选 / 分类树 / 原因必填 / 受影响 SKU 锁定列表 / 页内粘性二次确认 ★ 2026-11-20 |
 | `stock.html`                   | 497   | 库存查询页（分类树 + 导出 + 勾选列 + 「📋 加入盘点单」/「⭕ 归零所选」+ 行级停用）★ 2026-11-20 |
 | `stock-count-session.html`     | 575   | ⭐盘点详情（明细 + 失焦即存 + 批量粘贴 + **A5 提交确认弹框** + 「⭕ 一键归零」）★ 2026-11-18 阶段 5 / 2026-11-20 阶段 7 |
@@ -2301,7 +2487,8 @@ COMMIT / ROLLBACK(任何异常 → 四表全回滚)
 
 **方案文档**（**动手前先读**）：
 - `docs/superpowers/plans/2026-11-15-库存管理-多仓过账.md` —— 主方案（数据模型 §三 / 口径 §二 / 决策 §十）
-- `docs/superpowers/plans/2026-11-16-库存管理-开发计划.md` —— **现行阶段划分（阶段 0~8）**
+- `docs/superpowers/plans/2026-11-16-库存管理-开发计划.md` —— **现行阶段划分（阶段 0~9）**
+- `docs/superpowers/plans/2026-11-21-库存管理-阶段9-出货装柜扣减.md` —— 阶段 9 详细计划（**详见 §37**）
 - `docs/superpowers/plans/2026-11-16-库存管理-分批执行计划.md` —— ⚠️ **已作废**（B0~B7 排期被阶段划分取代）
 
 **已拍板（2026-11-16，用户）**：
@@ -2409,6 +2596,18 @@ COMMIT / ROLLBACK(任何异常 → 四表全回滚)
 - ⭐ `tests/test_stock_zero.py`（**38 条**全绿）
 - ⭐ 三动作口径分离：**归零**（改余额 + 写 `adjust` + 强制启用）/ **停用**（只改 flag，**不写流水**）/ **重新启用**（只走盘点或归零）
 - 备份：`D:\BAK\worklog_20261120_1532_pre_stage7.db`（**MATCH**）
+
+**阶段 9 ✅（2026-11-22）** —— 出货 / 装柜扣减库存（**详见 §37**）：
+- ⭐ `blueprints/stock_posting.py` —— ⭐**参数化**：抽 `PostingSpec`（`biz_type` / `order_table` / `record_table` / `label` / `sign`）
+  + `SPECS` **白名单注册表** → 入库 / 出货 / 装柜**共用同一条写路径**；入库入口降级为薄包装，**行为零变化**
+- ⭐ `blueprints/stock.py` —— 6 个新端点（出货 3 + 装柜 3）
+- ⭐ `blueprints/shipping.py` / `loading.py` —— **A6 解锁守卫**（此前只有入库有）+ 页面注入 `group['stock_post']`
+- ⭐ `templates/_stock_posting_modal.html` —— **参数化**（`window.STOCK_BIZ`）：三页共用一份弹框 + D1 余额对冲表
+- ⭐ `templates/stock.html` / `stock-zero.html` —— 负数标红（`.qty.neg`）
+- ⭐ `tests/test_stock_outbound.py` —— **24 条 / 十组**全绿
+- ⭐ `tools/check_inline_script_tags.py` —— **新增**：全站 54 页内联 JS 语法体检（长期守门）
+- ⚠️ **零表结构变更**（不做预留/占用 → `available = on_hand` 仍成立）
+- ⚠️ **已知遗留 2 项**（需用户拍板）：两页剩余约 20+ 处原生 `alert()/confirm()`；装柜↔出货 58% 重叠会双扣
 
 **阶段 2 顺带定的 2 个口径**：
 - **统计格跟随当前筛选**（分类 / 搜索 / 仅看已启用）—— 主流进销存通用做法：

@@ -10,6 +10,11 @@
     display: flex; align-items: center; gap: var(--space-md);
     padding: var(--space-md) var(--space-lg); background: linear-gradient(135deg, var(--gray-50) 0%, var(--page-accent-bg) 100%);
 }
+/* 2026-11-21 阶段 9:扣减状态徽章 + 扣减/冲销按钮容器
+   ⚠️ 徽章与按钮**不受 lock-hide / lock-show 控制** —— 锁定前也要看得见(禁用态)。 */
+.stock-badge-area { display: inline-flex; gap: 0.3rem; align-items: center; vertical-align: middle; }
+.stock-post-actions { display: inline-flex; gap: 0.35rem; align-items: center; vertical-align: middle; }
+.stock-post-actions .btn[disabled] { opacity: 0.5; cursor: not-allowed; }
 .loading-page .group-customer {
     font-size: var(--font-base); color: var(--page-accent); font-weight: 600;
     padding: 0.2rem 0.6rem; background: var(--page-accent-bg); border-radius: 12px;
@@ -485,6 +490,33 @@
                     {% if img_count > 0 %}
                     <span class="img-count-badge" data-page-node-id="pj9yqLGtlEzBPt5yCyGnch">{{ img_count }}张图片</span>
                     {% endif %}
+                    {# 2026-11-21 阶段 9:装柜扣减状态徽章(服务端渲染,口径同 /stock-status) #}
+                    {% set sp = group.stock_post or {} %}
+                    <span class="stock-badge-area" data-order-id="{{ group.order_pk }}">
+                        {% if sp.is_reversed %}
+                        <span class="stock-badge badge-rev" title="已红字冲销,余额回到扣减前">↩ 已冲销</span>
+                        {% elif sp.posted %}
+                        <span class="stock-badge badge-posted" title="已扣减 {{ sp.posted }} 行">✓ 已扣减</span>
+                        {% endif %}
+                        {% if sp.skipped %}<span class="stock-badge badge-skip" title="{{ sp.skipped }} 行未扣减(点「扣减」看原因)">⚠ {{ sp.skipped }} 行未扣减</span>{% endif %}
+                    </span>
+                    {# 2026-11-21 阶段 9:装柜扣减 / 冲销。
+                       ⚠️ 放在**独立容器**里(不受 lock-hide / lock-show 控制)——
+                          扣减按钮要在「锁定前」也看得见(禁用态),提示用户先锁定。 #}
+                    {% set _pending = sp.pending or 0 %}
+                    {% set _skipped = sp.skipped or 0 %}
+                    {% set _can_post = group.is_locked and (_pending > 0 or _skipped > 0) %}
+                    <span class="stock-post-actions">
+                        <button type="button" class="btn btn-sm stock-post-btn"
+                                style="background:#e17055; color:#fff; border:none; border-radius:4px; padding:0.3rem 0.6rem; font-size:0.78rem; cursor:pointer;"
+                                {% if not _can_post %}disabled{% endif %}
+                                title="{% if not group.is_locked %}请先锁定订单{% elif not _can_post %}本单没有待扣减的行{% else %}把这张单的数量从库存里扣掉{% endif %}"
+                                onclick="openStockPostModal({{ group.order_pk }})">📤 扣减</button>
+                        <button type="button" class="btn btn-sm stock-reverse-btn"
+                                style="background:#6c5ce7; color:#fff; border:none; border-radius:4px; padding:0.3rem 0.6rem; font-size:0.78rem; cursor:pointer;{% if not sp.can_reverse %}display:none;{% endif %}"
+                                title="红字冲销:写入反向流水,余额回到扣减前"
+                                onclick="openStockReverseModal({{ group.order_pk }})">↩ 冲销</button>
+                    </span>
                     <button type="button" class="smart-add-btn lock-hide" style="background:#ffeaa7; color:#2d3436; border:none; border-radius:4px; padding:0.3rem 0.6rem; font-size:0.78rem; cursor:pointer;" data-pk="{{ group.order_pk }}" data-date="{{ group.date }}" data-customer="{{ group.customer or '' }}" data-page-node-id="59yFP8Ga1n201w4xLuPYBA">🧠 智能添加</button>
                     <button type="button" class="note-btn lock-hide" style="background:#a29bfe; color:#fff; border:none; border-radius:4px; padding:0.3rem 0.6rem; font-size:0.78rem; cursor:pointer;{% if group.order_note %} box-shadow: 0 0 0 2px #6c5ce7;{% endif %}" data-pk="{{ group.order_pk }}" data-note="{{ group.order_note|e }}" title="{% if group.order_note %}修改备注{% else %}添加备注{% endif %}" data-page-node-id="8VNFvheHpgPQXiNCF3jDTD">📝 备注</button>
                     <button type="button" class="upload-btn-sm lock-hide" onclick="openImageModal({{ group.order_pk }})" data-page-node-id="LYDLKAvk9lRJj7WYLJtDkL">📷 图片</button>
@@ -787,6 +819,23 @@
 <!-- 摆放图(点数)弹框 + 散码/直输 弹框 — 2026-09-18 三页共享 include -->
 {% include '_placement_count_modal.html' %}
 
+{# ── 2026-11-21 阶段 9:装柜扣减 / 冲销弹框 ──────────────────────────
+   ⭐ 复用入库的**同一个**弹框模板(_stock_posting_modal.html),
+      只靠下面这段 STOCK_BIZ 切业务 —— 绝不复制第二份弹框。
+   ⚠️ STOCK_BIZ 必须在 include **之前**设好。 #}
+<script>
+window.STOCK_BIZ = {
+    apiBase: '/api/v1/loading-orders',
+    label: '装柜',
+    icon: '📤',
+    verb: '扣减',
+    doneWord: '扣减',
+    undoWord: '未扣减',
+    sign: -1
+};
+</script>
+{% include '_stock_posting_modal.html' %}
+
 <!-- 备注弹框 -->
 <div class="note-modal" id="noteModal" data-page-node-id="ZigYPBXSnd1DEInuPIhQhN">
     <div class="note-dialog" data-page-node-id="OfYxK5aWo1euvossdfOrbG">
@@ -871,9 +920,17 @@ document.addEventListener('DOMContentLoaded', function() {
     });
 
     // === 公共错误处理函数 ===
+    // ⚠️ **绝不用原生 alert()** —— 在嵌入式/无头浏览器里会阻塞渲染线程,
+    //    整页彻底无响应(服务端 API 却一直 200,极易误判成后端挂了)。
+    //    阶段 9 的 A6 守卫把「已扣减库存后解锁」变成日常可达的 403,必须走页内 toast。
+    function _pageToast(msg, isErr) {
+        if (typeof _spToast === 'function') { _spToast(msg, isErr); return; }
+        if (window.console) console.error('[page-toast]', msg);
+    }
+
     function handleApiError(err, context) {
         console.error(context + ' error:', err);
-        alert(context + '失败：' + err.message);
+        _pageToast(context + '失败：' + err.message, true);
     }
 
     function checkResponse(r) {
@@ -1144,8 +1201,13 @@ document.addEventListener('DOMContentLoaded', function() {
                         syncVerifiedBadge(tr, verified);
                     });
                 }
+                // 2026-11-21 阶段 9:锁定状态变了 → 「📤 扣减」按钮的可用性跟着变
+                //   (锁定前 disabled、锁定后可用;已扣减无待扣减行时也 disabled)。
+                if (typeof refreshStockBadges === 'function') refreshStockBadges(orderPk);
             } else {
-                alert('操作失败：' + (data.error || '未知错误'));
+                // ⚠️ 阶段 9 A6 守卫:已扣减库存的订单解锁会返回 403,
+                //   这里把服务端原文(如「该订单已扣减库存,请先红字冲销后再解锁」)显示出来。
+                _pageToast(data.error || '操作失败', true);
             }
         }).catch(function(err) { handleApiError(err, '锁定操作'); });
     };

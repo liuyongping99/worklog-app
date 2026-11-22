@@ -124,6 +124,24 @@
 }
 .stock-post-modal .sp-table th { background: #f8f9fa; font-weight: 600; }
 .stock-post-modal .sp-reason { color: #d63031; }
+/* ⭐ 阶段 9 · D1:余额对账表 —— 数字右对齐 + 负数标红 */
+.stock-post-modal .sp-table td.num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.stock-post-modal .sp-table td.sp-neg {
+    color: #d63031;
+    font-weight: 800;
+    background: #ffecec;
+}
+.stock-post-modal .sp-hint-warn {
+    color: #b8860b;
+    background: #fff9db;
+    border: 1px solid #ffeaa7;
+    border-radius: 8px;
+    padding: 0.4rem 0.6rem;
+}
 /* 未启用提示块 */
 .stock-post-modal .sp-block-nt {
     border-color: #dfe6e9;
@@ -204,11 +222,11 @@
 .sp-toast.sp-toast-err { background: rgba(214,48,49,0.96); }
 </style>
 
-<!-- 过账确认 -->
+<!-- 过账 / 扣减确认（标题与按钮文案由 STOCK_BIZ 在脚本里统一改写） -->
 <div id="stockPostModal" class="stock-post-modal">
     <div class="modal-dialog">
         <button type="button" class="modal-close" onclick="closeStockPostModal()">&times;</button>
-        <div class="modal-title">📥 入库过账</div>
+        <div class="modal-title" id="stockPostModalTitle">📥 入库过账</div>
         <div class="sp-body" id="stockPostBody"></div>
         <div class="sp-modal-actions">
             <button type="button" class="btn sp-btn-cancel" onclick="closeStockPostModal()">取消</button>
@@ -233,9 +251,52 @@
 <div id="spToast" class="sp-toast"></div>
 
 <script>
-/* ── 入库过账(阶段 4)────────────────────────────────────────────
+/* ── 过账 / 扣减弹框(阶段 4 · 阶段 9 泛化)──────────────────────────
    口径全部来自后端 /stock-status —— 前端不自己推算入账状态,
-   免得「页面说已过账、库存说没入账」两边打架。            */
+   免得「页面说已过账、库存说没入账」两边打架。
+
+   ⭐ **阶段 9:出货 / 装柜复用本弹框**。
+      页面在 include 之前设 `window.STOCK_BIZ` 即可切业务,例如:
+        window.STOCK_BIZ = { apiBase: '/api/v1/shipping-orders', label: '出货' };
+      不设就是默认的入库。**绝不复制第二份弹框**(复制 = 两套 bug)。
+
+      ⚠️ **注释里绝对不能出现字面量的 script 闭合标签** ——
+         HTML 解析器在 script 元素内遇到闭合标签就会**提前截断整个脚本块**,
+         后面的 JS 全部不执行(整页只剩语法错误,功能静默失效)。
+         要举例就只写 JS 那一行,别带 HTML 标签。            */
+
+/* 当前业务配置 —— 页面可覆盖(window.STOCK_BIZ 优先) */
+var STOCK_BIZ = window.STOCK_BIZ || {
+    apiBase: '/api/v1/inbound-orders',  // 端点前缀
+    label: '入库',                        // 弹框标题里的短名(入库 / 出货 / 装柜)
+    icon: '📥',                          // 按钮图标
+    verb: '过账',                        // 动作名(过账 / 扣减)
+    doneWord: '入账',                    // 完成态(已入账 / 已扣减)
+    undoWord: '未入账',                  // 未完成态(未入账 / 未扣减)
+    sign: 1                              // +1 入库 / -1 出库装柜
+};
+
+/* 端点 URL 拼装(唯一出口,别再在别处硬拼) */
+function _spApi(orderId, action) {
+    return STOCK_BIZ.apiBase + '/' + parseInt(orderId, 10) + '/' + action;
+}
+
+/* 弹框标题与按钮文案随业务改写(阶段 9) */
+(function () {
+    var t = document.getElementById('stockPostModalTitle');
+    if (t) t.textContent = STOCK_BIZ.icon + ' ' + STOCK_BIZ.label + STOCK_BIZ.verb;
+    var b = document.getElementById('stockPostConfirmBtn');
+    if (b) b.textContent = '确认' + STOCK_BIZ.verb;
+})();
+
+/* 订单组 DOM 查找 —— 兼容两页的属性名:
+   出货页 `.date-group[data-order-id=...]`、装柜页 `.date-group[data-order-pk=...]`。
+   ⚠️ 弹框**不假设页面结构** —— 装柜页的属性名和出货页不一样(见 2026-11-21)。 */
+function _spFindGroup(orderId) {
+    var dg = document.querySelector('.date-group[data-order-id="' + orderId + '"]');
+    if (!dg) dg = document.querySelector('.date-group[data-order-pk="' + orderId + '"]');
+    return dg;
+}
 
 // 当前弹框上下文
 var _stockPostCtx = {orderId: null, status: null};
@@ -243,7 +304,9 @@ var _stockReverseCtx = {orderId: null};
 
 function _spToast(msg, isErr) {
     var el = document.getElementById('spToast');
-    if (!el) { alert(msg); return; }
+    // ⚠️ **绝不用原生 alert()** —— 在嵌入式/无头浏览器里会阻塞渲染线程,
+    //    整页无响应(服务端 API 却一直 200,极易误判成后端挂了)。
+    if (!el) { if (window.console) console.error('[stock-post]', msg); return; }
     el.textContent = msg;
     el.className = 'sp-toast show' + (isErr ? ' sp-toast-err' : '');
     clearTimeout(_spToast._t);
@@ -265,12 +328,12 @@ function _spBadgesHtml(d) {
     var h = '';
     var c = d.counts || {};
     if (d.is_reversed) {
-        h += '<span class="stock-badge badge-rev" title="已红字冲销,余额回到过账前">↩ 已冲销</span>';
+        h += '<span class="stock-badge badge-rev" title="已红字冲销,余额回到' + STOCK_BIZ.verb + '前">↩ 已冲销</span>';
     } else if ((c.posted || 0) > 0) {
-        h += '<span class="stock-badge badge-posted" title="已入账 ' + c.posted + ' 行">✓ 已过账</span>';
+        h += '<span class="stock-badge badge-posted" title="已' + STOCK_BIZ.doneWord + ' ' + c.posted + ' 行">✓ 已' + STOCK_BIZ.verb + '</span>';
     }
     if ((c.skipped || 0) > 0) {
-        h += '<span class="stock-badge badge-skip" title="' + c.skipped + ' 行未入账(点开看原因)">⚠ ' + c.skipped + ' 行未入账</span>';
+        h += '<span class="stock-badge badge-skip" title="' + c.skipped + ' 行' + STOCK_BIZ.undoWord + '(点开看原因)">⚠ ' + c.skipped + ' 行' + STOCK_BIZ.undoWord + '</span>';
     }
     return h;
 }
@@ -278,13 +341,13 @@ function _spBadgesHtml(d) {
 // ── 过账 ────────────────────────────────────────────────────────
 function openStockPostModal(orderId) {
     orderId = parseInt(orderId, 10);
-    var dg = document.querySelector('.date-group[data-order-id="' + orderId + '"]');
+    var dg = _spFindGroup(orderId);
     var btn = dg ? dg.querySelector('.stock-post-btn') : null;
     if (dg && dg.getAttribute('data-locked') !== '1') {
         _spToast('请先锁定订单,再点过账', true);
         return;
     }
-    fetch('/api/v1/inbound-orders/' + orderId + '/stock-status')
+    fetch(_spApi(orderId, 'stock-status'))
         .then(function(r) { return r.json(); })
         .then(function(d) {
             if (!d.success) { _spToast(d.error || '查询过账状态失败', true); return; }
@@ -313,18 +376,70 @@ function _renderStockPostModal(d) {
 
     html += '<div class="sp-summary">'
           + '<div class="sp-sum-item"><span class="sp-sum-num">' + (c.total || 0) + '</span><span class="sp-sum-label">本单总行数</span></div>'
-          + '<div class="sp-sum-item ok"><span class="sp-sum-num">' + (c.posted || 0) + '</span><span class="sp-sum-label">已入账</span></div>'
-          + '<div class="sp-sum-item warn"><span class="sp-sum-num">' + (c.skipped || 0) + '</span><span class="sp-sum-label">未入账</span></div>'
-          + '<div class="sp-sum-item"><span class="sp-sum-num">' + (c.pending || 0) + '</span><span class="sp-sum-label">待过账</span></div>'
+          + '<div class="sp-sum-item ok"><span class="sp-sum-num">' + (c.posted || 0) + '</span><span class="sp-sum-label">已' + STOCK_BIZ.doneWord + '</span></div>'
+          + '<div class="sp-sum-item warn"><span class="sp-sum-num">' + (c.skipped || 0) + '</span><span class="sp-sum-label">' + STOCK_BIZ.undoWord + '</span></div>'
+          + '<div class="sp-sum-item"><span class="sp-sum-num">' + (c.pending || 0) + '</span><span class="sp-sum-label">待' + STOCK_BIZ.verb + '</span></div>'
           + '</div>';
 
     if (postedQty > 0) {
-        html += '<div class="sp-hint" style="margin-bottom:.6rem;">已入账数量合计 <b>' + _spFmtQty(postedQty) + '</b>（折算到商品主单位）。</div>';
+        html += '<div class="sp-hint" style="margin-bottom:.6rem;">已' + STOCK_BIZ.doneWord + '数量合计 <b>' + _spFmtQty(postedQty) + '</b>（折算到商品主单位）。</div>';
+    }
+
+    // ⭐⭐ **阶段 9 · D1 对冲**:本单涉及的商品的「当前余额 / 扣减后余额」明细表
+    //   为什么要:出货与装柜**都扣库存**,而两者的明细有 58% 同名同规格重叠
+    //   (见阶段 9 计划 §二·问题 1)→ 同一批货可能被扣两次。
+    //   用户在点确认之前就能看见「这个 SKU 现在有多少、扣完还剩多少」,
+    //   余额明显不对时当场就能发现 —— 这是**不做单据关联**的前提下唯一的护栏。
+    var balRows = [];
+    items.forEach(function(it) {
+        if (it.product_id && (it.planned_qty !== null && it.planned_qty !== undefined
+                              || it.state === 'posted')) {
+            balRows.push(it);
+        }
+    });
+    if (balRows.length) {
+        html += '<div class="sp-block"><div class="sp-block-title">📊 余额对账（' + balRows.length + ' 行）</div>';
+        html += '<table class="sp-table"><thead><tr><th>品名</th><th>规格</th>'
+              + '<th>当前余额</th><th>本单' + STOCK_BIZ.doneWord + '</th><th>扣后余额</th></tr></thead><tbody>';
+        balRows.forEach(function(it) {
+            var cur = Number(it.balance || 0);
+            var plan = (it.planned_qty === null || it.planned_qty === undefined)
+                       ? null : Number(it.planned_qty);
+            // ⚠️ **已扣减的行**:planned_qty 为空(幂等挡住重复扣减,余额不会再变),
+            //    「本单扣减」列改显示**已经扣掉的量**(posted_quantity)——
+            //    否则那一格是「—」,看不出这单到底从库存里拿走了多少。
+            if (plan === null && it.state === 'posted'
+                && it.posted_quantity !== null && it.posted_quantity !== undefined) {
+                plan = Number(it.posted_quantity);
+            }
+            var after = (it.balance_after === null || it.balance_after === undefined)
+                        ? null : Number(it.balance_after);
+            var u = escHtml(it.planned_unit || it.balance_unit || '');
+            var planTxt = plan === null ? '—' : (_spFmtQty(plan) + (u ? ' ' + u : ''));
+            var afterTxt = after === null ? '—' : _spFmtQty(after) + (u ? ' ' + u : '');
+            var afterCls = (after !== null && after < 0) ? ' class="sp-neg"' : '';
+            html += '<tr><td>' + escHtml(it.product_name) + '</td>'
+                  + '<td>' + escHtml(it.specification) + '</td>'
+                  + '<td class="num">' + _spFmtQty(cur) + (u ? ' ' + u : '') + '</td>'
+                  + '<td class="num">' + planTxt + '</td>'
+                  + '<td class="num"' + afterCls + '>' + afterTxt + '</td></tr>';
+        });
+        html += '</tbody></table>';
+        var negCount = balRows.filter(function(it) {
+            return it.balance_after !== null && it.balance_after !== undefined
+                   && Number(it.balance_after) < 0;
+        }).length;
+        if (negCount) {
+            html += '<div class="sp-hint sp-hint-warn">⚠ 有 <b>' + negCount + '</b> 行扣后余额为负 —— 超卖或账实不符，请核对后再确认。</div>';
+        } else {
+            html += '<div class="sp-hint">余额 = 当前仓的对外显示值（未启用库存计算的商品恒为 0）。</div>';
+        }
+        html += '</div>';
     }
 
     // 跳过行明细表 —— 品名 / 规格 / 数量 / 单位 / 原因
     if (skipRows.length) {
-        html += '<div class="sp-block"><div class="sp-block-title">⚠ 未入账明细（' + skipRows.length + ' 行）</div>';
+        html += '<div class="sp-block"><div class="sp-block-title">⚠ ' + STOCK_BIZ.undoWord + '明细（' + skipRows.length + ' 行）</div>';
         html += '<table class="sp-table"><thead><tr><th>品名</th><th>规格</th><th>数量</th><th>单位</th><th>原因</th></tr></thead><tbody>';
         skipRows.forEach(function(it) {
             html += '<tr><td>' + escHtml(it.product_name) + '</td>'
@@ -336,17 +451,17 @@ function _renderStockPostModal(d) {
         html += '</tbody></table>';
         var resolvable = skipRows.filter(function(it) { return it.resolvable; }).length;
         if (resolvable) {
-            html += '<div class="sp-hint">其中 <b>' + resolvable + '</b> 行补齐商品资料后，可再点一次「过账」补入。</div>';
+            html += '<div class="sp-hint">其中 <b>' + resolvable + '</b> 行补齐商品资料后，可再点一次「' + STOCK_BIZ.verb + '」补入。</div>';
         }
     } else {
-        html += '<div class="sp-hint" style="margin-bottom:.6rem;">本单没有跳过行 —— 全部明细都能入账。</div>';
+        html += '<div class="sp-hint" style="margin-bottom:.6rem;">本单没有跳过行 —— 全部明细都能' + STOCK_BIZ.doneWord + '。</div>';
     }
 
     // 未启用提示块
     var nt = d.not_tracking || [];
     if (nt.length) {
         html += '<div class="sp-block sp-block-nt"><div class="sp-block-title">🔒 未启用库存计算（' + nt.length + ' 个商品）</div>';
-        html += '<div class="sp-hint">这些商品<strong>已入账</strong>（内部累计照记），但对外显示 0 —— 启用只能走盘点 / 归零。</div>';
+        html += '<div class="sp-hint">这些商品<strong>已' + STOCK_BIZ.doneWord + '</strong>（内部累计照记），但对外显示 0 —— 启用只能走盘点 / 归零。</div>';
         html += '<ul class="sp-nt-list">';
         nt.forEach(function(x) {
             html += '<li>' + escHtml(x.product_name)
@@ -370,7 +485,7 @@ function _resetStockPostModal() {
     _stockPostCtx.status = null;
     document.getElementById('stockPostBody').innerHTML = '';
     var btn = document.getElementById('stockPostConfirmBtn');
-    btn.textContent = '确认过账';
+    btn.textContent = '确认' + STOCK_BIZ.verb;
     btn.onclick = confirmStockPost;
     btn.style.display = '';
 }
@@ -387,18 +502,18 @@ function _renderStockPostResult(d) {
     if (d.already_posted) {
         html += '<div class="sp-block sp-block-done" style="border-color:#dfe6e9;background:#f8f9fa;">'
               + '<div class="sp-block-title" style="color:#636e72;">ℹ️ '
-              + escHtml(d.message || '本单已过账,没有新增入账') + '</div>'
-              + '<div class="sp-hint">重复点过账不会重复入账 —— 库存没变。</div></div>';
+              + escHtml(d.message || ('本单已' + STOCK_BIZ.verb + ',没有新增' + STOCK_BIZ.doneWord)) + '</div>'
+              + '<div class="sp-hint">重复点' + STOCK_BIZ.verb + '不会重复' + STOCK_BIZ.doneWord + ' —— 库存没变。</div></div>';
     } else {
         html += '<div class="sp-block sp-block-done" style="border-color:#00b894;background:#e6faf4;">'
               + '<div class="sp-block-title" style="color:#0b8457;">✅ '
-              + escHtml(d.message || '过账完成') + '</div>'
+              + escHtml(d.message || (STOCK_BIZ.verb + '完成')) + '</div>'
               + '<div class="sp-hint">业务日期取单据日期（'
               + escHtml(d.occurred_at || '-') + '），不是今天。</div></div>';
     }
 
     if (skipRows.length) {
-        html += '<div class="sp-block"><div class="sp-block-title">⚠ 未入账明细（' + skipRows.length + ' 行）</div>';
+        html += '<div class="sp-block"><div class="sp-block-title">⚠ ' + STOCK_BIZ.undoWord + '明细（' + skipRows.length + ' 行）</div>';
         html += '<table class="sp-table"><thead><tr><th>品名</th><th>规格</th><th>数量</th><th>单位</th><th>原因</th></tr></thead><tbody>';
         skipRows.forEach(function(it) {
             html += '<tr><td>' + escHtml(it.product_name) + '</td>'
@@ -410,13 +525,13 @@ function _renderStockPostResult(d) {
         html += '</tbody></table>';
         var resolvable = skipRows.filter(function(it) { return it.resolvable; }).length;
         if (resolvable) {
-            html += '<div class="sp-hint">其中 <b>' + resolvable + '</b> 行补齐商品资料后，可再点一次「过账」补入。</div>';
+            html += '<div class="sp-hint">其中 <b>' + resolvable + '</b> 行补齐商品资料后，可再点一次「' + STOCK_BIZ.verb + '」补入。</div>';
         }
     }
 
     if (nt.length) {
         html += '<div class="sp-block sp-block-nt"><div class="sp-block-title">🔒 未启用库存计算（' + nt.length + ' 个商品）</div>';
-        html += '<div class="sp-hint">这些商品<strong>已入账</strong>（内部累计照记），但对外显示 0 —— 启用只能走盘点 / 归零。</div>';
+        html += '<div class="sp-hint">这些商品<strong>已' + STOCK_BIZ.doneWord + '</strong>（内部累计照记），但对外显示 0 —— 启用只能走盘点 / 归零。</div>';
         html += '<ul class="sp-nt-list">';
         nt.forEach(function(x) {
             html += '<li>' + escHtml(x.product_name || x.product_id)
@@ -438,8 +553,8 @@ function confirmStockPost() {
     var orderId = _stockPostCtx.orderId;
     if (!orderId) return;
     var btn = document.getElementById('stockPostConfirmBtn');
-    showBtnLoading(btn, '过账中...');
-    fetch('/api/v1/inbound-orders/' + orderId + '/post', {
+    showBtnLoading(btn, STOCK_BIZ.verb + '中...');
+    fetch(_spApi(orderId, 'post'), {
         method: 'POST',
         headers: {'Content-Type': 'application/json'}
     })
@@ -449,37 +564,40 @@ function confirmStockPost() {
         .then(function(res) {
             hideBtnLoading(btn);
             if (!res.ok || !res.d.success) {
-                _spToast(res.d.error || '过账失败', true);
+                _spToast(res.d.error || (STOCK_BIZ.verb + '失败'), true);
                 return;
             }
             // 幂等:后端 already_posted=true 是「本单已过账」的正常结果,不是报错
-            _spToast(res.d.message || '过账完成');
+            _spToast(res.d.message || (STOCK_BIZ.verb + '完成'));
             _renderStockPostResult(res.d);
             if (typeof onStockPosted === 'function') onStockPosted(orderId, res.d);
         })
         .catch(function(e) {
             hideBtnLoading(btn);
-            _spToast('过账失败:' + e.message, true);
+            _spToast(STOCK_BIZ.verb + '失败:' + e.message, true);
         });
 }
 
 // ── 冲销(二次确认)────────────────────────────────────────────────
 function openStockReverseModal(orderId) {
     orderId = parseInt(orderId, 10);
-    fetch('/api/v1/inbound-orders/' + orderId + '/stock-status')
+    fetch(_spApi(orderId, 'stock-status'))
         .then(function(r) { return r.json(); })
         .then(function(d) {
             if (!d.success) { _spToast(d.error || '查询过账状态失败', true); return; }
             var rows = 0, qty = 0;
             (d.items || []).forEach(function(it) {
-                if (it.state === 'posted') { rows++; qty += Number(it.posted_quantity || 0); }
+                // ⚠️ 取**绝对值**:阶段 9 之后出货/装柜的 posted_quantity 是负数
+                //   (扣减),直接显示会变成「已扣减 1 行 / -1212.5」—— 读着别扭。
+                //   入库的正数取绝对值后不变 → 入库路径显示与阶段 3 逐字一致。
+                if (it.state === 'posted') { rows++; qty += Math.abs(Number(it.posted_quantity || 0)); }
             });
             if (!rows) { _spToast('本单没有可冲销的入账流水', true); return; }
             _stockReverseCtx.orderId = orderId;
             var html = '<div class="sp-reverse-warn">'
-                + '本单已过账 <b>' + rows + '</b> 行 / <b>' + _spFmtQty(qty) + '</b>（折算后）。<br>'
-                + '冲销后：这 ' + rows + ' 行会写入<b>负数流水</b>，库存余额回到<b>过账前</b>。<br>'
-                + '⚠ 原记录永久保留（红字冲销，不删不改）；冲销过的行不能再重新过账 —— 要改单据请改源头重新建单。'
+                + '本单已' + STOCK_BIZ.verb + ' <b>' + rows + '</b> 行 / <b>' + _spFmtQty(qty) + '</b>（折算后）。<br>'
+                + '冲销后：这 ' + rows + ' 行会写入<b>反向流水</b>，库存余额回到<b>' + STOCK_BIZ.verb + '前</b>。<br>'
+                + '⚠ 原记录永久保留（红字冲销，不删不改）；冲销过的行不能再重新' + STOCK_BIZ.verb + ' —— 要改单据请改源头重新建单。'
                 + '</div>';
             document.getElementById('stockReverseBody').innerHTML = html;
             document.getElementById('stockReverseModal').classList.add('show');
@@ -496,7 +614,7 @@ function confirmStockReverse() {
     if (!orderId) return;
     var btn = document.getElementById('stockReverseConfirmBtn');
     showBtnLoading(btn, '冲销中...');
-    fetch('/api/v1/inbound-orders/' + orderId + '/reverse', {
+    fetch(_spApi(orderId, 'reverse'), {
         method: 'POST',
         headers: {'Content-Type': 'application/json'}
     })
@@ -522,11 +640,11 @@ function confirmStockReverse() {
 
 // ── 刷新订单头徽章 / 按钮状态 ────────────────────────────────────
 function refreshStockBadges(orderId) {
-    fetch('/api/v1/inbound-orders/' + orderId + '/stock-status')
+    fetch(_spApi(orderId, 'stock-status'))
         .then(function(r) { return r.json(); })
         .then(function(d) {
             if (!d.success) return;
-            var dg = document.querySelector('.date-group[data-order-id="' + orderId + '"]');
+            var dg = _spFindGroup(orderId);
             if (!dg) return;
             var area = dg.querySelector('.stock-badge-area');
             if (area) area.innerHTML = _spBadgesHtml(d);
@@ -536,7 +654,8 @@ function refreshStockBadges(orderId) {
                 var canPost = locked && d.can_post;
                 btn.disabled = !canPost;
                 btn.title = !locked ? '请先锁定订单'
-                        : (canPost ? '把这张单的数量计入库存' : '本单没有待入账的行');
+                        : (canPost ? ('把这张单的数量' + (STOCK_BIZ.sign > 0 ? '计入' : '从库存里扣掉'))
+                                   : ('本单没有待' + STOCK_BIZ.doneWord + '的行'));
             }
             var rb = dg.querySelector('.stock-reverse-btn');
             if (rb) rb.style.display = d.can_reverse ? 'inline-block' : 'none';

@@ -16,8 +16,21 @@ REST(写库,阶段 3 · 入库过账):
   POST /api/v1/inbound-orders/<id>/reverse       红字冲销(写负数流水,不改原记录)
   GET  /api/v1/inbound-orders/<id>/stock-status  过账状态 + 跳过清单 + 未启用提示
 
+REST(写库,阶段 9 · 出货 / 装柜扣减):
+  POST /api/v1/shipping-orders/<id>/post          📤 出货扣减(数量从库存里减掉)
+  POST /api/v1/shipping-orders/<id>/reverse       ↩ 红字冲销
+  GET  /api/v1/shipping-orders/<id>/stock-status  过账状态 + 跳过清单 + 当前余额
+  POST /api/v1/loading-orders/<id>/post           📤 装柜扣减
+  POST /api/v1/loading-orders/<id>/reverse        ↩ 红字冲销
+  GET  /api/v1/loading-orders/<id>/stock-status   过账状态 + 跳过清单 + 当前余额
+
 ⚠️ 写库的事务与写入契约在 blueprints/stock_posting.py(服务层);
    本文件只做 HTTP 层:参数校验 → 调服务 → 返回 JSON。
+
+   ⭐ **阶段 9**:入库 / 出货 / 装柜**共用同一套服务层**
+   (`post_order` / `reverse_order` / `get_stock_status`,靠 PostingSpec 区分),
+   差别只有 `sign`(入库 +1,出货装柜 -1)与幂等键前缀。
+   → **绝不复制第二份写路径**(复制 = 两套 bug)。
 
 三条贯穿全局的约定:
   · **仓库是数据不是结构** —— API 一律接受 warehouse_id,缺省取 is_default=1 的默认仓;
@@ -38,8 +51,11 @@ from models.audit import AuditLog
 from models.products import Product, ProductCategory
 
 from blueprints.stock_posting import (PostingError, get_stock_status,
-                                       post_inbound_order,
-                                       reverse_inbound_order)
+                                       post_inbound_order, post_message,
+                                       post_order, reverse_inbound_order,
+                                       reverse_message, reverse_order,
+                                       SPEC_INBOUND, SPEC_LOADING,
+                                       SPEC_OUTBOUND)
 
 bp = Blueprint('stock', __name__)
 bp_api = Blueprint('stock_api', __name__, url_prefix='/api/v1')
@@ -568,3 +584,118 @@ def api_inbound_stock_status(order_id: int):
         return jsonify({'success': False, 'error': '服务异常,请稍后重试'}), 500
     result['success'] = True
     return jsonify(result)
+
+
+# ── REST · 出货 / 装柜扣减(阶段 9)────────────────────────────────
+# ⚠️ 与入库过账**共用同一套服务层**(blueprints/stock_posting.py):
+#    事务边界 / 幂等三防线 / 折算引擎 / balance_after / 红字冲销 全部复用。
+#    这里只做 HTTP 层 —— 参数校验 → 调服务 → 写审计 → 返回 JSON。
+#
+# ⭐ **为什么出货与装柜共用一个处理函数**:
+#    两者的差别只有「用哪张单据表」与「幂等键前缀」,由 PostingSpec 承载。
+#    复制两段几乎一样的端点 = 两套逻辑 = 两套 bug(踩坑点:同一套 API 判据)。
+
+
+def _posting_write_response(spec, order_id, action, entity_type):
+    """扣减(post) / 冲销(reverse)的公共处理 —— 出货与装柜共用。"""
+    operator_id, operator_name = _require_operator()
+    if operator_id is None:
+        return jsonify({'success': False, 'error': '未登录,请先选择身份'}), 401
+    try:
+        if action == 'post':
+            result = post_order(spec, order_id, operator_id=operator_id,
+                                operator_name=operator_name)
+            message = post_message(spec, result)
+        else:
+            result = reverse_order(spec, order_id, operator_id=operator_id,
+                                   operator_name=operator_name)
+            message = reverse_message(spec, result)
+    except PostingError as e:
+        return jsonify({'success': False, 'error': e.message}), e.status
+    except Exception as e:
+        current_app.logger.exception('%s失败: order_id=%s', spec.label, order_id)
+        return jsonify({'success': False,
+                        'error': f'{spec.label}处理失败,数据已回滚,请稍后重试'}), 500
+
+    if action == 'post':
+        AuditLog.log('stock_post', entity_type, order_id, detail={
+            'biz_type': spec.biz_type,
+            'posting_id': result['posting_id'],
+            'posted_count': result['posted_count'],
+            'posted_qty': result['posted_qty'],
+            'skipped_count': result['skipped_count'],
+            'already_posted_count': result['already_posted_count'],
+            'warehouse_id': result['warehouse']['id'],
+            'occurred_at': result['occurred_at'],
+        })
+    else:
+        AuditLog.log('stock_reverse', entity_type, order_id, detail={
+            'biz_type': spec.biz_type,
+            'reversed_count': result['reversed_count'],
+            'reversed_qty': result['reversed_qty'],
+            'posting_ids': result['posting_ids'],
+        })
+    result['success'] = True
+    result['message'] = message
+    return jsonify(result)
+
+
+def _posting_status_response(spec, order_id):
+    """过账状态 + 跳过清单 + 未启用提示 + **当前余额**(阶段 9 的 D1 对冲)。"""
+    guard = _require_session()
+    if guard:
+        return guard
+    try:
+        result = get_stock_status(order_id, spec=spec)
+    except PostingError as e:
+        return jsonify({'success': False, 'error': e.message}), e.status
+    except Exception as e:
+        current_app.logger.exception('查过账状态失败: order_id=%s', order_id)
+        return jsonify({'success': False, 'error': '服务异常,请稍后重试'}), 500
+    result['success'] = True
+    return jsonify(result)
+
+
+# ── 出货 ──────────────────────────────────────────────────────────
+@bp_api.route('/shipping-orders/<int:order_id>/post', methods=['POST'])
+def api_shipping_post(order_id: int):
+    """📤 出货扣减 —— 把这张出货单的数量从库存里减掉。
+
+    ⭐ 与入库过账同构,只是 `sign=-1`(减库存)与幂等键前缀 `outbound:`。
+    ⚠️ **重复点扣减不报错** —— 幂等命中时返回 200 + already_posted=true。
+    """
+    return _posting_write_response(SPEC_OUTBOUND, order_id, 'post', 'shipping_order')
+
+
+@bp_api.route('/shipping-orders/<int:order_id>/reverse', methods=['POST'])
+def api_shipping_reverse(order_id: int):
+    """↩ 出货红字冲销 —— 写一条数量取反的流水,原记录**永不删改**。"""
+    return _posting_write_response(SPEC_OUTBOUND, order_id, 'reverse', 'shipping_order')
+
+
+@bp_api.route('/shipping-orders/<int:order_id>/stock-status', methods=['GET'])
+def api_shipping_stock_status(order_id: int):
+    """出货单过账状态 + 跳过清单 + 当前余额。"""
+    return _posting_status_response(SPEC_OUTBOUND, order_id)
+
+
+# ── 装柜 ──────────────────────────────────────────────────────────
+@bp_api.route('/loading-orders/<int:order_id>/post', methods=['POST'])
+def api_loading_post(order_id: int):
+    """📤 装柜扣减 —— 货装车离仓,数量从库存里减掉。
+
+    ⭐ 与出货扣减**完全同构**,幂等键前缀 `loading:` → 与 `outbound:` 不撞号。
+    """
+    return _posting_write_response(SPEC_LOADING, order_id, 'post', 'loading_order')
+
+
+@bp_api.route('/loading-orders/<int:order_id>/reverse', methods=['POST'])
+def api_loading_reverse(order_id: int):
+    """↩ 装柜红字冲销。"""
+    return _posting_write_response(SPEC_LOADING, order_id, 'reverse', 'loading_order')
+
+
+@bp_api.route('/loading-orders/<int:order_id>/stock-status', methods=['GET'])
+def api_loading_stock_status(order_id: int):
+    """装柜单过账状态 + 跳过清单 + 当前余额。"""
+    return _posting_status_response(SPEC_LOADING, order_id)

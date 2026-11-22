@@ -371,6 +371,15 @@ def loading_orders():
     # 不再用 cookie:img_cols 由 Task 1 加的 loading_orders.img_cols 列提供,渲染走 group.img_cols
     # 2026-10-17: 标签图水印显示对应明细的品名·规格(与出货页对齐),模板需按 record_pk 反查 record
     record_by_pk = {r['id']: r for g in groups for r in g.get('records', [])}
+    # 2026-11-21 阶段 9:批量查本页所有装柜单的扣减状态(订单头徽章用)。
+    # ⚠️ 用批量版而不是前端逐单 GET /stock-status —— 一个日期区间可能几十张单。
+    # ⚠️ 装柜页的 groups 用 `order_pk` 当主键(出货页用 `id`)—— 别写错。
+    from blueprints.stock_posting import get_stock_status_bulk, SPEC_LOADING
+    _stock_status_map = get_stock_status_bulk(
+        [g['order_pk'] for g in groups], spec=SPEC_LOADING)
+    for g in groups:
+        g['stock_post'] = _stock_status_map.get(g['order_pk'], {})
+
     return render_template(
         'loading-orders.html',
         groups=groups,
@@ -435,6 +444,17 @@ def api_v1_loading_orders_update(order_id):
             LoadingOrder.lock(order_id)
             AuditLog.log('lock_order', 'loading_order', order_id)
         else:
+            # ⭐ **A6 解锁守卫**(阶段 9 新增,对齐 inbound.py:396 / shipping.py 的口径):
+            #   已扣减的订单**不能解锁** —— 解锁意味着要改明细,
+            #   而库存已经按扣减时的明细记进流水了。
+            #   正确做法:先红字冲销(余额回到扣减前)→ 再解锁 → 改明细 → 重新扣减。
+            # ⚠️ 判据是「**还有没被冲销的流水**」,不是「批次 status='posted'」。
+            from blueprints.stock_posting import has_live_posting
+            if has_live_posting('loading', order_id):
+                return jsonify({
+                    'success': False,
+                    'error': '该订单已扣减库存,请先红字冲销后再解锁',
+                }), 403
             LoadingOrder.unlock(order_id)
             AuditLog.log('unlock_order', 'loading_order', order_id)
         return jsonify({'success': True, 'is_locked': bool(data['is_locked'])})

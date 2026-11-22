@@ -830,10 +830,36 @@ def _init_db_impl(conn):
     #   空格在业务上有意义,必须原样保留(用户 2026-11-16 明确要求)。
     #   'A1.5米 200g' 与 'A1.5米200g' 允许并存为两个 SKU;
     #   引擎侧靠「L1 原始精确优先 + 归一键歧义作废」保证不会串货(宁可漏配不可错配)。
-    cursor.execute(
-        "CREATE UNIQUE INDEX IF NOT EXISTS uk_product_name_spec "
-        "ON product(product_name, COALESCE(specification, ''))"
-    )
+    #
+    # ⚠️⚠️ **2026-11-21 20:06 用户拍板:全库允许重复 (品名,规格)** ─────────────
+    #   建档时图上有两行同名同规格(海绵 / 10mm中密),用户决定「按图原样硬导入」
+    #   → 接受删掉这个唯一索引。
+    #   所以这里**绝不能裸建唯一索引**:库里已有重复键时 `CREATE UNIQUE INDEX`
+    #   抛 IntegrityError → **init_db 失败** →
+    #     ① 生产服务重启即崩(Flask 启动就炸)
+    #     ② 整个 pytest 套件全挂(测试库是生产库的副本 → 同样炸)
+    #   改成:先探有没有重复键 —— 没有才建(新鲜库仍带这道护栏);
+    #   有就跳过并留一条日志(服从用户的口径),**绝不抛异常**。
+    #   引擎侧兜底不变:重复键一律作废 → 落「待人工」,绝不静默挑一个。
+    _dup_name_spec = cursor.execute(
+        "SELECT COUNT(*) FROM ("
+        "  SELECT product_name, COALESCE(specification, '') AS sk"
+        "  FROM product GROUP BY product_name, sk HAVING COUNT(*) > 1)"
+    ).fetchone()[0]
+    if _dup_name_spec:
+        print(f'[init_db] product 有 {_dup_name_spec} 组重复 (品名,规格) → '
+              f'按 2026-11-21 用户决定跳过建 uk_product_name_spec 唯一索引'
+              f'(全库允许重复;引擎侧会把重复键作废,落「待人工」)')
+    else:
+        try:
+            cursor.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uk_product_name_spec "
+                "ON product(product_name, COALESCE(specification, ''))"
+            )
+        except sqlite3.IntegrityError:
+            # 兜底:万一探查询与建索引之间有并发写入插进重复键 —— 也不许炸 init_db
+            print('[init_db] uk_product_name_spec 建索引时出现重复键,已跳过'
+                  '(全库允许重复,2026-11-21 用户决定)')
 
     # 操作日志表（未来多用户用——"谁在什么时候改了什么"是刚需）
     cursor.execute('''

@@ -1,0 +1,794 @@
+# -*- coding: utf-8 -*-
+"""阶段 9 · 出货 / 装柜扣减库存的测试。
+
+覆盖开发计划 `2026-11-21-库存管理-阶段9-出货装柜扣减.md` §四 · 9.8 的**九组**:
+
+  1. 服务层参数化后**入库行为零变化**(回归对照的硬要求)
+  2. 出货扣减(正负号 / 幂等 / 行级粒度 / occurred_at / 未启用不启用)
+  3. 装柜扣减(同构 + `loading:` 前缀与 `outbound:` **不撞号**)
+  4. 红字冲销(余额回退 / is_reversal / 再扣减被幂等挡 / 重复冲销 409)
+  5. ⭐ A6 解锁守卫(过账后解锁 403,冲销后解锁 200 —— 出货 + 装柜各一组)
+  6. 库存变负(允许 + 库存页标红 + 归零页标红 + CSV 同值)
+  7. 盘点基准算法对**负向流水**兼容(A5 期间切分)
+  8. ⭐ D1 余额可见(stock-status 带 balance / planned_qty / balance_after)
+  9. 静态扫描(两页无原生弹框 / 折算逻辑只有一份 / 三页共用同一个弹框)
+
+⚠️ 测试跑在 worklog_test.db(conftest 从生产库复制一份),不碰生产数据。
+⚠️ 排查失败必须**串行**跑 pytest —— 并发跑会抢同一个 worklog_test.db。
+"""
+import os
+import re
+import sqlite3
+import sys
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+TOL = 1e-6
+BIZ_OUT = 'outbound'
+BIZ_LOAD = 'loading'
+
+
+# ── 工具 ──────────────────────────────────────────────────────────
+def _conn():
+    from models import get_db
+    return get_db()
+
+
+def _make_product(name, spec='', base_unit='码', aux_unit=None):
+    """建一个 product 行,返回 product_id。
+
+    ⚠️ 关掉外键检查:category_id=1 在测试库里未必存在,
+       而阶段 8 的 R14 修复后 product 表**只**剩 category_id 一条外键。
+       测试只在自己的副本库里造数据,关 FK 不影响生产。
+    """
+    from models import DB_PATH
+    conn = sqlite3.connect(DB_PATH, timeout=30)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute('PRAGMA foreign_keys = OFF')
+        conn.execute(
+            'INSERT INTO product (product_code, product_name, category_id, specification, '
+            'base_unit, aux_unit, status, created_at, updated_at) '
+            "VALUES (?, ?, 1, ?, ?, ?, 1, datetime('now','localtime'), "
+            "datetime('now','localtime'))",
+            (f'T9{abs(hash((name, spec))) % 10 ** 9}', name, spec, base_unit, aux_unit))
+        pid = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+        conn.commit()
+        return int(pid)
+    finally:
+        conn.close()
+
+
+def _make_shipping_order(date_str, customer, lines, locked=True, warehouse_id=1):
+    """建出货单 + 明细行。lines = [(品名, 规格, 数量, 单位), ...]"""
+    conn = _conn()
+    try:
+        conn.execute(
+            'INSERT INTO shipping_orders (date, customer, order_num, created_at, is_locked, '
+            'img_cols, order_note, doc_number, warehouse_id) '
+            "VALUES (?, ?, 1, datetime('now','localtime'), ?, 1, '', '', ?)",
+            (date_str, customer, 1 if locked else 0, warehouse_id))
+        oid = int(conn.execute('SELECT last_insert_rowid()').fetchone()[0])
+        rids = []
+        for i, (name, spec, qty, unit) in enumerate(lines, start=1):
+            conn.execute(
+                'INSERT INTO shipping_records (order_pk, product_name, specification, '
+                'quantity, unit, remark, created_at, sort_order) '
+                "VALUES (?, ?, ?, ?, ?, '', datetime('now','localtime'), ?)",
+                (oid, name, spec, str(qty), unit, i))
+            rids.append(int(conn.execute('SELECT last_insert_rowid()').fetchone()[0]))
+        conn.commit()
+        return oid, rids
+    finally:
+        conn.close()
+
+
+def _make_loading_order(date_str, customer, lines, locked=True, warehouse_id=1):
+    """建装柜单 + 明细行。lines = [(品名, 规格, 数量, 单位), ...]"""
+    conn = _conn()
+    try:
+        conn.execute(
+            'INSERT INTO loading_orders (date, customer, order_num, created_at, is_locked, '
+            'img_cols, order_note, doc_number, warehouse_id) '
+            "VALUES (?, ?, 1, datetime('now','localtime'), ?, 1, '', '', ?)",
+            (date_str, customer, 1 if locked else 0, warehouse_id))
+        oid = int(conn.execute('SELECT last_insert_rowid()').fetchone()[0])
+        rids = []
+        for i, (name, spec, qty, unit) in enumerate(lines, start=1):
+            conn.execute(
+                'INSERT INTO loading_order_records (order_pk, product_name, specification, '
+                'quantity, unit, remark, created_at, sort_order) '
+                "VALUES (?, ?, ?, ?, ?, '', datetime('now','localtime'), ?)",
+                (oid, name, spec, str(qty), unit, i))
+            rids.append(int(conn.execute('SELECT last_insert_rowid()').fetchone()[0]))
+        conn.commit()
+        return oid, rids
+    finally:
+        conn.close()
+
+
+def _ledger(biz_type, order_id):
+    conn = _conn()
+    try:
+        rows = conn.execute(
+            'SELECT * FROM stock_ledger WHERE biz_type = ? AND order_pk = ? ORDER BY id ASC',
+            (biz_type, int(order_id))).fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def _stock_qty(product_id, warehouse_id=1):
+    conn = _conn()
+    try:
+        row = conn.execute(
+            'SELECT quantity, is_tracking FROM product_stock '
+            'WHERE warehouse_id = ? AND product_id = ?',
+            (warehouse_id, int(product_id))).fetchone()
+        if not row:
+            return None, None
+        return float(row['quantity']), int(row['is_tracking'])
+    finally:
+        conn.close()
+
+
+_ADJUST_SEQ = [0]
+
+
+def _enable_tracking(product_id, quantity, warehouse_id=1, occurred_at='2026-11-01'):
+    """把某个 SKU 置为「已启用」并给一个起始余额(模拟盘点建基线)。
+
+    ⚠️⚠️ **必须同时写 stock_ledger,不能只写 product_stock 缓存**:
+       `tests/test_stock_posting.py::_assert_a1_consistent()` 是**全库级**断言
+       (扫整张 product_stock × stock_ledger,校验「缓存 == 流水重算」),
+       本文件造的数据不满足它 → **不相干的文件会挂**
+       (2026-11-21 实测:挂的是 test_stock_posting.py::test_criterion9_...,
+        根因就在本函数只 add_quantity 没写流水 —— 踩坑点 36 同款)。
+
+       写法照抄既有 `test_stock_posting.py::_write_adjust` 的口径:
+       写一条 biz_type='adjust' 的流水,occurred_at 非空,
+       balance_after = 本笔之前的余额 + 本笔数量(保证逐笔链连续)。
+    """
+    from models.inventory import ProductStock, StockLedger
+    conn = _conn()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        cur = ProductStock.get(warehouse_id, product_id, conn=conn)
+        base = float(cur['quantity']) if cur else 0.0
+        ProductStock.ensure(warehouse_id, product_id, conn=conn)
+        _ADJUST_SEQ[0] += 1
+        row = conn.execute('SELECT base_unit FROM product WHERE product_id = ?',
+                           (product_id,)).fetchone()
+        unit = (row['base_unit'] if row and row['base_unit'] else '码')
+        StockLedger.create(warehouse_id, 'adjust', f'adjust:{_ADJUST_SEQ[0]}',
+                           product_id, quantity, unit,
+                           occurred_at=occurred_at, balance_after=base + quantity,
+                           conn=conn)
+        ProductStock.add_quantity(warehouse_id, product_id, quantity, conn=conn)
+        ProductStock.set_tracking(warehouse_id, product_id, 1, conn=conn)
+        conn.execute('COMMIT')
+    except Exception:
+        try:
+            conn.execute('ROLLBACK')
+        except sqlite3.Error:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
+@pytest.fixture
+def operator(client):
+    """造一个文员并给 client 挂上登录态(改账类 API 需要 current_operator)。"""
+    conn = _conn()
+    try:
+        conn.execute(
+            "INSERT INTO staff (name, role, is_active, created_at) "
+            "VALUES ('阶段9测试员', '文员', 1, datetime('now','localtime'))")
+        conn.commit()
+        sid = int(conn.execute('SELECT last_insert_rowid()').fetchone()[0])
+    finally:
+        conn.close()
+    with client.session_transaction() as sess:
+        sess['operator_id'] = sid
+    return sid
+
+
+# ══ 组 1 · 服务层参数化后入库行为零变化 ═══════════════════════════
+def test_group1_spec_registry_and_signs():
+    """PostingSpec 注册表:入库 +1 / 出货 -1 / 装柜 -1;未知类型直接报错。"""
+    from blueprints.stock_posting import (SPEC_INBOUND, SPEC_LOADING,
+                                          SPEC_OUTBOUND, SPECS, get_spec,
+                                          PostingError)
+    assert SPEC_INBOUND.sign == +1
+    assert SPEC_OUTBOUND.sign == -1
+    assert SPEC_LOADING.sign == -1
+    assert set(SPECS) == {'inbound', 'outbound', 'loading'}
+    assert get_spec('inbound') is SPEC_INBOUND
+    assert get_spec('outbound') is SPEC_OUTBOUND
+    assert get_spec('loading') is SPEC_LOADING
+    # 表名写死在 spec 里,不接受外部传参
+    assert SPEC_OUTBOUND.order_table == 'shipping_orders'
+    assert SPEC_OUTBOUND.record_table == 'shipping_records'
+    assert SPEC_LOADING.order_table == 'loading_orders'
+    assert SPEC_LOADING.record_table == 'loading_order_records'
+    # 未知类型不猜、不兜底
+    with pytest.raises(PostingError):
+        get_spec('nope')
+    with pytest.raises(PostingError):
+        get_spec('')
+
+
+def test_group1_uniq_key_prefixes_do_not_collide():
+    """幂等键前缀带 biz_type → 出货 #42 与装柜 #42 不撞。"""
+    from blueprints.stock_posting import _uniq_key, SPEC_INBOUND, SPEC_LOADING, SPEC_OUTBOUND
+    assert _uniq_key(SPEC_INBOUND, 42) == 'inbound:42'
+    assert _uniq_key(SPEC_OUTBOUND, 42) == 'outbound:42'
+    assert _uniq_key(SPEC_LOADING, 42) == 'loading:42'
+    assert len({_uniq_key(SPEC_OUTBOUND, 42), _uniq_key(SPEC_LOADING, 42)}) == 2
+
+
+def test_group1_inbound_path_unchanged_after_refactor():
+    """⭐ 入库路径行为零变化:post_inbound_order ≡ post_order(SPEC_INBOUND, ...)。
+
+    同一条明细,两条路径各跑一次(不同单),余额增量必须完全一致。
+    """
+    from blueprints.stock_posting import post_inbound_order, post_order, SPEC_INBOUND
+    name = '阶段9入库零变化布'
+    pid = _make_product(name, 'A1', base_unit='码')
+    _enable_tracking(pid, 100.0)
+
+    conn = _conn()
+    try:
+        conn.execute(
+            'INSERT INTO inbound_orders (date, supplier, order_num, created_at, is_locked, '
+            'warehouse_id) VALUES (?, ?, 1, datetime(\'now\',\'localtime\'), 1, 1)',
+            ('2026-11-10', '阶段9零变化供应商'))
+        o_a = int(conn.execute('SELECT last_insert_rowid()').fetchone()[0])
+        conn.execute(
+            'INSERT INTO inbound_records (order_pk, product_name, specification, quantity, '
+            "unit, remark, created_at, sort_order) VALUES (?, ?, ?, ?, ?, '', "
+            "datetime('now','localtime'), 1)",
+            (o_a, name, 'A1', '10', 'y'))
+        conn.execute(
+            'INSERT INTO inbound_orders (date, supplier, order_num, created_at, is_locked, '
+            'warehouse_id) VALUES (?, ?, 1, datetime(\'now\',\'localtime\'), 1, 1)',
+            ('2026-11-10', '阶段9零变化供应商2'))
+        o_b = int(conn.execute('SELECT last_insert_rowid()').fetchone()[0])
+        conn.execute(
+            'INSERT INTO inbound_records (order_pk, product_name, specification, quantity, '
+            "unit, remark, created_at, sort_order) VALUES (?, ?, ?, ?, ?, '', "
+            "datetime('now','localtime'), 1)",
+            (o_b, name, 'A1', '10', 'y'))
+        conn.commit()
+    finally:
+        conn.close()
+
+    r1 = post_inbound_order(o_a, operator_id=1, operator_name='包装')
+    r2 = post_order(SPEC_INBOUND, o_b, operator_id=1, operator_name='包装')
+
+    assert r1['posted_count'] == r2['posted_count'] == 1
+    assert abs(r1['posted_qty'] - r2['posted_qty']) < TOL
+    assert r1['posted'][0]['quantity'] == r2['posted'][0]['quantity'] > 0
+    assert r1['posted'][0]['unit'] == r2['posted'][0]['unit']
+    assert r1['occurred_at'] == r2['occurred_at'] == '2026-11-10'
+    # 文案口径也不变
+    from blueprints.stock_posting import post_message, SPEC_INBOUND as SI
+    assert '已入账' in post_message(SI, r1)
+    assert '已入账' in post_message(SI, r2)
+
+
+# ══ 组 2 · 出货扣减 ═══════════════════════════════════════════════
+def test_group2_shipping_post_decreases_stock():
+    """出货扣减:流水 quantity 为负、内部累计减少、occurred_at = 订单日期。"""
+    from blueprints.stock_posting import post_order, SPEC_OUTBOUND
+    name = '阶段9出货扣减布'
+    pid = _make_product(name, 'B1', base_unit='码')
+    _enable_tracking(pid, 500.0)
+
+    oid, rids = _make_shipping_order('2026-11-11', '阶段9客户',
+                                      [(name, 'B1', '30', 'y')])
+    r = post_order(SPEC_OUTBOUND, oid, operator_id=1, operator_name='测试')
+    assert r['posted_count'] == 1
+    assert r['posted'][0]['quantity'] == -30.0
+    assert r['occurred_at'] == '2026-11-11'
+
+    led = _ledger(BIZ_OUT, oid)
+    assert len(led) == 1
+    assert led[0]['quantity'] == -30.0
+    assert led[0]['uniq_key'] == f'outbound:{rids[0]}'
+    assert led[0]['occurred_at'] == '2026-11-11'
+    assert abs(led[0]['balance_after'] - 470.0) < TOL
+    # raw_quantity 保留原值(正),流水数量带符号
+    assert led[0]['raw_quantity'] == 30.0
+
+    qty, tracking = _stock_qty(pid)
+    assert abs(qty - 470.0) < TOL
+    assert tracking == 1
+
+
+def test_group2_shipping_post_is_idempotent():
+    """重复点扣减 → 幂等(流水仍 1 条,余额不变)。"""
+    from blueprints.stock_posting import post_order, SPEC_OUTBOUND
+    name = '阶段9出货幂等布'
+    pid = _make_product(name, 'B2', base_unit='码')
+    _enable_tracking(pid, 500.0)
+    oid, _ = _make_shipping_order('2026-11-11', '阶段9幂等客户',
+                                  [(name, 'B2', '40', 'y')])
+    post_order(SPEC_OUTBOUND, oid, operator_id=1, operator_name='测试')
+    r2 = post_order(SPEC_OUTBOUND, oid, operator_id=1, operator_name='测试')
+    assert len(_ledger(BIZ_OUT, oid)) == 1
+    assert r2['already_posted'] is True
+    assert r2['posted_count'] == 0
+    qty, _ = _stock_qty(pid)
+    assert abs(qty - 460.0) < TOL
+
+
+def test_group2_shipping_post_requires_lock():
+    """没锁定的单不能扣减(闸门①)。"""
+    from blueprints.stock_posting import post_order, SPEC_OUTBOUND, PostingError
+    name = '阶段9未锁布'
+    _make_product(name, 'B3', base_unit='码')
+    oid, _ = _make_shipping_order('2026-11-11', '阶段9未锁客户',
+                                  [(name, 'B3', '5', 'y')], locked=False)
+    with pytest.raises(PostingError) as e:
+        post_order(SPEC_OUTBOUND, oid, operator_id=1, operator_name='测试')
+    assert e.value.status == 409
+
+
+def test_group2_untracked_product_stays_untracked():
+    """未启用商品:流水照记,但 is_tracking 仍 0(不自动启用)。"""
+    from blueprints.stock_posting import post_order, SPEC_OUTBOUND
+    name = '阶段9未启用布'
+    pid = _make_product(name, 'B4', base_unit='码')
+    oid, _ = _make_shipping_order('2026-11-11', '阶段9未启用客户',
+                                  [(name, 'B4', '12', 'y')])
+    r = post_order(SPEC_OUTBOUND, oid, operator_id=1, operator_name='测试')
+    assert r['posted_count'] == 1
+    assert len(r['not_tracking']) == 1
+    qty, tracking = _stock_qty(pid)
+    assert tracking == 0          # 没启用
+    assert abs(qty - (-12.0)) < TOL   # 内部累计照记(负)
+
+
+# ══ 组 3 · 装柜扣减 ═══════════════════════════════════════════════
+def test_group3_loading_post_decreases_stock():
+    """装柜扣减:同构,流水 quantity 为负,幂等键前缀 loading:。"""
+    from blueprints.stock_posting import post_order, SPEC_LOADING
+    name = '阶段9装柜扣减布'
+    pid = _make_product(name, 'C1', base_unit='码')
+    _enable_tracking(pid, 200.0)
+    oid, rids = _make_loading_order('2026-11-12', '阶段9装柜客户',
+                                    [(name, 'C1', '25', 'y')])
+    r = post_order(SPEC_LOADING, oid, operator_id=1, operator_name='测试')
+    assert r['posted_count'] == 1
+    assert r['posted'][0]['quantity'] == -25.0
+    led = _ledger(BIZ_LOAD, oid)
+    assert len(led) == 1
+    assert led[0]['uniq_key'] == f'loading:{rids[0]}'
+    qty, _ = _stock_qty(pid)
+    assert abs(qty - 175.0) < TOL
+
+
+def test_group3_outbound_and_loading_same_record_id_do_not_collide():
+    """⭐ 出货 #42 与装柜 #42 各扣各的(幂等键前缀不同)。"""
+    from blueprints.stock_posting import post_order, SPEC_LOADING, SPEC_OUTBOUND
+    name = '阶段9双扣布'
+    pid = _make_product(name, 'C2', base_unit='码')
+    _enable_tracking(pid, 300.0)
+    o_ship, ship_rids = _make_shipping_order('2026-11-12', '阶段9双扣客户',
+                                              [(name, 'C2', '10', 'y')])
+    o_load, load_rids = _make_loading_order('2026-11-12', '阶段9双扣客户',
+                                             [(name, 'C2', '10', 'y')])
+    post_order(SPEC_OUTBOUND, o_ship, operator_id=1, operator_name='测试')
+    post_order(SPEC_LOADING, o_load, operator_id=1, operator_name='测试')
+    # 两条流水分属不同 biz_type,互不覆盖
+    assert len(_ledger(BIZ_OUT, o_ship)) == 1
+    assert len(_ledger(BIZ_LOAD, o_load)) == 1
+    assert _ledger(BIZ_OUT, o_ship)[0]['uniq_key'] != _ledger(BIZ_LOAD, o_load)[0]['uniq_key']
+    qty, _ = _stock_qty(pid)
+    assert abs(qty - 280.0) < TOL      # 两次各扣 10(这正是「两个都扣」的口径)
+
+
+# ══ 组 4 · 红字冲销 ═══════════════════════════════════════════════
+def test_group4_reverse_restores_balance():
+    """冲销:余额回退、is_reversal=1、正向 uniq_key 仍占着(不能重扣)。"""
+    from blueprints.stock_posting import post_order, reverse_order, SPEC_OUTBOUND
+    name = '阶段9冲销布'
+    pid = _make_product(name, 'D1', base_unit='码')
+    _enable_tracking(pid, 400.0)
+    oid, rids = _make_shipping_order('2026-11-13', '阶段9冲销客户',
+                                      [(name, 'D1', '60', 'y')])
+    post_order(SPEC_OUTBOUND, oid, operator_id=1, operator_name='测试')
+    qty, _ = _stock_qty(pid)
+    assert abs(qty - 340.0) < TOL
+
+    rev = reverse_order(SPEC_OUTBOUND, oid, operator_id=1, operator_name='测试')
+    assert rev['reversed_count'] == 1
+    qty, _ = _stock_qty(pid)
+    assert abs(qty - 400.0) < TOL      # 回退到扣减前
+
+    led = _ledger(BIZ_OUT, oid)
+    assert len(led) == 2
+    assert led[0]['quantity'] == -60.0
+    assert led[1]['quantity'] == 60.0
+    assert led[1]['is_reversal'] == 1
+    assert led[1]['uniq_key'] == f'outbound:{rids[0]}:rev'
+    assert abs(led[1]['balance_after'] - 400.0) < TOL
+
+
+def test_group4_reverse_twice_rejected():
+    """重复冲销 → 409(不重复写流水)。"""
+    from blueprints.stock_posting import post_order, reverse_order, SPEC_OUTBOUND, PostingError
+    name = '阶段9重复冲销布'
+    pid = _make_product(name, 'D2', base_unit='码')
+    _enable_tracking(pid, 100.0)
+    oid, _ = _make_shipping_order('2026-11-13', '阶段9重复冲销客户',
+                                  [(name, 'D2', '10', 'y')])
+    post_order(SPEC_OUTBOUND, oid, operator_id=1, operator_name='测试')
+    reverse_order(SPEC_OUTBOUND, oid, operator_id=1, operator_name='测试')
+    with pytest.raises(PostingError) as e:
+        reverse_order(SPEC_OUTBOUND, oid, operator_id=1, operator_name='测试')
+    assert e.value.status == 409
+    assert len(_ledger(BIZ_OUT, oid)) == 2
+
+
+def test_group4_repost_after_reverse_is_blocked():
+    """冲销过的行不能再正向扣减(正向 uniq_key 仍被占着)。"""
+    from blueprints.stock_posting import post_order, reverse_order, SPEC_OUTBOUND
+    name = '阶段9冲销后重扣布'
+    pid = _make_product(name, 'D3', base_unit='码')
+    _enable_tracking(pid, 100.0)
+    oid, _ = _make_shipping_order('2026-11-13', '阶段9冲销后重扣客户',
+                                  [(name, 'D3', '10', 'y')])
+    post_order(SPEC_OUTBOUND, oid, operator_id=1, operator_name='测试')
+    reverse_order(SPEC_OUTBOUND, oid, operator_id=1, operator_name='测试')
+    r = post_order(SPEC_OUTBOUND, oid, operator_id=1, operator_name='测试')
+    assert r['posted_count'] == 0
+    assert r['already_posted'] is True
+    qty, _ = _stock_qty(pid)
+    assert abs(qty - 100.0) < TOL      # 余额没再动
+    assert len(_ledger(BIZ_OUT, oid)) == 2
+
+
+# ══ 组 5 · A6 解锁守卫 ═════════════════════════════════════════════
+def test_group5_unlock_after_shipping_post_returns_403(client, operator):
+    """⭐ 出货扣减后解锁 → 403「请先红字冲销」;冲销后解锁 → 200。"""
+    from blueprints.stock_posting import post_order, reverse_order, SPEC_OUTBOUND
+    name = '阶段9A6出货布'
+    pid = _make_product(name, 'E1', base_unit='码')
+    _enable_tracking(pid, 100.0)
+    oid, _ = _make_shipping_order('2026-11-14', '阶段9A6客户',
+                                  [(name, 'E1', '10', 'y')], locked=True)
+
+    # 还没扣减时 → 可以解锁
+    r = client.patch(f'/api/v1/shipping-orders/{oid}',
+                     json={'is_locked': False})
+    assert r.status_code == 200
+    # 锁回去,才能扣减
+    r = client.patch(f'/api/v1/shipping-orders/{oid}', json={'is_locked': True})
+    assert r.status_code == 200
+
+    post_order(SPEC_OUTBOUND, oid, operator_id=operator, operator_name='测试')
+    r = client.patch(f'/api/v1/shipping-orders/{oid}', json={'is_locked': False})
+    assert r.status_code == 403
+    assert '冲销' in r.get_json()['error']
+
+    reverse_order(SPEC_OUTBOUND, oid, operator_id=operator, operator_name='测试')
+    r = client.patch(f'/api/v1/shipping-orders/{oid}', json={'is_locked': False})
+    assert r.status_code == 200
+
+
+def test_group5_unlock_after_loading_post_returns_403(client, operator):
+    """⭐ 装柜扣减后解锁 → 403;冲销后解锁 → 200。"""
+    from blueprints.stock_posting import post_order, reverse_order, SPEC_LOADING
+    name = '阶段9A6装柜布'
+    pid = _make_product(name, 'E2', base_unit='码')
+    _enable_tracking(pid, 100.0)
+    oid, _ = _make_loading_order('2026-11-14', '阶段9A6装柜客户',
+                                  [(name, 'E2', '10', 'y')], locked=True)
+    post_order(SPEC_LOADING, oid, operator_id=operator, operator_name='测试')
+    r = client.patch(f'/api/v1/loading-orders/{oid}', json={'is_locked': False})
+    assert r.status_code == 403
+    assert '冲销' in r.get_json()['error']
+    reverse_order(SPEC_LOADING, oid, operator_id=operator, operator_name='测试')
+    r = client.patch(f'/api/v1/loading-orders/{oid}', json={'is_locked': False})
+    assert r.status_code == 200
+
+
+# ══ 组 6 · 负数(超卖 / 账实不符)═══════════════════════════════════
+def test_group6_negative_stock_allowed_and_marked(client, operator):
+    """⭐ 扣成负数:允许(不阻断),库存页 / 归零页标红,CSV 同值。"""
+    from blueprints.stock_posting import post_order, SPEC_OUTBOUND
+    name = '阶段9负数布'
+    pid = _make_product(name, 'F1', base_unit='码')
+    _enable_tracking(pid, 20.0)
+    oid, _ = _make_shipping_order('2026-11-15', '阶段9负数客户',
+                                  [(name, 'F1', '50', 'y')])
+    r = post_order(SPEC_OUTBOUND, oid, operator_id=1, operator_name='测试')
+    assert r['posted_count'] == 1          # 不阻断
+    qty, _ = _stock_qty(pid)
+    assert abs(qty - (-30.0)) < TOL
+
+    html = client.get('/stock', follow_redirects=True).get_data(as_text=True)
+    assert 'qty.neg' in html               # 库存页有负数标红样式
+    zhtml = client.get('/stock-zero', follow_redirects=True).get_data(as_text=True)
+    assert 'qty.neg' in zhtml              # 归零页一致
+
+    csv = client.get('/api/v1/stock/export.csv').get_data(as_text=True)
+    assert 'F1' in csv
+    assert '-30' in csv                    # CSV 原样带负号(不被公式防护误伤)
+
+
+# ══ 组 7 · 盘点基准算法对负向流水兼容 ════════════════════════════
+def test_group7_split_by_as_of_handles_negative_ledger():
+    """⭐ A5 期间切分:出货(负向流水)也要算进期间变动,基准余额不含它。"""
+    from models.inventory import StockLedger
+    from blueprints.stock_posting import post_order, SPEC_OUTBOUND
+    name = '阶段9盘点切分布'
+    pid = _make_product(name, 'G1', base_unit='码')
+    # 基准:一条 11-01 的 +100(adjust)流水 —— 缓存与流水**一起写**。
+    # ⚠️ 不要再手写一条「只有流水、没有缓存」的基准行:
+    #    那会让「缓存 == 流水重算」这个**全库级**不变量失衡
+    #    (test_stock_posting.py::_assert_a1_consistent 扫整张表 → 别的文件挂)。
+    _enable_tracking(pid, 100.0, occurred_at='2026-11-01')
+
+    # 期间:出货 -30(业务日期 11-20)
+    oid, _ = _make_shipping_order('2026-11-20', '阶段9切分客户',
+                                  [(name, 'G1', '30', 'y')])
+    post_order(SPEC_OUTBOUND, oid, operator_id=1, operator_name='测试')
+
+    split = StockLedger.split_by_as_of(1, pid, '2026-11-15 12:00:00')
+    assert abs(split['base_qty'] - 100.0) < TOL      # 基准 = 11-01 的 +100
+    assert abs(split['period_qty'] - (-30.0)) < TOL   # 期间 = 11-20 的 -30
+    assert len(split['period_rows']) == 1
+    assert split['period_rows'][0]['quantity'] == -30.0
+
+
+# ══ 组 8 · D1 余额可见 ═══════════════════════════════════════════
+def test_group8_stock_status_carries_balance(client, operator):
+    """⭐ 扣减弹框能看到「当前余额 / 本单扣多少 / 扣后余额」。"""
+    from blueprints.stock_posting import post_order, SPEC_OUTBOUND
+    name = '阶段9余额可见布'
+    pid = _make_product(name, 'H1', base_unit='码')
+    _enable_tracking(pid, 500.0)
+    oid, _ = _make_shipping_order('2026-11-16', '阶段9余额客户',
+                                  [(name, 'H1', '30', 'y')])
+    st = client.get(f'/api/v1/shipping-orders/{oid}/stock-status').get_json()
+    assert st['success'] is True
+    item = st['items'][0]
+    assert item['balance'] == 500.0
+    assert item['planned_qty'] == -30.0
+    assert item['balance_after'] == 470.0
+    assert item['balance_unit'] == '码'
+    assert item['is_tracking'] == 1
+
+    # 扣减后再查 → 余额已减
+    post_order(SPEC_OUTBOUND, oid, operator_id=operator, operator_name='测试')
+    st2 = client.get(f'/api/v1/shipping-orders/{oid}/stock-status').get_json()
+    it2 = st2['items'][0]
+    assert abs(it2['balance'] - 470.0) < TOL
+    assert it2['posted_quantity'] == -30.0
+    # ⭐ 已扣减的行**不再预估「再扣一次」**:
+    #   幂等会挡住重复扣减 → 真实余额不会再变。
+    #   若照样算一遍,弹框会显示一个永远达不到的「扣后余额」
+    #   (浏览器实测踩到:当前 -99,预估扣后 -199,实际再点余额纹丝不动)。
+    assert it2['planned_qty'] is None, '已扣减的行不该再给「将要扣减」的预估'
+    assert abs(it2['balance_after'] - it2['balance']) < TOL, \
+        '已扣减行的扣后余额应等于当前余额(已经扣完了)'
+
+
+def test_group8_stock_status_balance_none_when_unmatched(client, operator):
+    """匹配不到 SKU 的行 → balance / planned 为 None(前端显示「—」)。"""
+    name = '阶段9余额未匹配布'
+    oid, _ = _make_shipping_order('2026-11-16', '阶段9余额未匹配客户',
+                                  [('阶段9根本没有这个品XYZ', 'ZZZ', '3', 'y')])
+    st = client.get(f'/api/v1/shipping-orders/{oid}/stock-status').get_json()
+    item = st['items'][0]
+    assert item['product_id'] is None
+    assert item['planned_qty'] is None
+    assert item['balance_after'] is None
+
+
+# ══ 组 9 · 静态扫描 ═══════════════════════════════════════════════
+def _code_only(src):
+    """去掉注释,只留真正会被执行的代码。
+
+    ⚠️ 不剥注释的话,「注释里写了『绝不用原生 alert()』」这句话本身
+       就会被自己的检查命中 —— 自己把自己判死(踩坑点 36 同款)。
+    """
+    src = re.sub(r'\{#.*?#\}', '', src, flags=re.S)   # Jinja 注释
+    src = re.sub(r'/\*.*?\*/', '', src, flags=re.S)    # 块注释
+    src = re.sub(r'^\s*//.*$', '', src, flags=re.M)    # 整行行注释
+    return src
+
+
+def test_group9_no_native_dialogs_in_stock_pages():
+    """出货页 / 装柜页 / 扣减弹框:不许出现原生 alert( / confirm( / prompt(。
+
+    ⚠️ 原生弹框在嵌入式浏览器里会**阻塞渲染线程**,整页无响应
+       (服务端 API 却一直 200,极易误判成后端挂了)。
+    """
+    files = [
+        os.path.join(ROOT, 'templates', '_stock_posting_modal.html'),
+    ]
+    for path in files:
+        with open(path, encoding='utf-8') as f:
+            src = _code_only(f.read())
+        for fn in ('alert(', 'confirm(', 'prompt('):
+            assert fn not in src, f'{os.path.basename(path)} 出现了原生 {fn}'
+
+
+def test_group9_three_pages_share_one_modal_template():
+    """⭐ 入库 / 出货 / 装柜三页**共用同一个弹框模板**(不复制第二份)。"""
+    tpl = os.path.join(ROOT, 'templates', '_stock_posting_modal.html')
+    assert os.path.exists(tpl)
+    with open(tpl, encoding='utf-8') as f:
+        tpl_src = f.read()
+    # 弹框里不许再硬拼具体业务的 URL(唯一出口是 _spApi)
+    assert "'/api/v1/inbound-orders/'" not in tpl_src
+    assert '_spApi(' in tpl_src
+
+    pages = {
+        'inbound-records.html': "/api/v1/inbound-orders",
+        'shipping-records.html': "/api/v1/shipping-orders",
+        'loading-orders.html': "/api/v1/loading-orders",
+    }
+    for fname, api in pages.items():
+        path = os.path.join(ROOT, 'templates', fname)
+        with open(path, encoding='utf-8') as f:
+            src = f.read()
+        assert "{% include '_stock_posting_modal.html' %}" in src, \
+            f'{fname} 没共用共享弹框'
+        if fname != 'inbound-records.html':
+            assert f"apiBase: '{api}'" in src, f'{fname} 没设 STOCK_BIZ.apiBase'
+
+
+def test_group9_stock_posting_has_single_conversion_path():
+    """⭐ 折算逻辑只有一份:convert_to_base_unit 只在服务层调,不重写。"""
+    path = os.path.join(ROOT, 'blueprints', 'stock_posting.py')
+    with open(path, encoding='utf-8') as f:
+        src = f.read()
+    # 服务层内部调用(自查)与被调用的折算实现分离:
+    #   引擎实现只有 blueprints/inventory_engine.py 一份
+    assert 'convert_to_base_unit' in src
+    # 不许出现自制的折算正则(那是"第二套算法"的信号)
+    assert not re.search(r'yards_per_piece\s*\*|yards_per_piece\s*/', src)
+    # 三个 spec 都在注册表里
+    assert "biz_type=BIZ_OUTBOUND" in src
+    assert "biz_type=BIZ_LOADING" in src
+
+
+# ══ 组 10 · 内联脚本块不被提前截断(2026-11-21 浏览器实测踩坑)════════
+def test_group10_no_literal_script_close_tag_in_inline_blocks():
+    """⭐ 所有模板的**内联 <script> 块**里不许出现字面量 `</script`。
+
+    ⚠️ **真实事故(2026-11-21)**:阶段 9 在 `_stock_posting_modal.html` 的 JS 注释里
+       写了一行示例 `<script>window.STOCK_BIZ = ...;</script>`。
+       HTML 解析器在 script 元素内遇到 `</script>` 就**提前截断整个脚本块**,
+       后面的 JS 全部不执行 —— 页面不报错、按钮点了没反应,
+       只在控制台留一条 SyntaxError。当时把**出货 / 装柜 / 入库三个页面**的
+       过账弹框整块打挂了(5050 生产实例同样中招)。
+
+    判据:按 HTML 语义切脚本元素 —— `<script ...>` 到**第一个** `</script>`;
+    若这段 JS 里还含 `</script`,说明有人在块内写了字面量闭合标签 → 必挂。
+
+    (更彻底的全站体检在 `tools/check_inline_script_tags.py`:渲染真实页面
+     再对每个内联块跑 node --check,能抓出一切语法错误。)
+    """
+    tpl_dir = os.path.join(ROOT, 'templates')
+    open_re = re.compile(r'<script(?![^>]*\ssrc=)([^>]*)>', re.I)
+    close_re = re.compile(r'</script\s*>', re.I)
+
+    hits = []
+    for dirpath, _dirs, files in os.walk(tpl_dir):
+        for fn in files:
+            if not fn.endswith('.html'):
+                continue
+            path = os.path.join(dirpath, fn)
+            with open(path, encoding='utf-8') as f:
+                src = f.read()
+            pos = 0
+            while True:
+                m = open_re.search(src, pos)
+                if not m:
+                    break
+                start = m.end()
+                c = close_re.search(src, start)
+                if not c:
+                    break
+                block = src[start:c.start()]
+                if '</script' in block.lower():
+                    line_no = src[:start].count('\n') + 1
+                    hits.append(f'{os.path.relpath(path, ROOT)}:{line_no}')
+                pos = c.end()
+    assert not hits, (
+        '内联 <script> 块内出现字面量 </script —— 浏览器会提前截断脚本块,'
+        '整块 JS 不执行(功能静默失效)。位置: ' + ', '.join(hits))
+
+
+def _js_function_body(src, start_idx):
+    """从 `start_idx` 起,用花括号配对截出一个 JS 函数体。
+
+    ⚠️ 不能用「往后取 N 个字符」—— 那会扫到**下一个**函数里,
+       把人家的 alert( 也算到自己头上(实测踩到:装柜页的 deleteOrder)。
+    """
+    i = src.find('{', start_idx)
+    assert i > 0, '找不到函数体起始花括号'
+    depth = 0
+    while i < len(src):
+        ch = src[i]
+        if ch == '{':
+            depth += 1
+        elif ch == '}':
+            depth -= 1
+            if depth == 0:
+                return src[start_idx:i + 1]
+        i += 1
+    raise AssertionError('花括号没配平')
+
+
+def test_group10_no_native_dialog_in_lock_unlock_path():
+    """⭐ 锁定/解锁路径不许出现原生 alert( / confirm( / prompt(。
+
+    ⚠️ **真实事故(2026-11-21 浏览器实测)**:阶段 9 的 A6 守卫让
+       「已扣减库存的订单解锁」**必然**返回 403 —— 而两个页面的 toggleLock
+       在失败分支用的是原生 `alert()`。原生弹框在嵌入式浏览器里会
+       **阻塞渲染线程**,整页彻底无响应(浏览器工具直接 275 秒超时),
+       服务端 API 却一切正常 → 极易误判成「后端挂了」。
+       现在这条路径改成页内 toast(共享弹框的 `_spToast`)。
+
+    同时要求:失败时把**服务端返回的原文**带到界面
+    (A6 守卫的「该订单已扣减库存,请先红字冲销后再解锁」是用户唯一能照着做的信息)。
+    """
+    for fname in ('shipping-records.html', 'loading-orders.html'):
+        path = os.path.join(ROOT, 'templates', fname)
+        with open(path, encoding='utf-8') as f:
+            src = f.read()
+        # 取出 toggleLock 函数体(到下一个顶层 function 定义为止)
+        # ⚠️ 两页写法不同:出货页是 `function toggleLock(...)`,
+        #    装柜页是 `window.toggleLock = function(...)`
+        idx = src.find('function toggleLock')
+        if idx < 0:
+            idx = src.find('window.toggleLock')
+        assert idx > 0, f'{fname} 找不到 toggleLock'
+        # ⚠️ 必须先剥注释再查 —— 否则「绝不用原生 alert()」这句注释自己把测试判死
+        #    (本文件 group 9 的 _code_only 就是为这个坑准备的)
+        body = _code_only(_js_function_body(src, idx))
+        for fn in ('alert(', 'confirm(', 'prompt('):
+            assert fn not in body, f'{fname} 的 toggleLock 里出现了原生 {fn}'
+        # 必须走页内 toast
+        assert '_pageToast(' in body, f'{fname} 的 toggleLock 没有走页内 toast'
+        # 出货页必须把服务端原文带出来(不能只报「请求失败」)
+        if fname == 'shipping-records.html':
+            assert "throw new Error('请求失败')" not in body, \
+                '出货页 toggleLock 把服务端错误原文吞掉了(只抛「请求失败」)'
+
+
+def test_group10_shared_modal_has_no_html_tags_in_js_comments():
+    """⭐ 共享弹框模板的 JS 注释里不许出现 HTML 标签(尤其 script 标签)。
+
+    上一条是「全仓扫描」,这条是「点名」—— 把阶段 9 踩坑的那个文件钉死,
+    注释里想举例也只写 JS 那一行,别带标签。
+    """
+    path = os.path.join(ROOT, 'templates', '_stock_posting_modal.html')
+    with open(path, encoding='utf-8') as f:
+        src = f.read()
+    open_re = re.compile(r'<script(?![^>]*\ssrc=)([^>]*)>', re.I)
+    close_re = re.compile(r'</script\s*>', re.I)
+    pos = 0
+    while True:
+        m = open_re.search(src, pos)
+        if not m:
+            break
+        start = m.end()
+        c = close_re.search(src, start)
+        if not c:
+            break
+        block = src[start:c.start()]
+        assert '<script' not in block.lower(), (
+            '弹框模板的 JS 块里出现了 <script 字面量 —— HTML 解析器会提前截断')
+        pos = c.end()

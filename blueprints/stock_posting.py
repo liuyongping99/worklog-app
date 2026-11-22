@@ -40,6 +40,7 @@
 """
 import collections
 import sqlite3
+from dataclasses import dataclass
 
 from models._db import get_db
 from models.inventory import (ProductStock, StockLedger, StockPosting,
@@ -55,6 +56,58 @@ from blueprints.inventory_engine import (build_product_index, convert_to_base_un
 TOL = 1e-6
 
 BIZ_INBOUND = 'inbound'
+BIZ_OUTBOUND = 'outbound'
+BIZ_LOADING = 'loading'
+
+
+@dataclass(frozen=True)
+class PostingSpec:
+    """一种「单据 → 库存」的过账配置(阶段 9)。
+
+    ⭐ **为什么抽这个**:
+       入库 / 出货 / 装柜三者的过账逻辑**完全同构** —— 同一套事务边界、
+       同一套幂等三道防线、同一套折算引擎、同一套红字冲销。
+       真正不同的只有 3 处:
+         · `biz_type`     决定幂等键前缀与流水分区
+         · 单据表 / 明细表  决定从哪读数据
+         · `sign`        +1 = 入库(加库存) / -1 = 出库装柜(减库存)
+       抽成配置对象后,三套业务**共用同一份写路径** ——
+       改一处三处一起生效,绝不复制第二份实现(复制写路径 = 两套 bug)。
+
+    ⚠️ `order_table` / `record_table` **只从 SPECS 注册表取,绝不接受外部传参** ——
+       表名要拼进 SQL 字符串,拼错就是全表扫 + 注入面。
+    """
+    biz_type: str
+    order_table: str
+    record_table: str
+    label: str
+    sign: int          # +1 = 入库(加库存) / -1 = 出库装柜(减库存)
+
+
+SPEC_INBOUND = PostingSpec(
+    biz_type=BIZ_INBOUND, order_table='inbound_orders',
+    record_table='inbound_records', label='入库单', sign=+1)
+SPEC_OUTBOUND = PostingSpec(
+    biz_type=BIZ_OUTBOUND, order_table='shipping_orders',
+    record_table='shipping_records', label='出货单', sign=-1)
+SPEC_LOADING = PostingSpec(
+    biz_type=BIZ_LOADING, order_table='loading_orders',
+    record_table='loading_order_records', label='装柜单', sign=-1)
+
+# 白名单注册表 —— get_spec() 只认这里的 key
+SPECS = {
+    SPEC_INBOUND.biz_type: SPEC_INBOUND,
+    SPEC_OUTBOUND.biz_type: SPEC_OUTBOUND,
+    SPEC_LOADING.biz_type: SPEC_LOADING,
+}
+
+
+def get_spec(biz_type):
+    """按 biz_type 取过账配置。未知类型抛 PostingError(400) —— 不猜、不兜底。"""
+    spec = SPECS.get((biz_type or '').strip())
+    if spec is None:
+        raise PostingError(f'未知的过账类型「{biz_type}」', 400)
+    return spec
 
 
 class PostingError(Exception):
@@ -64,6 +117,40 @@ class PostingError(Exception):
         super().__init__(message)
         self.message = message
         self.status = status
+
+
+# ── 文案(阶段 9 · 按业务类型换动词)────────────────────────────────
+def post_message(spec, result):
+    """过账结果的一句话摘要。
+
+    ⭐ 入库说「已入账 N 行」,出货/装柜说「已扣减 N 行」。
+       `posted_qty` 存的是**绝对值**(本次动了多少量),所以数字不用取负。
+    ⚠️ 入库分支的字符串与阶段 3 **逐字一致** —— 入库路径行为零变化。
+    """
+    verb = '入账' if spec.sign > 0 else '扣减'
+    done = '过账' if spec.sign > 0 else '扣减'
+    if result.get('already_posted'):
+        if result.get('order_reversed'):
+            return f'本单已冲销,不能重复{done}'
+        return f'本单已{done},没有新增{verb}'
+    bits = [f'已{verb} {result["posted_count"]} 行 / {result["posted_qty"]:g}']
+    if result.get('skipped_count'):
+        bits.append(f'{result["skipped_count"]} 行未{verb}')
+    if result.get('not_tracking'):
+        bits.append(f'{len(result["not_tracking"])} 个商品未启用库存计算(对外显示 0)')
+    return ' · '.join(bits)
+
+
+def reverse_message(spec, result):
+    """冲销结果的一句话摘要。
+
+    ⚠️ `reversed_qty` 原样输出(入库是负数,阶段 3 就是这样显示的)——
+       改成绝对值就等于改了入库路径的文案,不做。
+       出货/装柜的冲销量天然是正数,读起来也顺。
+    """
+    before = '过账前' if spec.sign > 0 else '扣减前'
+    return (f'已冲销 {result["reversed_count"]} 行 / '
+            f'{result["reversed_qty"]:g},余额回到{before}')
 
 
 # ── 内部工具 ──────────────────────────────────────────────────────
@@ -118,9 +205,13 @@ def _load_ref_data(conn):
     return index, unit_map, piece_map
 
 
-def _uniq_key(record_id):
-    """明细行级幂等键。粒度 = 明细行,不是整单 —— 整单粒度没法做「部分过账」。"""
-    return f'{BIZ_INBOUND}:{int(record_id)}'
+def _uniq_key(spec, record_id):
+    """明细行级幂等键。粒度 = 明细行,不是整单 —— 整单粒度没法做「部分过账」。
+
+    ⭐ 前缀带 biz_type → 出货单 #42 与装柜单 #42 **不会撞**
+      (`outbound:42` vs `loading:42`),两张表的 record_id 各自独立也没关系。
+    """
+    return f'{spec.biz_type}:{int(record_id)}'
 
 
 def _skip_row(rec, reason_code, reason_text):
@@ -139,12 +230,21 @@ def _skip_row(rec, reason_code, reason_text):
 
 
 # ── 过账 ──────────────────────────────────────────────────────────
-def post_inbound_order(order_id, operator_id=None, operator_name=''):
-    """入库单过账。返回结果 dict;业务失败抛 PostingError。
+def post_order(spec, order_id, operator_id=None, operator_name=''):
+    """单据过账(入库 / 出货扣减 / 装柜扣减 —— 三者同构)。
+
+    ⭐ **阶段 9 泛化**:原来是写死入库的 `post_inbound_order()`,
+       现在按 `spec` 走同一条写路径 —— 入库 sign=+1,出货/装柜 sign=-1。
+       **sign 是唯一的差异点**:
+         `base_qty = spec.sign * qty * factor`
+       其余(事务边界 / 幂等三防线 / 折算 / balance_after / 跳过清单 /
+       未启用提示 / 冲销语义)**一行都不改** → 入库行为零变化。
 
     闸门:
       ① 订单必须已锁定(is_locked=1)—— 锁了才代表核查完成
       ② 订单的 warehouse_id 必须指向真实存在的仓库
+
+    返回 dict;业务失败抛 PostingError。
     """
     order_id = int(order_id)
     conn = _tx_conn()
@@ -152,9 +252,9 @@ def post_inbound_order(order_id, operator_id=None, operator_name=''):
         conn.execute('BEGIN IMMEDIATE')
 
         order_row = conn.execute(
-            'SELECT * FROM inbound_orders WHERE id = ?', (order_id,)).fetchone()
+            f'SELECT * FROM {spec.order_table} WHERE id = ?', (order_id,)).fetchone()
         if not order_row:
-            raise PostingError('入库单不存在', 404)
+            raise PostingError(f'{spec.label}不存在', 404)
         order = dict(order_row)
 
         # 闸门①:先锁定才能过账
@@ -171,14 +271,14 @@ def post_inbound_order(order_id, operator_id=None, operator_name=''):
         # A4:业务日期取订单头 date —— 补录上周的单,流水就归上周
         occurred_at = (order.get('date') or '').strip()
         if not occurred_at:
-            raise PostingError('入库单缺少业务日期,无法过账(流水需要 occurred_at)', 400)
+            raise PostingError(f'{spec.label}缺少业务日期,无法过账(流水需要 occurred_at)', 400)
 
         records = [dict(r) for r in conn.execute(
-            'SELECT id, product_name, specification, quantity, unit, remark, sort_order '
-            'FROM inbound_records WHERE order_pk = ? ORDER BY sort_order ASC, id ASC',
+            f'SELECT id, product_name, specification, quantity, unit, remark, sort_order '
+            f'FROM {spec.record_table} WHERE order_pk = ? ORDER BY sort_order ASC, id ASC',
             (order_id,)).fetchall()]
         if not records:
-            raise PostingError('该入库单没有明细行,无法过账', 400)
+            raise PostingError(f'该{spec.label}没有明细行,无法过账', 400)
 
         index, unit_map, piece_map = _load_ref_data(conn)
 
@@ -189,7 +289,7 @@ def post_inbound_order(order_id, operator_id=None, operator_name=''):
         plan = []
         for rec in records:
             rid = int(rec['id'])
-            uniq_key = _uniq_key(rid)
+            uniq_key = _uniq_key(spec, rid)
 
             # ── 防线①:先查后写(已过账的行直接跳过,不重复入账)────────
             existing = StockLedger.get_by_uniq_key(uniq_key, conn=conn)
@@ -238,7 +338,9 @@ def post_inbound_order(order_id, operator_id=None, operator_name=''):
             plan.append({
                 'rec': rec, 'kind': 'post',
                 'product': product, 'how': how, 'qty': qty, 'factor': factor,
-                'base_qty': qty * factor,
+                # ⭐ sign 是入库 / 出货装柜的唯一差异点:
+                #    入库 +1(加库存),出货装柜 -1(减库存)。
+                'base_qty': spec.sign * qty * factor,
                 'base_unit': norm_unit(product.get('base_unit')),
             })
 
@@ -257,9 +359,10 @@ def post_inbound_order(order_id, operator_id=None, operator_name=''):
         # 本单已被冲销过的行(正向 uniq_key 仍在原流水里占着 → 不能再正向过账)
         reversed_keys = {r['uniq_key'] for r in conn.execute(
             'SELECT uniq_key FROM stock_ledger WHERE biz_type = ? AND order_pk = ? '
-            'AND is_reversal = 1', (BIZ_INBOUND, order_id)).fetchall()}
+            'AND is_reversal = 1', (spec.biz_type, order_id)).fetchall()}
         order_reversed = any(
-            f'{_uniq_key(int(p["rec"]["id"]))}:rev' in reversed_keys for p in to_already)
+            f'{_uniq_key(spec, int(p["rec"]["id"]))}:rev' in reversed_keys
+            for p in to_already)
 
         # ── 纯幂等空转:一笔新的都没有 → **不建批次** ──────────────
         # ⚠️ 为什么要特意不建:一个 posted_count=0 的空批次 status='posted',
@@ -271,6 +374,8 @@ def post_inbound_order(order_id, operator_id=None, operator_name=''):
                 'posting_id': None,
                 'warehouse': warehouse,
                 'occurred_at': occurred_at,
+                'label': spec.label,
+                'sign': spec.sign,
                 'posted_count': 0,
                 'posted_qty': 0.0,
                 'posted': [],
@@ -289,7 +394,7 @@ def post_inbound_order(order_id, operator_id=None, operator_name=''):
         StockPostingSkip.mark_resolved_by_record(order_id, record_ids, conn=conn)
 
         posting_id = StockPosting.create(
-            BIZ_INBOUND, order_id, wid,
+            spec.biz_type, order_id, wid,
             operator_id=operator_id, operator_name=operator_name, conn=conn)
 
         posted, skipped, not_tracking = [], [], []
@@ -299,7 +404,7 @@ def post_inbound_order(order_id, operator_id=None, operator_name=''):
         for p in to_post:
             rec = p['rec']
             rid = int(rec['id'])
-            uniq_key = _uniq_key(rid)
+            uniq_key = _uniq_key(spec, rid)
             product = p['product']
             base_qty = p['base_qty']
             base_unit = p['base_unit']
@@ -315,7 +420,7 @@ def post_inbound_order(order_id, operator_id=None, operator_name=''):
             # 跳过这一行不会留下「余额加了、流水没写」的脏账。
             try:
                 StockLedger.create(
-                    wid, BIZ_INBOUND, uniq_key, pid, base_qty, base_unit,
+                    wid, spec.biz_type, uniq_key, pid, base_qty, base_unit,
                     order_pk=order_id, record_id=rid,
                     raw_quantity=p['qty'], raw_unit=rec.get('unit') or '',
                     factor=p['factor'],
@@ -349,10 +454,17 @@ def post_inbound_order(order_id, operator_id=None, operator_name=''):
                 'quantity': base_qty,
                 'unit': base_unit,
                 'factor': p['factor'],
+                # ⭐ 阶段 9 · D1 对冲:把「扣减前 / 扣减后」的余额带给前端,
+                #    用户在弹框里点确认之前就能看见这单扣完还剩多少。
+                #    balance_before 是**本行落账前**的运行余额
+                #    (同一单里同一 SKU 出现多次时,第二行看到的是扣过第一行后的值)。
+                'balance_before': cur_qty,
                 'balance_after': float(row['quantity']),
                 'match_rule': p['how'],
             })
-            posted_qty += base_qty
+            # posted_qty 存**绝对值**(本次动了多少量),符号由流水 quantity 承载 ——
+            # 入库全是正数,行为与阶段 3 完全一致;出货/装柜则读作「扣了多少」。
+            posted_qty += abs(base_qty)
 
             # 未启用:流水照记、内部累计照加,**对外显示仍是 0** → 单列提示清单
             if not row.get('is_tracking'):
@@ -380,7 +492,7 @@ def post_inbound_order(order_id, operator_id=None, operator_name=''):
             posted_count=len(posted),
             posted_qty=posted_qty,
             skipped_count=len(to_skip),
-            note=_posting_note(len(posted), len(to_skip), len(already)),
+            note=_posting_note(spec, len(posted), len(to_skip), len(already)),
             conn=conn)
 
         conn.execute('COMMIT')
@@ -398,6 +510,10 @@ def post_inbound_order(order_id, operator_id=None, operator_name=''):
         'posting_id': posting_id,
         'warehouse': warehouse,
         'occurred_at': occurred_at,
+        # ⭐ 阶段 9:把业务标签与符号带给 HTTP 层,让它能生成正确的动词文案
+        #    (入库说「已入账」,出货/装柜说「已扣减」)
+        'label': spec.label,
+        'sign': spec.sign,
         'posted_count': len(posted),
         'posted_qty': posted_qty,
         'posted': posted,
@@ -412,9 +528,26 @@ def post_inbound_order(order_id, operator_id=None, operator_name=''):
     }
 
 
-def _posting_note(posted_n, skipped_n, already_n):
-    """批次备注 —— 一行话说明这次过账干了啥。"""
-    parts = [f'入账 {posted_n} 行']
+def post_inbound_order(order_id, operator_id=None, operator_name=''):
+    """入库单过账(阶段 3 的原入口,保持不变)。
+
+    ⭐ 阶段 9 把它降级成 `post_order(SPEC_INBOUND, ...)` 的薄包装 ——
+      **行为与阶段 3 逐字节一致**(sign=+1 → base_qty 与原来一样)。
+      保留这个函数名是为了让既有测试与既有调用点**一行都不用改**。
+    """
+    return post_order(SPEC_INBOUND, order_id, operator_id=operator_id,
+                      operator_name=operator_name)
+
+
+def _posting_note(spec, posted_n, skipped_n, already_n):
+    """批次备注 —— 一行话说明这次过账干了啥。
+
+    ⭐ 入库说「入账 N 行」,出货/装柜说「扣减 N 行」——
+      这段话会写进 `stock_postings.note`,以后翻批次记录看得懂。
+      入库路径的字符串与阶段 3 **完全一致**(verb='入账')。
+    """
+    verb = '入账' if spec.sign > 0 else '扣减'
+    parts = [f'{verb} {posted_n} 行']
     if already_n:
         parts.append(f'跳过已过账 {already_n} 行')
     if skipped_n:
@@ -423,13 +556,18 @@ def _posting_note(posted_n, skipped_n, already_n):
 
 
 # ── 红字冲销 ──────────────────────────────────────────────────────
-def reverse_inbound_order(order_id, operator_id=None, operator_name=''):
-    """红字冲销一次过账。
+def reverse_order(spec, order_id, operator_id=None, operator_name=''):
+    """红字冲销一次过账(入库 / 出货扣减 / 装柜扣减 —— 三者同构)。
 
     ⚠️ **红字冲销,不删不改**:原流水一行不动,新写一条 quantity 取负的流水,
        `uniq_key` 加 `:rev` 后缀。原记录永远留着(审计链完整)。
     ⚠️ **冲销过的行不能再正向过账** —— 正向 uniq_key 仍被原流水占着
        (UNIQUE 约束 + 先查后写都会挡住),这是有意设计:改单据请改源头再重新建单。
+
+    ⭐ **符号无关**:冲销量 = `-原流水.quantity`。
+       入库原流水是正数 → 冲销是负数(库存退回来);
+       出货/装柜原流水是负数 → 冲销是正数(库存也退回来)。
+       同一段代码天然正确,**不需要按 sign 分支**。
     """
     order_id = int(order_id)
     conn = _tx_conn()
@@ -437,25 +575,25 @@ def reverse_inbound_order(order_id, operator_id=None, operator_name=''):
         conn.execute('BEGIN IMMEDIATE')
 
         order_row = conn.execute(
-            'SELECT * FROM inbound_orders WHERE id = ?', (order_id,)).fetchone()
+            f'SELECT * FROM {spec.order_table} WHERE id = ?', (order_id,)).fetchone()
         if not order_row:
-            raise PostingError('入库单不存在', 404)
+            raise PostingError(f'{spec.label}不存在', 404)
         order = dict(order_row)
         wid = int(order.get('warehouse_id') or 1)
 
         originals = [dict(r) for r in conn.execute(
             "SELECT * FROM stock_ledger WHERE biz_type = ? AND order_pk = ? "
             'AND is_reversal = 0 ORDER BY id ASC',
-            (BIZ_INBOUND, order_id)).fetchall()]
+            (spec.biz_type, order_id)).fetchall()]
         if not originals:
-            raise PostingError('该入库单没有可冲销的过账流水', 409)
+            raise PostingError(f'该{spec.label}没有可冲销的过账流水', 409)
 
         already_revs = conn.execute(
             "SELECT COUNT(*) n FROM stock_ledger WHERE biz_type = ? AND order_pk = ? "
             'AND is_reversal = 1',
-            (BIZ_INBOUND, order_id)).fetchone()['n']
+            (spec.biz_type, order_id)).fetchone()['n']
         if already_revs:
-            raise PostingError('该入库单已冲销,不能重复冲销', 409)
+            raise PostingError(f'该{spec.label}已冲销,不能重复冲销', 409)
 
         occurred_at = (order.get('date') or '').strip()
         reversed_rows = []
@@ -472,7 +610,7 @@ def reverse_inbound_order(order_id, operator_id=None, operator_name=''):
 
             try:
                 StockLedger.create(
-                    wid, BIZ_INBOUND, rev_key, pid, qty, orig['unit'],
+                    wid, spec.biz_type, rev_key, pid, qty, orig['unit'],
                     order_pk=order_id, record_id=int(orig['record_id'] or 0),
                     raw_quantity=-float(orig['raw_quantity'] or 0),
                     raw_unit=orig['raw_unit'] or '',
@@ -512,7 +650,7 @@ def reverse_inbound_order(order_id, operator_id=None, operator_name=''):
         for p in conn.execute(
                 "SELECT id FROM stock_postings WHERE biz_type = ? AND order_pk = ? "
                 "AND status = 'posted' ORDER BY id ASC",
-                (BIZ_INBOUND, order_id)).fetchall():
+                (spec.biz_type, order_id)).fetchall():
             posting_ids.append(int(p['id']))
             StockPosting.mark_reversed(int(p['id']), conn=conn)
 
@@ -527,12 +665,25 @@ def reverse_inbound_order(order_id, operator_id=None, operator_name=''):
         conn.close()
 
     return {
+        'label': spec.label,
+        'sign': spec.sign,
         'reversed_count': len(reversed_rows),
         'reversed_qty': reversed_qty,
         'reversed': reversed_rows,
         'not_tracking': not_tracking,
         'posting_ids': posting_ids,
     }
+
+
+def reverse_inbound_order(order_id, operator_id=None, operator_name=''):
+    """入库单红字冲销(阶段 3 的原入口,保持不变)。
+
+    ⭐ 阶段 9 把它降级成 `reverse_order(SPEC_INBOUND, ...)` 的薄包装 ——
+      冲销量 = `-原流水.quantity`,入库原流水是正数 → 冲销是负数,
+      与阶段 3 **逐字节一致**。
+    """
+    return reverse_order(SPEC_INBOUND, order_id, operator_id=operator_id,
+                         operator_name=operator_name)
 
 
 # ── 过账状态查询 ──────────────────────────────────────────────────
@@ -567,15 +718,25 @@ def has_live_posting(biz_type, order_pk):
         conn.close()
 
 
-def get_stock_status(order_id):
-    """某入库单的过账状态:已过账 / 跳过清单 / 未启用提示 / 能否过账。"""
+def get_stock_status(order_id, spec=None):
+    """某单据的过账状态:已过账 / 跳过清单 / 未启用提示 / 能否过账 / **当前余额**。
+
+    ⭐ 阶段 9:`spec` 默认入库(既有调用点一行不用改);
+       出货 / 装柜传 SPEC_OUTBOUND / SPEC_LOADING 即可复用同一份逻辑。
+
+    ⭐ **每行带余额**(阶段 9 · D1 对冲):
+       扣减弹框要在用户点确认之前就显示「这个 SKU 现在有多少、扣完还剩多少」,
+       否则用户没法判断这单扣得对不对(尤其出货与装柜都扣、可能重叠的场景)。
+       余额只查一次(product_stock 批量 IN 查询),**不做 N+1**。
+    """
+    spec = spec or SPEC_INBOUND
     order_id = int(order_id)
     conn = _tx_conn()
     try:
         order_row = conn.execute(
-            'SELECT * FROM inbound_orders WHERE id = ?', (order_id,)).fetchone()
+            f'SELECT * FROM {spec.order_table} WHERE id = ?', (order_id,)).fetchone()
         if not order_row:
-            raise PostingError('入库单不存在', 404)
+            raise PostingError(f'{spec.label}不存在', 404)
         order = dict(order_row)
         wid = int(order.get('warehouse_id') or 1)
         # 阶段 4:弹框要显示仓库名(不只是 id)
@@ -584,13 +745,13 @@ def get_stock_status(order_id):
         ).fetchone()
 
         records = [dict(r) for r in conn.execute(
-            'SELECT id, product_name, specification, quantity, unit '
-            'FROM inbound_records WHERE order_pk = ? ORDER BY sort_order ASC, id ASC',
+            f'SELECT id, product_name, specification, quantity, unit '
+            f'FROM {spec.record_table} WHERE order_pk = ? ORDER BY sort_order ASC, id ASC',
             (order_id,)).fetchall()]
 
         postings = [dict(r) for r in conn.execute(
             'SELECT * FROM stock_postings WHERE biz_type = ? AND order_pk = ? ORDER BY id ASC',
-            (BIZ_INBOUND, order_id)).fetchall()]
+            (spec.biz_type, order_id)).fetchall()]
         skips = [dict(r) for r in conn.execute(
             'SELECT * FROM stock_posting_skips WHERE order_pk = ? ORDER BY id ASC',
             (order_id,)).fetchall()]
@@ -600,7 +761,7 @@ def get_stock_status(order_id):
         for r in conn.execute(
                 "SELECT record_id, uniq_key, product_id, quantity, unit, is_reversal "
                 'FROM stock_ledger WHERE biz_type = ? AND order_pk = ? AND is_reversal = 0',
-                (BIZ_INBOUND, order_id)).fetchall():
+                (spec.biz_type, order_id)).fetchall():
             posted_keys[int(r['record_id'])] = dict(r)
             posted_rows.append(dict(r))
 
@@ -608,6 +769,46 @@ def get_stock_status(order_id):
         for s in skips:
             if not s.get('resolved'):
                 skip_by_record[int(s['record_id'])] = s
+
+        # ── D1:批量取本单涉及的 SKU 与其当前余额 ────────────────
+        # 只查一次索引 + 一次 IN 查询,不做 N+1(明细可能几十行)。
+        index, unit_map, piece_map = _load_ref_data(conn)
+        rec_product = {}
+        rec_planned = {}
+        for rec in records:
+            product, _how = resolve_product(
+                rec.get('product_name'), rec.get('specification'), None, index)
+            rec_product[int(rec['id'])] = product
+            # ⭐ **预演本单将要扣/加多少**(D1:让弹框显示「扣减后余额」)
+            #   用的是**和真正过账完全同一个折算函数**,所以预估就是实算。
+            #   折算失败 → None(那一行过账时会被跳过,前端显示「折算不了」)。
+            planned = None
+            if product is not None:
+                q = _parse_qty(rec.get('quantity'))
+                if q is not None:
+                    ok, factor, _rc, _rt = convert_to_base_unit(
+                        q, rec.get('unit'), product, unit_map, piece_map)
+                    if ok and factor and factor > TOL:
+                        planned = {
+                            'qty': spec.sign * q * factor,
+                            'unit': norm_unit(product.get('base_unit')),
+                            'raw_qty': q,
+                            'raw_unit': rec.get('unit') or '',
+                        }
+            rec_planned[int(rec['id'])] = planned
+        wanted_pids = sorted({int(p['product_id']) for p in rec_product.values()
+                              if p is not None})
+        stock_by_pid = {}
+        if wanted_pids:
+            marks = ','.join(['?'] * len(wanted_pids))
+            for r in conn.execute(
+                    'SELECT product_id, quantity, is_tracking FROM product_stock '
+                    f'WHERE warehouse_id = ? AND product_id IN ({marks})',
+                    [wid] + wanted_pids).fetchall():
+                stock_by_pid[int(r['product_id'])] = {
+                    'internal': float(r['quantity'] or 0),
+                    'tracking': int(r['is_tracking'] or 0),
+                }
 
         items = []
         posted_n = skipped_n = pending_n = 0
@@ -624,8 +825,29 @@ def get_stock_status(order_id):
             else:
                 state = 'pending'
                 pending_n += 1
+            product = rec_product.get(rid)
+            pid = int(product['product_id']) if product else None
+            st = stock_by_pid.get(pid) if pid else None
+            internal = st['internal'] if st else 0.0
+            tracking = st['tracking'] if st else 0
+            planned = rec_planned.get(rid)
+            balance = internal if tracking else 0.0
+            if led:
+                # ⚠️ **已扣减的行不做「再扣一次」的预估**(2026-11-21 浏览器实测发现):
+                #   幂等会挡住重复扣减 → 真实余额**不会再变**。
+                #   若照样算一遍,弹框会显示一个永远达不到的「扣后余额」
+                #   (实测:当前余额 -99,预估扣后 -199,实际再点余额纹丝不动)。
+                #   已扣减行 → planned_qty=None(前端改显示**已扣减量**),
+                #              balance_after=当前余额(反正已经扣完了)。
+                planned = None
+                balance_after = balance
+            else:
+                # 扣减后余额 = 当前对外显示值 + 本单将要动的量
+                # ⚠️ 未启用的商品对外显示恒 0,扣减后也仍是 0(流水照记但不显形)
+                balance_after = (balance + planned['qty']) if planned else None
             items.append({
                 'record_id': rid,
+                'product_id': pid,
                 'product_name': rec.get('product_name') or '',
                 'specification': rec.get('specification') or '',
                 'raw_quantity': rec.get('quantity'),
@@ -637,6 +859,16 @@ def get_stock_status(order_id):
                 'reason_text': sk.get('reason_text') if sk else None,
                 # 阶段 4:这条跳过行「补好数据后能不能再点过账补入」
                 'resolvable': bool(sk) and sk.get('reason_code') in StockPostingSkip.RESOLVABLE,
+                # ⭐ D1:当前余额 —— `balance` 是**对外显示值**(未启用恒 0,与库存页一致),
+                #    `balance_internal` 是内部累计(与流水勾稽的那个数)。
+                'balance': balance,
+                'balance_internal': internal,
+                'balance_after': balance_after,
+                'is_tracking': tracking,
+                'balance_unit': (product.get('base_unit') if product else None) or '',
+                # ⭐ D1:本单将要动的量(带符号:入库为正,出货装柜为负)
+                'planned_qty': planned['qty'] if planned else None,
+                'planned_unit': planned['unit'] if planned else None,
             })
 
         # 未启用提示清单(已入账但 is_tracking=0)
@@ -666,17 +898,21 @@ def get_stock_status(order_id):
         # 「还欠一笔没冲销的」—— 跟 A6 守卫同一口径(流水为准,不看批次状态)
         rev_keys = {r[0] for r in conn.execute(
             'SELECT uniq_key FROM stock_ledger WHERE biz_type = ? AND order_pk = ? '
-            'AND is_reversal = 1', (BIZ_INBOUND, order_id)).fetchall()}
+            'AND is_reversal = 1', (spec.biz_type, order_id)).fetchall()}
         has_live = any(f'{r["uniq_key"]}:rev' not in rev_keys
                        for r in posted_rows)
     finally:
         conn.close()
 
     return {
+        'label': spec.label,
+        'sign': spec.sign,
         'order': {
             'id': order_id,
             'date': order.get('date'),
+            # 入库单是「供应商」,出货/装柜单是「客户」—— 两边都给,前端自己取
             'supplier': order.get('supplier'),
+            'customer': order.get('customer'),
             'is_locked': int(order.get('is_locked') or 0),
             'warehouse_id': wid,
         },
@@ -705,8 +941,10 @@ def get_stock_status(order_id):
 
 
 # ── 批量版(阶段 4 · 列表页徽章)─────────────────────────────────────
-def get_stock_status_bulk(order_ids):
-    """批量查多张入库单的过账状态(只读)—— 给列表页渲染徽章用。
+def get_stock_status_bulk(order_ids, spec=None):
+    """批量查多张单据的过账状态(只读)—— 给列表页渲染徽章用。
+
+    ⭐ 阶段 9:`spec` 默认入库;出货 / 装柜传各自的 spec 复用同一份逻辑。
 
     ⚠️ 为什么要批量版:
        列表页一个日期区间可能有几十张单,前端逐单 GET /stock-status
@@ -721,6 +959,7 @@ def get_stock_status_bulk(order_ids):
       · pending = 总行数 − posted − skipped
       · can_reverse = 还有**没被冲销**的正向流水(A6 守卫同一口径:流水为准)
     """
+    spec = spec or SPEC_INBOUND
     ids = []
     for i in (order_ids or []):
         try:
@@ -736,7 +975,7 @@ def get_stock_status_bulk(order_ids):
     try:
         totals = {oid: 0 for oid in ids}
         for r in conn.execute(
-                f'SELECT order_pk, COUNT(*) AS n FROM inbound_records '
+                f'SELECT order_pk, COUNT(*) AS n FROM {spec.record_table} '
                 f'WHERE order_pk IN ({marks}) GROUP BY order_pk', ids).fetchall():
             totals[int(r['order_pk'])] = int(r['n'])
 
@@ -745,7 +984,7 @@ def get_stock_status_bulk(order_ids):
         for r in conn.execute(
                 f'SELECT order_pk, record_id, uniq_key FROM stock_ledger '
                 f'WHERE biz_type = ? AND is_reversal = 0 AND order_pk IN ({marks})',
-                [BIZ_INBOUND] + ids).fetchall():
+                [spec.biz_type] + ids).fetchall():
             oid = int(r['order_pk'])
             posted_recs[oid].add(int(r['record_id']))
             posted_keys[oid].add(r['uniq_key'])
@@ -754,7 +993,7 @@ def get_stock_status_bulk(order_ids):
         for r in conn.execute(
                 f'SELECT order_pk, uniq_key FROM stock_ledger '
                 f'WHERE biz_type = ? AND is_reversal = 1 AND order_pk IN ({marks})',
-                [BIZ_INBOUND] + ids).fetchall():
+                [spec.biz_type] + ids).fetchall():
             rev_keys[int(r['order_pk'])].add(r['uniq_key'])
 
         skip_recs = {oid: set() for oid in ids}
@@ -767,7 +1006,7 @@ def get_stock_status_bulk(order_ids):
         for r in conn.execute(
                 f'SELECT order_pk, status FROM stock_postings '
                 f'WHERE biz_type = ? AND order_pk IN ({marks})',
-                [BIZ_INBOUND] + ids).fetchall():
+                [spec.biz_type] + ids).fetchall():
             batch_status[int(r['order_pk'])].append(r['status'])
     finally:
         conn.close()

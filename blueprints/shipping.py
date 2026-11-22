@@ -532,6 +532,15 @@ def shipping_records():
             _seen_dates.add(_d)
             grp['is_day_head'] = True
 
+    # 2026-11-21 阶段 9:批量查本页所有出货单的扣减状态(订单头徽章用)。
+    # ⚠️ 用批量版而不是前端逐单 GET /stock-status —— 一个日期区间可能几十张单,
+    #    逐单请求会打出同样多个请求 + N 次建连。
+    from blueprints.stock_posting import get_stock_status_bulk, SPEC_OUTBOUND
+    _stock_status_map = get_stock_status_bulk(
+        [g['id'] for g in groups], spec=SPEC_OUTBOUND)
+    for g in groups:
+        g['stock_post'] = _stock_status_map.get(g['id'], {})
+
     return render_template(
         'shipping-records.html',
         groups=groups,
@@ -761,6 +770,21 @@ def api_v1_shipping_orders_update(order_id):
             ShippingOrder.lock(order_id)
             AuditLog.log('lock_order', 'shipping_order', order_id)
         else:
+            # ⭐ **A6 解锁守卫**(阶段 9 新增,对齐 inbound.py:396 的入库口径):
+            #   已扣减的订单**不能解锁** —— 解锁意味着要改明细,
+            #   而库存已经按扣减时的明细记进流水了。
+            #   硬改明细不会让库存静默不更新,那才是真账实不符。
+            #   正确做法:先红字冲销(余额回到扣减前)→ 再解锁 → 改明细 → 重新扣减。
+            #
+            # ⚠️ 判据是「**还有没被冲销的流水**」,不是「批次 status='posted'」——
+            #   重复点扣减会留下空的批次记录,拿批次状态当判据会让
+            #   「冲销之后仍然解不了锁」。
+            from blueprints.stock_posting import has_live_posting
+            if has_live_posting('outbound', order_id):
+                return jsonify({
+                    'success': False,
+                    'error': '该订单已扣减库存,请先红字冲销后再解锁',
+                }), 403
             ShippingOrder.unlock(order_id)
             AuditLog.log('unlock_order', 'shipping_order', order_id)
         return jsonify({'success': True, 'locked': bool(data['is_locked'])})

@@ -87,6 +87,8 @@
 .stkz-card td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .stkz-card td.qty { font-weight: 700; color: #14664d; }
 .stkz-card td.qty.zero { color: #b2bec3; font-weight: 600; }
+/* ⭐ 阶段 9:负数(超卖 / 账实不符)标红 —— 与库存页口径一致 */
+.stkz-card td.qty.neg { color: #d63031; font-weight: 800; background: #ffecec; }
 .stkz-card td.pick { width: 34px; text-align: center; }
 .stkz-card tbody tr:hover { background: #f8fbf9; }
 .stkz-card tbody tr.picked { background: #f1f8f4; }
@@ -260,7 +262,8 @@
               <td>{{ r.product_name }}</td>
               <td>{{ r.specification or '' }}</td>
               <td>{{ r.base_unit or '' }}</td>
-              <td class="num qty {{ 'zero' if not r.display_quantity else '' }}">
+              <td class="num qty {{ 'zero' if not r.display_quantity else '' }} {{ 'neg' if r.display_quantity < 0 else '' }}"
+                  {% if r.display_quantity < 0 %}title="⚠ 库存为负 —— 超卖或账实不符,请核对"{% endif %}>
                 {{ r.display_quantity }}{{ ' ' ~ r.base_unit if r.base_unit else '' }}
               </td>
               <td>
