@@ -13,7 +13,7 @@
     (SQLite 里 NULL 互不相同,普通 UNIQUE(name, spec) 拦不住)
 
 被测:
-  1. 索引状态与「有没有重复键」一致(⭐ 2026-11-21 20:06 口径变更后重写,见 TestIndexShape)
+  1. 索引状态与「有没有重复键」一致(⭐ 随数据自愈,见 TestIndexShape)
   2. 精确重复 → ProductConflictError(400)
   3. 规格为空的重复 → ProductConflictError(400)
   4. 空格变体 → **允许**并存(不报错)
@@ -74,16 +74,21 @@ class _TempDb(unittest.TestCase):
 
 
 class TestIndexShape(unittest.TestCase):
-    """⭐ **2026-11-21 20:06 用户拍板后口径变了** —— 本类跟着改,别改回去。
+    """⭐ **索引状态 = f(库里有没有重复键) —— 随数据自愈**(2026-11-21 定,2026-11-23 刷新)。
 
     旧口径(阶段 1 立):生产库**必须**有 `uk_product_name_spec` 唯一索引。
-    新口径:**全库允许重复 (品名,规格)** —— 建档时图上有两行同名同规格
-    (海绵 / 10mm中密),用户决定「按图原样硬导入」→ 库里**已经有重复键**。
+    2026-11-21 20:06 用户拍板「全库允许重复 (品名,规格)」—— 建档时图上有两行同名同规格
+    (海绵 / 10mm中密),按图原样硬导入 → 库里**已经有重复键**。
     此时**不能**建唯一索引:建了会 `IntegrityError` → **init_db 失败**
       ① 生产服务重启即崩(Flask 启动就炸)
       ② 整个 pytest 套件全挂(测试库是生产库的副本 → 同样炸)
     → 改成:**先探有没有重复键 —— 没有才建(新鲜库仍带这道护栏);有就跳过 + 留日志,
       绝不抛异常。**
+
+    ⭐ **2026-11-23 15:47 用户修掉了那组重复 → 重复清零 → 15:50 之后那次服务重载里
+    索引已自动建回生产库**(sqlite_master 实测存在)。
+    → 现行口径不是「一次性政策」,而是**规则**:`init_db()` 每次启动都按**当前数据**
+    重新裁决一遍。下面的第①条断言守的就是这个「状态一致」。
 
     ⚠️ **应用层的老口径不变**:`Product.create` 遇重复仍抛 `ProductConflictError`。
     ⚠️ **引擎侧兜底不变**:重复键一律作废 → 落「待人工」,绝不静默挑一个。
@@ -166,8 +171,9 @@ class TestIndexShape(unittest.TestCase):
             init_db()
             import sqlite3
             conn = sqlite3.connect(tmp.name)
-            # 模拟生产态:用户 2026-11-21 20:06 拍板「全库允许重复」→ 索引已被删掉,
-            # 然后图上有两行同名同规格被按图原样硬导入进来。
+            # 模拟「库里有重复键」的形态:先删掉索引,再按图原样硬导入两行同名同规格。
+            # (2026-11-23 起这条模拟的是「护栏暂时不在位」的瞬间 —— 用户修完重复后,
+            #  下一次启动 init_db() 会自动把索引补建回来。)
             conn.execute("DROP INDEX IF EXISTS uk_product_name_spec")
             conn.execute("INSERT INTO product_categories (category_code, category_name,"
                          " parent_id, level, sort_order, status)"

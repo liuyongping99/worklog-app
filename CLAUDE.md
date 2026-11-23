@@ -1682,6 +1682,42 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 - 共享模板的**一个字符**能同时废掉三个页面 —— 改共享模板后要**逐页实测**，别只测一个。
 - 页面里"按钮点了没反应"时，**先查浏览器 Console 有没有 SyntaxError**，别急着查后端。
 
+### 38. ⚠️ 护栏会**随数据自愈** —— 文档口径必须跟着数据走（2026-11-23 · 唯一索引恢复后踩中）
+
+**现象**：用户 2026-11-21 拍板「全库允许重复」→ 我把 `init_db()` 改成
+「**有重复键就跳过建索引**」→ 文档也照着写成「全库允许重复」。
+用户 2026-11-23 把那组重复（海绵 / `10mm中密`）改掉了 →
+**库里重复清零 → 下一次服务重载，`init_db()` 自动把唯一索引建了回来**。
+于是「20:06 的拍板」被**数据推翻了**，而文档还写着旧口径。
+
+**根因**：`init_db()` 是**每次服务启动都跑**的 → 索引状态不是「一次性决定」，
+而是**「当前库里有没有重复键」的函数**。文档把它写成了「一条固定政策」。
+
+**修法**：
+- 文档口径改成**规则**而不是**快照**：
+  「0 组重复 → 建索引；≥1 组 → 跳过 + 留日志，绝不抛异常」。
+- 每次有人改过 `product` 的品名/规格后，**索引状态要重新核**（`sqlite_master` 一查即可），
+  别拿几小时前的结论当现状。
+- ⭐ **`CLAUDE.md` 里凡是「当前库里是什么状态」这类描述，都当成会腐烂的** ——
+  跟「测试用当天日期建单，别硬编码」是同一类问题（踩坑点 34）。
+
+**顺带清掉的隐患**：`tools/_insert_324_from_image.py` 里还留着 20:06 决定的
+`DROP INDEX uk_product_name_spec` —— 那条语句**只删不建**。
+万一有人重跑它，护栏会被删掉且再也长不回来。
+（好消息：它的演练断言依赖旧重复对，重复清零后会在**演练阶段**中止 → 写不进生产库；
+查证方式见 `tools/_check_buildscript_key_collisions.py` —— 81 行全部早已入库，重跑必撞 `uk_product_code`。）
+
+**教训**：
+- **「政策」和「状态」要分清**：政策是用户拍的、状态是数据算出来的。
+  代码实现的是**规则**，文档却写成了**政策** → 数据一变就自相矛盾。
+- 任何**幂等重建**的机制（建索引 / 建表 / 建视图）都会在下次启动时
+  按**当前数据**重新裁决一遍 —— 评估它时要把「重启」算进去。
+- ⭐ **长期守门脚本别起 `_` 开头的名字**：`.gitignore` 里 `_check_*.py` 被归为
+  「用一次就丢的临时脚本」→ 直接吞掉，提交时 `git status` 都看不见。
+  项目惯例是 **`check_*` / `verify_*`** 入库（`check_inline_script_tags.py` /
+  `check_fresh_db_schema.py` / `verify_stock_balance.py` / `stock_schema_check.py`），
+  **`_` 前缀留在本地不提交**。
+
 ## §34 盘点单（移动端 · 阶段 6）★ 2026-11-19
 
 站在货堆前用手机逐个数/拍，录进**同一张盘点单**（PC 和手机写同一单）。
@@ -1897,6 +1933,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 | 模型 | `models/_init.py` | ⭐`init_db()` 建 `uk_product_name_spec` 唯一索引前**先探重复键** —— 有重复就跳过并留日志，**绝不抛异常**（见下方「init_db 崩溃根因」） |
 | 测试 | `tests/test_stock_outbound.py`（**24 条 / 十组**，794 行） | 服务层 / 出货 / 装柜 / 冲销 / A6 / 负数 / 盘点兼容 / 余额可见 / 静态扫描 / 内联脚本 |
 | 守门 | `tools/check_inline_script_tags.py`（137 行） | ⭐全站 54 页内联 JS 语法体检（逐块 `node --check`）—— 长期守门，防「静默失效」 |
+| 守门 | `tools/check_product_integrity.py`（**新增**，2026-11-23） | ⭐商品档案完整性体检（**只读 · 可重复运行 · 退出码可当闸门**）：精确重复键 / 隐形重复键 / **索引状态与重复组数是否一致** / 重复组品名的单据引用连带 / 建档脚本待导入行撞键扫描。命名用 `check_*`（**不是 `_check_*`** —— 后者被 `.gitignore` 忽略） |
 
 ⭐ **`init_db()` 崩溃根因（阶段 9 顺手修的）**：
 用户 2026-11-21 20:06 拍板「全库允许重复 (品名,规格)」（建档时图上有两行同名同规格，按图原样硬导入）
@@ -1905,6 +1942,27 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 修法：**先探有没有重复键 —— 没有才建**（新鲜库仍带这道护栏）；有就跳过 + 留日志，**绝不抛异常**。
 ⚠️ 应用层老口径**不变**（`Product.create` 遇重复仍抛 `ProductConflictError`）；
 引擎侧兜底**不变**（重复键一律作废 → 落「待人工」）。
+
+⭐⭐ **2026-11-23 索引已自动恢复 —— 口径改成「随数据自愈」**：
+用户 2026-11-23 15:47~15:48 修掉了那组重复（`2237` 规格 → `10mm中密-47y`；
+`2239` 规格 → `10mm中密-17y` + 型号 → `10mm*17y中密`；辅助单位 `1支=17码` 不动）
+→ 库内重复 **0 组** → 15:50 之后那次服务重载里 `init_db()`
+**把 `uk_product_name_spec` 建回了生产库**（实测 `sqlite_master` 确认存在；prod `worklog.db` mtime 15:54 对得上）。
+
+**现行口径（不再是「全库允许重复」）**：
+
+| 库里 (品名,规格) 重复组数 | `init_db()` 行为 | 效果 |
+|---|---|---|
+| **0 组** | **建**唯一索引 | 护栏在位 —— 直接写 SQL 也插不进重复键 |
+| ≥1 组 | 跳过 + 留日志，**不抛异常** | 服务照常起；重复键交给引擎作废 → 落「待人工」 |
+
+⚠️ **已知副作用**：直接写 SQL 的建档脚本导入重复键会撞 `IntegrityError`
+（应用层 `Product.create` 仍先抛中文 400 + `ProductConflictError`）。
+历史一次性建档脚本（`tools/_insert_324` / `_insert_330` / `_insert_haimian329` / `_insert_tegui`）
+**81 行全部早已入库**（逐行核过 `product_code` 与 `(品名,规格)`，全部已存在）→ 重跑必撞 `uk_product_code`
+—— **它们是审计凭证，不是可重放脚本**。
+（`_insert_324_from_image.py` 里还留着 20:06 决定的 `DROP INDEX uk_product_name_spec`：
+重跑前必须先确认它的演练断言会中止，否则会把护栏删掉且**不重建**。）
 
 ⭐ **服务层是泛化，不是复制**：`PostingSpec` 的 `sign` 是**唯一**的新增维度
 （入库 `+1` 加库存 / 出货 · 装柜 `-1` 减库存），`biz_type` 决定幂等键前缀与流水分区。
@@ -1990,13 +2048,44 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 `stock_schema_check --idempotent` 通过 · `verify_stock_balance --detail` **0 差异** ·
 `check_inline_script_tags` **54 页 0 问题** · 渲染冒烟 **0 失败**。
 
+### ⭐ 2026-11-23 · 索引自动恢复后的复查（零回归）
+
+用户 2026-11-23 15:47~15:48 修掉了那组重复（海绵 / `10mm中密`）→ 库内重复清零 →
+15:50 之后那次服务重载里 `init_db()` **把 `uk_product_name_spec` 建回了生产库**
+（`sqlite_master` 实测存在，prod `worklog.db` mtime 15:54 对得上）。
+
+⚠️ **阶段 9 的回归基线因此过时**（那会儿索引还不存在）→ **重跑全量**：
+
+| | failed | passed | skipped | errors |
+|---|---|---|---|---|
+| 阶段 9 基线（索引未恢复） | 33 | 1227 | 4 | 8 |
+| **2026-11-23 重跑（索引已恢复）** | **33** | **1227** | **4** | **8** |
+
+**逐条 ID 核对**：33 条 FAILED 全是 OCR/CLAHE/移动端渲染类既有失败
+（`test_clahe_preprocessing` 8 · `test_paddleocr_wrinkle_param` 6 · `test_product_row_alignment` 4 ·
+`test_inbound_placement_image_separation` 3 · `test_mobile_shipping_routes` 3 ·
+`test_redstamp_line_level_fixup` 2 · `test_inbound_wrinkle_routing` / `test_loading_wrinkle_routing` /
+`test_shipping_wrinkle_routing` / `test_compare_rows_wrinkle` 各 1 ·
+`test_inbound_verify_warning` / `test_mobile_placement_manual` / `test_mobile_shipping_render` /
+`test_ocr_match_event_triggers` 各 1）；
+8 条 ERROR = `tests/regression/test_compare_prompt_order575.py` 4 + `tests/test_validation_rules.py` 4。
+**没有一条与 product 唯一索引有关** → **索引恢复零回归**。
+
+顺带查清两件事：
+- **4 个历史建档脚本的 81 行早已全部入库**（逐行核 `product_code` 与 `(品名,规格)`，全部已存在）
+  → 重跑必撞 `uk_product_code` → 它们是**审计凭证，不可重放**。
+  `_insert_324_from_image.py` 里还留着 20:06 决定的 `DROP INDEX uk_product_name_spec`（**只删不建**）
+  —— 重跑前必须确认它的演练断言会中止，否则护栏会被删掉且再也长不回来。
+- ⭐ 新增长期守门 `tools/check_product_integrity.py`（只读 · 退出码可当闸门），
+  把「重复键 / 隐形重复 / 索引状态一致性 / 单据连带 / 建档脚本撞键」合成一条命令。
+
 ### ⚠️ 收尾回归查出的 3 条新失败（**全是「口径变更的连带影响」，不是代码 bug**）
 
 阶段 9 第一轮全量回归：**36 failed**（基线 33）→ 多出 3 条，逐条查清后**全部处理**：
 
 | # | 失败条目 | 根因 | 处理 |
 |---|---|---|---|
-| 1 | `test_product_name_spec_unique.py::TestIndexShape::test_index_exists_with_coalesce_key` | 测试编码的是**旧口径**（「生产库必须有唯一索引」）—— 而用户 20:06 已拍板全库允许重复 → 索引**故意不建** | ⭐**重写该测试类**（1 条 → 3 条）：① 索引状态必须与「有没有重复键」一致 ② **新鲜库仍要建**（护栏没丢）③ ⭐**有重复键时 `init_db()` 不许抛异常**（那条崩溃的回归防线） |
+| 1 | `test_product_name_spec_unique.py::TestIndexShape::test_index_exists_with_coalesce_key` | 测试编码的是**旧口径**（「生产库必须有唯一索引」）—— 而用户 20:06 已拍板全库允许重复 → 索引**故意不建** | ⭐**重写该测试类**（1 条 → 3 条）：① 索引状态必须与「有没有重复键」一致 ② **新鲜库仍要建**（护栏没丢）③ ⭐**有重复键时 `init_db()` 不许抛异常**（那条崩溃的回归防线）。⭐ 2026-11-23 用户修掉重复后，护栏**已自动把索引建回生产库** —— 第①条断言就是为「有重复→无索引 / 无重复→有索引」这种**随数据自愈**准备的 |
 | 2 | `test_stock_product_retire.py::test_no_sql_writes_retired_fields` | 用户在阶段 8 改造器跑完之后（11-21 16:30）**新建**的 3 个建档脚本 `_insert_324` / `_insert_330` / `_insert_tegui`（18:52~20:07）**没经过改造器**，仍在写已退役的两列 | 用**阶段 8 的改造器** `--apply` 处理（列 / `?` / 元组 各减 2 → 12/12/12 一致）；备份在 `D:\BAK\stage9_pre_retire_buildscripts\` |
 | 3 | `test_stock_product_retire.py::test_build_scripts_insert_without_retired_columns` | 同上（同一个文件里的另一条静态扫描） | 同上 |
 

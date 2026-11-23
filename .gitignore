@@ -67,6 +67,8 @@ _test_*.py
 _diff_*.txt
 _diff_*.html
 _original_*.html
+# 仓库根的 pytest 回归输出（运行结果，可重跑生成；别误提交）
+_regression_*.txt
 # claude code workbuddy 工作目录
 .workbuddy/
 
