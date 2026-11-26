@@ -181,23 +181,23 @@
           <td>{{ it.product_name }}</td>
           <td class="spec">{{ it.specification }}</td>
           <td>{{ it.base_unit }}</td>
-          <td class="num">{{ "%.4g" | format(it.book_quantity) }}</td>
+          <td class="num">{{ it.book_quantity | qty }}</td>
           <td class="num">
             {% if count.status == 'open' %}
             <input class="stkcs-qty" type="number" step="any" min="0"
-                   value="{{ '' if it.actual_quantity is none else it.actual_quantity }}"
+                   value="{{ '' if it.actual_quantity is none else (it.actual_quantity | qty) }}"
                    data-pid="{{ it.product_id }}"
                    onblur="saveQty(this)"
                    onkeydown="if (event.key === 'Enter') { this.blur(); }">
             {% else %}
-            <span>{{ '' if it.actual_quantity is none else "%.4g" | format(it.actual_quantity) }}</span>
+            <span>{{ '' if it.actual_quantity is none else (it.actual_quantity | qty) }}</span>
             {% endif %}
           </td>
           <td class="num stkcs-diff" id="diff-{{ it.product_id }}"
               data-book="{{ it.book_quantity }}">
             {% if it.diff is none %}<span style="color:#b2bec3;">—</span>
-            {% elif it.diff > 0 %}<span class="pos">+{{ "%.4g" | format(it.diff) }}</span>
-            {% elif it.diff < 0 %}<span class="neg">{{ "%.4g" | format(it.diff) }}</span>
+            {% elif it.diff > 0 %}<span class="pos">+{{ it.diff | qty }}</span>
+            {% elif it.diff < 0 %}<span class="neg">{{ it.diff | qty }}</span>
             {% else %}<span class="zero">0</span>{% endif %}
           </td>
           <td>

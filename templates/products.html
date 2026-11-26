@@ -514,6 +514,7 @@ var _dataset = [];
 var _filtered = [];
 var _page = 1;
 var _loadedChildren = {};
+var _loadingChildren = {};  // 懒加载在途标记:防止回包前重复点击导致 append 两批子节点
 var _treeUlSnapshot = null;
 var _toastTimer = null;
 var ICON_EDIT = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M10.5 2.5l3 3L6 13H3v-3z"/></svg>';
@@ -573,11 +574,19 @@ document.getElementById('categoryTree').addEventListener('click', function(e) {
 
         if (ul.style.display === 'none') {
             var hasChildren = node.getAttribute('data-has-children') === '1';
+            // 回包前置锁:双击/连点时第二次发现已在途,直接展开空 ul 等回包,不再发第二个请求
+            if (hasChildren && _loadingChildren[catId]) {
+                ul.style.display = '';
+                toggle.classList.add('expanded');
+                return;
+            }
             if (hasChildren && !_loadedChildren[catId]) {
+                _loadingChildren[catId] = true;
                 _toggleNode(node, true);
                 fetch('/api/v1/product-categories/' + catId + '/children')
                     .then(function(r) { return r.json(); })
                     .then(function(data) {
+                        _loadingChildren[catId] = false;
                         _toggleNode(node, false);
                         if (data.success && data.children) {
                             _loadedChildren[catId] = data.children;
@@ -588,7 +597,10 @@ document.getElementById('categoryTree').addEventListener('click', function(e) {
                             updateCatCount();
                         }
                     })
-                    .catch(function() { _toggleNode(node, false); });
+                    .catch(function() {
+                        _loadingChildren[catId] = false;  // 失败释放锁,允许重试
+                        _toggleNode(node, false);
+                    });
                 return;
             }
             ul.style.display = '';

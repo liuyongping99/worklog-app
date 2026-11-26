@@ -64,11 +64,12 @@ class _TempDb(unittest.TestCase):
         self._cat_counter = getattr(self, '_cat_counter', 0) + 1
         return self._cat_counter
 
-    def _product(self, code, name, spec, category_id=None):
+    def _product(self, code, name, spec, category_id=None, aux_unit=''):
         from models import Product
         if category_id is None:
             category_id = self._category_id()
-        Product.create(code, name, category_id, specification=spec, base_unit='y')
+        Product.create(code, name, category_id, specification=spec,
+                       base_unit='y', aux_unit=aux_unit)
         return code
 
     def _render_one(self, customer, name, spec, with_product=True):
@@ -106,7 +107,7 @@ class ShippingProductCodeRenderTests(_TempDb):
     def test_matched_code_rendered_before_name_cell(self):
         html = self._render_one('客户B', '环保杂胶', '1.0白中')
         code_td = ('<td class="product-code-cell">'
-                   '<span class="product-code-badge">02100131</span></td>')
+                   '<span class="product-code-badge" title="该商品未填辅单位">02100131</span></td>')
         name_td = '<td class="product-name-cell"'
         self.assertIn(code_td, html, '编号应渲染在独立 cell 的徽章里')
         self.assertGreater(html.find(name_td), -1, '应有商品名称 cell')
@@ -136,17 +137,46 @@ class ShippingProductCodeRenderTests(_TempDb):
             '编号不能挂在规格 cell 的 data 属性上')
         self.assertIn('1.0白中', html)
 
+    def test_code_badge_hover_shows_raw_aux_unit(self):
+        """2026-11-24:商品编号悬浮提示只读 product.aux_unit 原文,不展示换算结果。"""
+        from models import ProductUnit
+        from models.piece_conversion import PieceConversion
+        self._product('02100131', '环保杂胶', '1.0白中',
+                      aux_unit='1支=46码')
+        # 故意埋一个 YPP / 件换算，证明悬浮提示不会被它们污染
+        ProductUnit.create('环保杂胶', 500, is_usingyardforcounting=True,
+                           spec_keyword='1.0白中')
+        PieceConversion.create('环保杂胶', 100, '张', spec_keyword='1.0白中')
+        from models import ShippingRecord
+        ShippingRecord.create('2026-08-13', '客户D2', '环保杂胶', '1.0白中',
+                              '10', 'y', '')
+        html = self.client.get(
+            '/shipping-records?start_date=2026-08-13&end_date=2026-08-13'
+        ).get_data(as_text=True)
+        badge = '<span class="product-code-badge" title="'
+        self.assertIn(badge, html, '商品编号徽章应带悬浮提示')
+        tip = html.split(badge, 1)[1].split('"', 1)[0]
+        self.assertEqual(tip, '辅单位：1支=46码')
+        self.assertNotIn('2支', tip, '不能显示 YPP 算出来的支数')
+        self.assertNotIn('件数换算', tip, '不能显示件数换算')
+
     def test_template_js_helper_and_page_hook(self):
         tpl = self._read_template('templates/shipping-records.html')
         self.assertIn('function productCodeInnerHtml(', tpl,
             '应有共用的编号 cell 内容构造函数')
+        self.assertIn('function productUnitTipText(auxUnit)', tpl,
+            '编号悬浮提示应读 product.aux_unit 原文')
+        self.assertIn('window.productCodeBadgeHtml = function(', tpl,
+            '应暴露编号徽章钩子供共享弹窗挂悬浮提示')
         self.assertIn('window.productCodeMissingHtml = function()', tpl,
             '应暴露页面级钩子供共享弹窗取未匹配占位')
-        self.assertIn("codeTd.innerHTML = productCodeInnerHtml(r.product_code);", tpl,
-            '行内编辑保存后要按服务端回传值刷新编号列')
+        self.assertIn("codeTd.innerHTML = productCodeInnerHtml(r.product_code, r.product_aux_unit);", tpl,
+            '行内编辑保存后要按回传的辅单位刷新悬浮提示')
         modal = self._read_template('templates/_smart_add_modal.html')
         self.assertIn('window.productCodeMissingHtml', modal,
             '共享弹窗必须读钩子,否则出货页新增行会显示入库页的「—」')
+        self.assertIn('window.productCodeBadgeHtml', modal,
+            '共享弹窗新增行也要挂辅助单位悬浮提示')
 
 
 class ShippingProductCodeApiTests(_TempDb):
@@ -154,7 +184,8 @@ class ShippingProductCodeApiTests(_TempDb):
 
     def test_batch_add_returns_product_code(self):
         from models import ShippingOrder
-        self._product('02100131', '环保杂胶', '1.0白中')
+        self._product('02100131', '环保杂胶', '1.0白中',
+                      aux_unit='1支=46码')
         oid = ShippingOrder.create('2026-08-13', '客户E')
         res = self.client.post(
             '/api/v1/shipping-orders/%s/records/batch' % oid,
@@ -166,6 +197,8 @@ class ShippingProductCodeApiTests(_TempDb):
         self.assertTrue(data['success'])
         self.assertEqual(data['records'][0]['product_code'], '02100131',
             '批量新增应回传商品编号')
+        self.assertEqual(data['records'][0]['product_aux_unit'], '1支=46码',
+            '批量新增应回传 product.aux_unit 原文供悬浮提示使用')
 
     def test_batch_add_unmatched_returns_empty_code(self):
         from models import ShippingOrder
@@ -179,11 +212,14 @@ class ShippingProductCodeApiTests(_TempDb):
         data = res.get_json()
         self.assertEqual(data['records'][0]['product_code'], '',
             '未匹配时回传空串,前端据此渲染红色「未匹配」')
+        self.assertEqual(data['records'][0]['product_aux_unit'], '',
+            '未匹配时辅单位也为空')
 
     def test_update_record_recomputes_product_code(self):
         from models import ShippingOrder, ShippingRecord
         self._product('02100131', '环保杂胶', '1.0白中')
-        self._product('02100137', '环保杂胶', '1.0白中加面')
+        self._product('02100137', '环保杂胶', '1.0白中加面',
+                      aux_unit='1支=52码')
         oid = ShippingOrder.create('2026-08-13', '客户G')
         rid = ShippingRecord.create('2026-08-13', '客户G', '环保杂胶',
                                     '1.0白中', '10', 'y', '', order_pk=oid)
@@ -197,6 +233,8 @@ class ShippingProductCodeApiTests(_TempDb):
         self.assertTrue(data['success'])
         self.assertEqual(data['record']['product_code'], '02100137',
             '改规格后应重算商品编号')
+        self.assertEqual(data['record']['product_aux_unit'], '1支=52码',
+            '改规格后悬浮提示要跟着新商品的 aux_unit 走')
 
 
 if __name__ == '__main__':

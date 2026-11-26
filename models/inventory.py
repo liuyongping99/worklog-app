@@ -196,7 +196,7 @@ class ProductStock:
         c = conn if conn is not None else get_db()
         ProductStock.ensure(warehouse_id, product_id, conn=c)
         c.execute(
-            'UPDATE product_stock SET quantity = quantity + ?, '
+            'UPDATE product_stock SET quantity = quantity + QTI(?), '
             "updated_at = datetime('now','localtime') WHERE warehouse_id = ? AND product_id = ?",
             (float(delta), int(warehouse_id), int(product_id)),
         )
@@ -214,7 +214,7 @@ class ProductStock:
         c = conn if conn is not None else get_db()
         ProductStock.ensure(warehouse_id, product_id, conn=c)
         c.execute(
-            'UPDATE product_stock SET quantity = ?, '
+            'UPDATE product_stock SET quantity = QTI(?), '
             "updated_at = datetime('now','localtime') WHERE warehouse_id = ? AND product_id = ?",
             (float(quantity), int(warehouse_id), int(product_id)),
         )
@@ -377,7 +377,7 @@ class ProductStock:
                          COALESCE(ps.quantity, 0)                AS quantity,
                          COALESCE(ps.is_tracking, 0)             AS is_tracking,
                          CASE WHEN COALESCE(ps.is_tracking, 0) = 1
-                              THEN COALESCE(ps.quantity, 0) ELSE 0 END AS display_quantity,
+                              THEN QT(COALESCE(ps.quantity, 0)) ELSE 0 END AS display_quantity,
                          ps.tracking_started_at,
                          ps.updated_at
                   FROM product p
@@ -534,7 +534,7 @@ class StockLedger:
                 quantity, unit, raw_quantity, raw_unit, factor, is_reversal,
                 posting_id, operator_id, memo, occurred_at, balance_after,
                 unit_cost, amount, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+               VALUES (?, ?, ?, ?, ?, ?, QTI(?), ?, QTI(?), ?, QTI(?), ?, ?, ?, ?, ?, QTI(?), ?, ?, ?)''',
             (int(warehouse_id), biz_type, uniq_key, int(order_pk or 0), int(record_id or 0),
              int(product_id), float(quantity), unit, float(raw_quantity or 0), raw_unit or '',
              float(factor or 1), int(is_reversal or 0), posting_id, operator_id, memo or '',
@@ -612,7 +612,7 @@ class StockLedger:
         """流水累计(= 内部累计,用来对账 product_stock.quantity)。"""
         conn = get_db()
         row = conn.execute(
-            'SELECT COALESCE(SUM(quantity), 0) s FROM stock_ledger WHERE warehouse_id = ? AND product_id = ?',
+            'SELECT COALESCE(SUM(QT(quantity)), 0) s FROM stock_ledger WHERE warehouse_id = ? AND product_id = ?',
             (int(warehouse_id), int(product_id)),
         ).fetchone()
         conn.close()
@@ -627,7 +627,7 @@ class StockLedger:
         """
         conn = get_db()
         rows = conn.execute(
-            'SELECT product_id, COALESCE(SUM(quantity), 0) s FROM stock_ledger '
+            'SELECT product_id, COALESCE(SUM(QT(quantity)), 0) s FROM stock_ledger '
             'WHERE warehouse_id = ? GROUP BY product_id',
             (int(warehouse_id),)).fetchall()
         conn.close()
@@ -852,7 +852,7 @@ class StockPosting:
             sets.append('posted_count = ?')
             values.append(int(posted_count))
         if posted_qty is not None:
-            sets.append('posted_qty = ?')
+            sets.append('posted_qty = QTI(?)')
             values.append(float(posted_qty))
         if skipped_count is not None:
             sets.append('skipped_count = ?')
@@ -1179,7 +1179,7 @@ class StockCountItem:
         for pid, book in items:
             conn.execute(
                 'INSERT OR IGNORE INTO stock_count_items '
-                '(count_id, product_id, book_quantity, actual_quantity) VALUES (?, ?, ?, NULL)',
+                '(count_id, product_id, book_quantity, actual_quantity) VALUES (?, ?, QTI(?), NULL)',
                 (int(count_id), int(pid), float(book or 0)),
             )
         conn.commit()
@@ -1218,7 +1218,7 @@ class StockCountItem:
 
         conn.executemany(
             'INSERT OR IGNORE INTO stock_count_items '
-            '(count_id, product_id, book_quantity, actual_quantity) VALUES (?, ?, ?, NULL)',
+            '(count_id, product_id, book_quantity, actual_quantity) VALUES (?, ?, QTI(?), NULL)',
             [(int(count_id), pid, qty_map.get(pid, 0.0)) for pid in pids],
         )
         conn.commit()
@@ -1294,7 +1294,7 @@ class StockCountItem:
         cursor.execute(
             '''INSERT INTO stock_count_items
                (count_id, product_id, book_quantity, actual_quantity, counted_at)
-               VALUES (?, ?, ?, ?, ?)
+               VALUES (?, ?, QTI(?), QTI(?), ?)
                ON CONFLICT(count_id, product_id) DO UPDATE SET
                    actual_quantity = excluded.actual_quantity,
                    counted_at = excluded.counted_at''',
@@ -1372,13 +1372,13 @@ class StockCountItem:
 
         if updates:
             conn.executemany(
-                'UPDATE stock_count_items SET actual_quantity = ?, counted_at = ? '
+                'UPDATE stock_count_items SET actual_quantity = QTI(?), counted_at = ? '
                 'WHERE count_id = ? AND product_id = ?', updates)
         if inserts:
             conn.executemany(
                 'INSERT INTO stock_count_items '
                 '(count_id, product_id, book_quantity, actual_quantity, counted_at) '
-                'VALUES (?, ?, ?, ?, ?)', inserts)
+                'VALUES (?, ?, QTI(?), QTI(?), ?)', inserts)
         conn.commit()
         conn.close()
         return len(pairs)

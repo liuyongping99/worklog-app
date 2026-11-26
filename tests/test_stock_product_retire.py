@@ -36,6 +36,9 @@ TOL = 1e-6
 # 扫描时跳过的文件：改造器自身（源码里当然有这两个词）、临时调查脚本
 SCAN_SKIP = {
     '_retire_product_qty_fields_stage8.py',
+    # 定点化收尾补丁：源码里存着「待替换的旧 SQL 文本」作为字符串常量，
+    # 本身不执行任何 SQL；属改造器自身，跳过理由同上。其余 tools/ 仍全量扫描。
+    '_qty_finalize_patch.py',
 }
 
 

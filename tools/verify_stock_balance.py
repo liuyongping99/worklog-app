@@ -8,13 +8,19 @@
                    —— 上一笔 balance_after + 本笔 quantity == 本笔 balance_after
   ③ `occurred_at` 非空 —— A4 要求业务日期不得留空
 
-⚠️ 容差口径:数量与余额都是 REAL,而 `支→码` 走 36.5/46/92、`件→张` 走 5818/7 这类
-非整系数 → 逐笔累加与 SUM(ledger) 不严格相等(实测 300 笔入 + 300 笔红冲:
-逐笔余额偏 -3.58e-12)。**一律用 1e-6 容差,禁止 `== 0`。**
+⚠️ 双模口径(2026-11-25 定点化后):
+  · REAL 库(user_version=0):数量与余额都是 REAL,`支→码` 走 36.5/46/92 这类非整系数
+    → 逐笔累加与 SUM(ledger) 不严格相等(实测偏 -3.58e-12),用 **1e-6 容差**。
+  · 定点库(user_version>=2):数量是 x10000 整数,**比较与累加都在物理整数上做,
+    容差 0、精确相等**(CLAUDE.md §G);报告里的「人类数量」由 to_human() 换算,
+    只用于显示,不参与比较。
+  · 版本与实际列类型不一致(或类型混用)→ fail-closed 拒绝,绝不静默挑路径。
+  · 绝不对物理整数先除 10000 再比较 —— 定点库必须整数精确。
 
 ────────────────────────── 安全边界 ──────────────────────────
 · **默认演练**:只打印差异,不写库。
-· `--apply` 只做一件事:**以流水为准,重算并回写 `product_stock.quantity`**。
+· `--apply` 只做一件事:**以流水为准,重算并回写 `product_stock.quantity`**,
+  写回的是**物理存储值**(定点库=整数,REAL 库=float),绝不写人类数量。
   缓存是派生值、流水是真值源(A1),所以这是「重建缓存」不是「改账」。
 · **`--apply` 绝不改历史流水** —— `stock_ledger` 上有 A3 禁改触发器
   (trg_stock_ledger_no_update / no_delete),而且改了流水就等于毁账。
@@ -25,6 +31,7 @@
     python tools/verify_stock_balance.py             # 演练:汇总报告
     python tools/verify_stock_balance.py --detail    # 演练 + 逐条差异明细
     python tools/verify_stock_balance.py --apply     # 重算 product_stock 缓存(改库前请先 WAL 备份)
+    python tools/verify_stock_balance.py --db <REAL备份>   # 用迁移前备份做 REAL 口径对账
 """
 import argparse
 import os
@@ -32,15 +39,20 @@ import sqlite3
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_DB = os.path.join(ROOT, 'worklog.db')
 
-TOL = 1e-6  # ⭐容差,禁止改成精确相等
+from _qty_compat import qty_mode, to_human   # noqa: E402
+
+TOL = 1e-6   # REAL 默认；main() 按库模式改成 0（定点整数精确）
+FIXED = False
 
 
 def _connect(db_path):
     conn = sqlite3.connect(db_path, timeout=30)
     conn.row_factory = sqlite3.Row
-    return conn
+    fixed = qty_mode(conn)   # fail-closed：版本/列类型不一致直接抛 RuntimeError
+    return conn, fixed
 
 
 def _table_exists(conn, name):
@@ -72,9 +84,11 @@ def check_cache_vs_ledger(conn):
                 'warehouse_id': r['warehouse_id'],
                 'product_id': r['product_id'],
                 'label': f"{r['product_name'] or '?'} / {r['specification'] or ''}",
-                'cache_qty': float(r['cache_qty']),
-                'ledger_qty': float(r['ledger_qty']),
-                'delta': delta,
+                # 报告用人类数量；raw 是物理存储值，--apply 回写必须用它
+                'cache_qty': to_human(float(r['cache_qty']), FIXED),
+                'ledger_qty': to_human(float(r['ledger_qty']), FIXED),
+                'delta': to_human(delta, FIXED),
+                'ledger_qty_raw': r['ledger_qty'],
             })
     return diffs
 
@@ -97,8 +111,8 @@ def check_orphan_ledger(conn):
         'warehouse_id': r['warehouse_id'],
         'product_id': r['product_id'],
         'label': f"{r['product_name'] or '?'} / {r['specification'] or ''}",
-        'ledger_qty': float(r['s']),
-        'delta': float(r['s']),
+        'ledger_qty': to_human(float(r['s']), FIXED),
+        'delta': to_human(float(r['s']), FIXED),
     } for r in rows]
 
 
@@ -120,18 +134,18 @@ def check_balance_chain(conn):
             missing += 1
             prev.pop(key, None)   # 链断了,后面重新起算
             continue
-        ba = float(ba)
+        # 物理值原样累加：定点库 int 精确、REAL 库 float + 容差
         if key in prev:
-            expect = prev[key] + float(r['quantity'])
+            expect = prev[key] + r['quantity']
             if abs(expect - ba) > TOL:
                 problems.append({
                     'kind': 'chain_break',
                     'warehouse_id': r['warehouse_id'],
                     'product_id': r['product_id'],
                     'label': f"ledger id={r['id']} {r['biz_type']} {r['uniq_key']}",
-                    'expect': expect,
-                    'actual': ba,
-                    'delta': expect - ba,
+                    'expect': to_human(expect, FIXED),
+                    'actual': to_human(ba, FIXED),
+                    'delta': to_human(expect - ba, FIXED),
                 })
         prev[key] = ba
     return problems, missing
@@ -155,8 +169,11 @@ def check_occurred_at(conn):
 
 
 def apply_cache_rebuild(conn, diffs):
-    """以流水为准重算 product_stock.quantity(只改缓存,不动流水)。"""
-    fixed = 0
+    """以流水为准重算 product_stock.quantity（只改缓存,不动流水）。
+
+    ⚠️ 写回**物理存储值**：定点库是 x10000 整数，写人类数量会造成 /10000 错账。
+    """
+    n = 0
     for d in diffs:
         if d['kind'] != 'cache_mismatch':
             continue
@@ -164,11 +181,11 @@ def apply_cache_rebuild(conn, diffs):
             'UPDATE product_stock SET quantity = ?, '
             "updated_at = datetime('now','localtime') "
             'WHERE warehouse_id = ? AND product_id = ?',
-            (float(d['ledger_qty']), d['warehouse_id'], d['product_id']),
+            (d['ledger_qty_raw'], d['warehouse_id'], d['product_id']),
         )
-        fixed += 1
+        n += 1
     conn.commit()
-    return fixed
+    return n
 
 
 def main():
@@ -184,7 +201,14 @@ def main():
         print(f'库不存在: {db_path}')
         return 2
 
-    conn = _connect(db_path)
+    global TOL, FIXED
+    try:
+        conn, FIXED = _connect(db_path)
+    except RuntimeError as e:
+        print(f'拒绝执行: {e}')
+        return 2
+    # 定点库全程物理整数比较 → 容差 0；REAL 库沿用 1e-6。
+    TOL = 0 if FIXED else 1e-6
     for t in ('product_stock', 'stock_ledger'):
         if not _table_exists(conn, t):
             print(f'缺表 {t} —— 先跑 init_db()')
@@ -192,7 +216,9 @@ def main():
             return 2
 
     print(f'库存余额对账: {db_path}')
-    print(f'容差: {TOL}  (REAL 累加必然有微小漂移,禁止 == 0)')
+    print('模式: ' + ('定点 x10000 整数（物理值比较,容差 0）' if FIXED
+                     else 'REAL（累加有微小漂移,容差 1e-6）'))
+    print(f'容差: {TOL}')
     print('模式: ' + ('⚠️ --apply(会写库,只重算缓存,不改流水)' if args.apply else '演练(只读,不写库)'))
     print('-' * 72)
 
@@ -252,7 +278,8 @@ def main():
             print('--apply: 缓存与流水一致,无需重算')
         else:
             fixed = apply_cache_rebuild(conn, cache_diffs)
-            print(f'--apply: 已按流水重算 {fixed} 行 product_stock.quantity')
+            print(f'--apply: 已按流水重算 {fixed} 行 product_stock.quantity'
+                  + ('（写回物理整数）' if FIXED else ''))
             print('  ⚠️ 只改了缓存;**没有动任何流水**(A3 触发器也拦着)')
         if chain or occurred:
             print('  ⚠️ 链断 / occurred_at 为空的流水**不可修** —— 流水只追加,'

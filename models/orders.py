@@ -3023,8 +3023,57 @@ class UnifiedSearch:
         where_sql = "WHERE " + " AND ".join(conditions) if conditions else ""
         return where_sql, params
 
+    # 明细类型 → 库存流水 biz_type（uniq_key 前缀，见 stock_posting.py BIZ_*）
+    _BIZ_BY_TYPE = {'shipping': 'outbound', 'inbound': 'inbound', 'loading': 'loading'}
+
     @staticmethod
-    def search(scope, start_date=None, end_date=None, customer=None, product_name=None, specification=None):
+    def _annotate_posting_status(conn, results):
+        """给每条明细标注过账状态（纯只读，复用库存账流水判据）。
+
+        判据与 stock_posting / 列表页徽章同口径：
+          uniq_key = '{biz}:{record_id}' → 正向流水存在即已过账；
+          同键 ':rev' 流水存在 → 已冲销（即使正向流水仍在）。
+        批量一次查完，避免逐行 N+1。不写库、不改任何业务字段。
+        """
+        if not results:
+            return
+        keys = set()
+        for r in results:
+            biz = UnifiedSearch._BIZ_BY_TYPE.get(r['type'])
+            if biz:
+                keys.add(f"{biz}:{r['record_id']}")
+        if not keys:
+            return
+        marks = ','.join('?' for _ in keys)
+        rows = conn.execute(
+            f"SELECT uniq_key, is_reversal, created_at FROM stock_ledger "
+            f"WHERE uniq_key IN ({marks}) OR uniq_key IN "
+            f"({','.join('?' for _ in keys)})",
+            list(keys) + [k + ':rev' for k in keys],
+        ).fetchall()
+        fwd, rev = set(), {}
+        for row in rows:
+            k = row['uniq_key']
+            if row['is_reversal']:
+                rev[k[:-4]] = row['created_at']
+            else:
+                fwd.add(k)
+        for r in results:
+            biz = UnifiedSearch._BIZ_BY_TYPE.get(r['type'])
+            key = f"{biz}:{r['record_id']}" if biz else None
+            if key in rev:
+                r['posting_status'] = 'reversed'
+                r['reversed_at'] = rev[key]
+            elif key in fwd:
+                r['posting_status'] = 'posted'
+                r['reversed_at'] = None
+            else:
+                r['posting_status'] = 'none'
+                r['reversed_at'] = None
+
+    @staticmethod
+    def search(scope, start_date=None, end_date=None, customer=None, product_name=None,
+               specification=None, only_reversed=False):
         """
         跨表搜索订单明细。
 
@@ -3032,10 +3081,12 @@ class UnifiedSearch:
             scope: list[str] — 包含 'shipping' / 'inbound' / 'loading' 中的一个或多个
             start_date, end_date: str 'YYYY-MM-DD'
             customer, product_name, specification: str — 支持 % 模糊匹配
+            only_reversed: bool — 只返回已冲销的明细
 
         Returns:
             list[dict] — 每条记录包含统一字段：type, order_id, date, customer, order_num,
                          is_locked, record_id, product_name, specification, quantity, unit, remark, sort_order
+                         + posting_status ('none'/'posted'/'reversed'), reversed_at
         """
         conn = get_db()
         cursor = conn.cursor()
@@ -3089,7 +3140,13 @@ class UnifiedSearch:
             ''', params)
             results.extend([dict(row) for row in cursor.fetchall()])
 
+        # 标注过账状态（必须在 conn.close() 前，要查流水）
+        UnifiedSearch._annotate_posting_status(conn, results)
         conn.close()
+
+        # 「仅看已冲销」筛选（在状态标注之后）
+        if only_reversed:
+            results = [r for r in results if r.get('posting_status') == 'reversed']
 
         # 全局排序：日期倒序 → 类型 → 客户 → 订单号 → 明细排序
         results.sort(

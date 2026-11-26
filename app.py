@@ -19,6 +19,7 @@
 - blueprints/upload.py — 静态文件访问
 """
 import os
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from dotenv import load_dotenv
 from flask import Flask, redirect, request, session, url_for
 from models import init_db, Notice
@@ -49,6 +50,34 @@ def create_app():
 
     # === 初始化数据库 ===
     init_db()
+
+    # === 数量显示：统一「普通十进制 + 最多 4 位小数 + 去尾零」 ===
+    # 为什么不用 "%.4g"|format:printf %g 只有 4 位有效数字,
+    #   · 数值 >= 1e4 自动切指数(27720 -> 2.772e+04)
+    #   · 还丢精度(12345 -> 1.234e+04,27721 与 27720 显示一样)
+    # 这是**显示层**统一口径,与 DB 存储类型无关:REAL / INTEGER / Decimal 都能吃。
+    _QTY_STEP = Decimal('0.0001')
+
+    @app.template_filter('qty')
+    def qty_filter(value):
+        """库存数量显示:绝不用科学计数法,不舍弃有效位。None -> 空串。"""
+        if value is None:
+            return ''
+        try:
+            d = Decimal(str(value))
+        except (InvalidOperation, ValueError, TypeError):
+            return str(value)
+        if not d.is_finite():
+            return str(value)
+        try:
+            r = d.quantize(_QTY_STEP, rounding=ROUND_HALF_UP)
+        except InvalidOperation:
+            return format(d, 'f')
+        # 绝对值 < 0.0001 的非零值不能被 4 位小数吞成 0
+        if r == 0 and d != 0:
+            return format(d, 'f')
+        s = format(r, 'f').rstrip('0').rstrip('.')
+        return s or '0'
 
     # === 全局上下文：所有模板都注入 notices 列表 ===
     @app.context_processor

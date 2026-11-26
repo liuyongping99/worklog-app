@@ -14,7 +14,7 @@ import contextvars
 from datetime import date, timedelta, datetime
 from flask import Blueprint, render_template, request, jsonify, current_app, session, abort
 from models import (
-    LoadingOrder, LoadingOrderRecord, LoadingOrderImage, LoadingPlacementImage, ProductUnit, PieceConversion, get_db, AuditLog,
+    LoadingOrder, LoadingOrderRecord, LoadingOrderImage, LoadingPlacementImage, Product, ProductUnit, PieceConversion, get_db, AuditLog,
     OcrMatchEvent,
     classify_record, CategoryPrompt,
 )
@@ -242,8 +242,14 @@ def loading_orders():
     def _check_piece(remark, quantity_str, conv):
         return check_piece_mismatch(remark, quantity_str, conv)
 
+    # 2026-11-24:装柜明细对齐出货/入库 —— 回填商品编号 + product.aux_unit 原文(悬浮提示)
+    code_lookup = Product.get_code_lookup()
     for group in groups:
         for item in group['records']:
+            item['product_code'] = Product.match_code(
+                item.get('product_name', ''), item.get('specification', ''), code_lookup)
+            item['product_aux_unit'] = Product.get_aux_unit_by_code(
+                item['product_code'], code_lookup)
             ypp = get_ypp(item['product_name'], item.get('specification', ''), units_cache=units)
             item['unit_hint'] = calc_hint(item['quantity'], ypp, unit=item.get('unit', ''), remark=item.get('remark', ''))
             item['mismatch'] = check_remark(
@@ -558,6 +564,9 @@ def api_v1_loading_orders_add_record(order_id):
         order_pk=order_id
     )
     record = LoadingOrderRecord.get_by_id(record_id)
+    record['product_code'] = Product.match_code(
+        record.get('product_name', ''), record.get('specification', ''))
+    record['product_aux_unit'] = Product.get_aux_unit_by_code(record['product_code'])
     AuditLog.log('add_record', 'loading_order', order_id, detail={'product': product_name, 'qty': quantity, 'unit': data.get('unit', '支')})
     return jsonify({'success': True, 'id': record_id, 'record': record}), 201
 
@@ -606,6 +615,7 @@ def api_v1_loading_orders_add_records_batch(order_id):
 
     conn = get_db()
     cursor = conn.cursor()
+    code_lookup = Product.get_code_lookup()
     try:
         result_records = []
         for rec in filtered_records:
@@ -617,6 +627,8 @@ def api_v1_loading_orders_add_records_batch(order_id):
                 (order_id, rec.get('product_name', ''), rec.get('specification', ''),
                  str(rec.get('quantity', '')), unit, rec.get('remark', ''),
                  datetime.now().strftime('%Y-%m-%d %H:%M:%S')))
+            _code = Product.match_code(
+                rec.get('product_name', ''), rec.get('specification', ''), code_lookup)
             result_records.append({
                 'id': cursor.lastrowid,
                 'order_pk': order_id,
@@ -627,7 +639,10 @@ def api_v1_loading_orders_add_records_batch(order_id):
                 # 原代码回传 rec.get('unit') —— DB 存的是 'y',响应却是 '码',
                 # 导致前端渲染与校验拿到跟库里不一致的单位。
                 'unit': unit,
-                'remark': rec.get('remark', '')
+                'remark': rec.get('remark', ''),
+                # 2026-11-24:编号 + product.aux_unit 原文,供前端新增行挂悬浮提示
+                'product_code': _code,
+                'product_aux_unit': Product.get_aux_unit_by_code(_code, code_lookup),
             })
         conn.commit()
         # 2026-10-09 概述 §f:导入即校验 —— 原地打 mismatch/piece_mismatch/qty_invalid 回传前端。
@@ -696,6 +711,9 @@ def api_v1_loading_orders_update_record(record_id):
 
     LoadingOrderRecord.update(record_id, data)
     updated = LoadingOrderRecord.get_by_id(record_id)
+    updated['product_code'] = Product.match_code(
+        updated.get('product_name', ''), updated.get('specification', ''))
+    updated['product_aux_unit'] = Product.get_aux_unit_by_code(updated['product_code'])
     AuditLog.log('update_record', 'loading_order', updated['order_pk'], detail={'record_id': record_id})
     return jsonify({'success': True, 'record': updated})
 

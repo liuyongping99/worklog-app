@@ -8,7 +8,9 @@
 如果想保留测试 db 方便调试, 设环境变量 KEEP_TEST_DB=1.
 """
 import os
+import re
 import shutil
+import sqlite3
 import sys
 from pathlib import Path
 
@@ -19,6 +21,82 @@ ROOT = Path(__file__).resolve().parent.parent
 PROD_DB = ROOT / 'worklog.db'
 TEST_DB = ROOT / 'worklog_test.db'
 
+# 库存账本 4 表 8 列（与 models/qty.py:QTY_COLUMNS 一致）。
+# 生产库自 2026-11-25 起是 x10000 定点 INTEGER (user_version=2)；
+# 但测试造数历史上直接把「人类数量」写进数量列（如 _seed_stock(pid, 30)），
+# 若测试库跟着变定点，30 会被当成物理量读出 0.003，断言大面积失效。
+# 因此测试库统一反向归一化回 REAL + user_version=0，保持历史测试口径不变；
+# 定点口径由 tools/_qty_dual_mode_verify.py / _qty_write_probe.py /
+# _qty_migrate_apply.py 的 SOP2 专门覆盖 —— 两种口径不混用。
+# 需要专门跑定点测试时，设 KEEP_FIXED_TEST_DB=1 跳过归一化。
+QTY_TABLES = {
+    'stock_count_items': ('book_quantity', 'actual_quantity'),
+    'product_stock': ('quantity',),
+    'stock_ledger': ('quantity', 'raw_quantity', 'factor', 'balance_after'),
+    'stock_postings': ('posted_qty',),
+}
+
+
+def _copy_db_consistent(src, dst):
+    """用 sqlite3.backup() 复制，包含尚未 checkpoint 的 WAL 页（copy2 会漏）。"""
+    s = sqlite3.connect('file:%s?mode=ro' % Path(src).as_posix(), uri=True)
+    d = sqlite3.connect(str(dst))
+    try:
+        s.backup(d)
+    finally:
+        d.close()
+        s.close()
+
+
+def _normalize_test_db_to_real(path):
+    """定点测试库 → REAL 口径的反向迁移；仅 user_version>=2 时执行。"""
+    conn = sqlite3.connect(str(path))
+    conn.row_factory = sqlite3.Row
+    try:
+        if conn.execute('PRAGMA user_version').fetchone()[0] < 2:
+            return False
+        objs = [dict(o) for o in conn.execute(
+            "SELECT type,name,sql FROM sqlite_master "
+            "WHERE type IN ('index','trigger') AND sql IS NOT NULL "
+            "AND tbl_name IN ('stock_count_items','product_stock',"
+            "'stock_ledger','stock_postings')")]
+        ddls = {t: conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (t,)).fetchone()[0]
+            for t in QTY_TABLES}
+        conn.execute('PRAGMA foreign_keys=OFF')
+        conn.execute('BEGIN IMMEDIATE')
+        try:
+            for t, cols in QTY_TABLES.items():
+                ddl = ddls[t]
+                new = re.sub(r'(CREATE TABLE\s+"?)%s("?)' % re.escape(t),
+                             lambda m: m.group(1) + t + '_new' + m.group(2), ddl, count=1)
+                for col in cols:
+                    new, n = re.subn(r'(\b%s\s+)INTEGER' % re.escape(col), r'\1REAL', new)
+                    assert n == 1, '%s.%s INTEGER 替换失败 (n=%d)' % (t, col, n)
+                conn.execute(new)
+                names = [r['name'] for r in conn.execute('PRAGMA table_info("%s")' % t)]
+                expr = ', '.join(
+                    'CAST("%s" AS REAL) / 10000' % c if c in cols else '"%s"' % c
+                    for c in names)
+                conn.execute('INSERT INTO "%s_new" (%s) SELECT %s FROM "%s"' % (
+                    t, ','.join('"%s"' % c for c in names), expr, t))
+                conn.execute('DROP TABLE "%s"' % t)
+                conn.execute('ALTER TABLE "%s_new" RENAME TO "%s"' % (t, t))
+            for o in objs:
+                if o['type'] == 'index':
+                    conn.execute(o['sql'])
+            for o in objs:
+                if o['type'] == 'trigger':
+                    conn.execute(o['sql'])
+            conn.execute('PRAGMA user_version = 0')
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        return True
+    finally:
+        conn.close()
+
 
 def pytest_configure(config):
     """Pytest 启动时执行一次。"""
@@ -26,8 +104,11 @@ def pytest_configure(config):
         # 生产 db 不存在 — 让测试用自己的 schema 初始化
         TEST_DB.touch()
     else:
-        # 复制一份作为测试起始状态
-        shutil.copy2(PROD_DB, TEST_DB)
+        # 复制一份作为测试起始状态（WAL 一致，避免漏未 checkpoint 的页）
+        _copy_db_consistent(PROD_DB, TEST_DB)
+        # 生产库已是定点时，测试库统一反向归一化回 REAL（见 QTY_TABLES 注释）
+        if not os.environ.get('KEEP_FIXED_TEST_DB'):
+            _normalize_test_db_to_real(TEST_DB)
     # 让 _db.py 优先用这个
     os.environ['WORKLOG_DB'] = str(TEST_DB)
     # 关键: _db.py 在 import 时就读取了 DB_PATH, 重设 env var 不会生效.

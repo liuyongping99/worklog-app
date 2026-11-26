@@ -56,6 +56,8 @@
     font-size: 0.72rem;
     line-height: 1.5;
     white-space: nowrap;
+    cursor: help;
+    border-bottom: 1px dashed #9aa5e8;
 }
 .shipping-page .record-table .product-code-missing {
     color: #d63031;
@@ -886,7 +888,7 @@ document.getElementById('voiceInputBtn').addEventListener('click', function () {
     var date = document.getElementById('date').value;
     var customer = document.getElementById('customer').value;
     if (!date || !customer) {
-        alert('请先填日期和客户,再点击「创建出货单」创建订单,然后才能语音录入明细。');
+        pageToast('请先填日期和客户,再点击「创建出货单」创建订单,然后才能语音录入明细。', 'warn');
         return;
     }
     // 提交表单,创建订单(form 的 action 现在显式是 /api/v1/shipping-orders)
@@ -905,10 +907,10 @@ document.getElementById('voiceInputBtn').addEventListener('click', function () {
             document.body.appendChild(hidden);
             window.openVoiceModal();
         } else {
-            alert('创建订单失败');
+            pageToast('创建订单失败', 'error');
         }
     }).catch(function (e) {
-        alert('网络错误:' + e.message);
+        pageToast('网络错误:' + e.message, 'error');
     });
 });
 </script>
@@ -918,6 +920,8 @@ document.getElementById('voiceInputBtn').addEventListener('click', function () {
     <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:1rem;">
     <div style="display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap;">
         <h2 class="card-title" style="margin-bottom:0; border-bottom:none;">📋 出货记录</h2>
+        {% set _need_post_n = groups|selectattr('stock_post.needs_posting')|list|length %}
+        {% if _need_post_n %}<span class="stock-badge badge-required" title="从 2026-11-24 起创建、尚未全部过账的单据">⛔ 从今天起待过账 {{ _need_post_n }} 单</span>{% endif %}
         <span class="shipping-hint" style="font-size:0.78rem; color:#d97706; font-weight:600; background:#fff7ed; border:1px solid #fed7aa; padding:0.2rem 0.55rem; border-radius:6px; display:inline-flex; align-items:center; gap:0.3rem;">⚠️ 有装车单必须同时扫描装车单和同价单</span>
     </div>
     <div style="display:flex; align-items:center; gap:0.5rem;">
@@ -1077,6 +1081,7 @@ document.getElementById('voiceInputBtn').addEventListener('click', function () {
     </script>
     {% if groups %}
         {% for group in groups %}
+        {% set sp = group.stock_post or {} %}
         {# 2026-10-26: 日期级「日终盘点」band。
            .date-group 其实是订单级(一个 date-group = 一张出货单),同一天会有好几块。
            所以 band 只在该日期「首次出现」的那一单前渲染一次(is_day_head 由后端打标记,
@@ -1099,15 +1104,15 @@ document.getElementById('voiceInputBtn').addEventListener('click', function () {
             <span class="eod-flags" data-eod-flags>{{ eod.flags_text if eod else '' }}</span>
         </div>
         {% endif %}
-        <div class="date-group" data-order-id="{{ group.id }}" data-locked="{{ '1' if group.is_locked else '0' }}">
+        <div class="date-group{% if sp.needs_posting %} post-required{% endif %}" data-order-id="{{ group.id }}" data-locked="{{ '1' if group.is_locked else '0' }}">
             <div class="group-header" data-order-id="{{ group.id }}" data-locked="{{ 1 if group.is_locked else 0 }}">
                 <span class="group-date">📅 {{ group.date }}</span>
                 <span class="group-customer">{{ group.customer }}</span>
                 <span class="group-num" style="font-size:0.75rem; color:#636e72; background:#f1f3f5; padding:0.15rem 0.5rem; border-radius:10px;">第{{ group.order_num }}单</span>
                 {% if group.doc_number %}<span id="docNumber{{ group.id }}" style="font-size:0.75rem; color:#0984e3; background:#e8f4fd; padding:0.15rem 0.5rem; border-radius:10px; margin-left:0.25rem;">{{ group.doc_number }}</span>{% endif %}
                 {# 2026-11-21 阶段 9:出货扣减状态徽章(服务端渲染,口径同 /stock-status) #}
-                {% set sp = group.stock_post or {} %}
                 <span class="stock-badge-area" data-order-id="{{ group.id }}">
+                    {% if sp.needs_posting %}<span class="stock-badge badge-required" title="该单创建于强制过账生效日后,必须全部明细入账">⛔ 待过账</span>{% endif %}
                     {% if sp.is_reversed %}
                         <span class="stock-badge badge-rev" title="已红字冲销,余额回到扣减前">↩ 已冲销</span>
                     {% elif sp.posted %}
@@ -1132,6 +1137,14 @@ document.getElementById('voiceInputBtn').addEventListener('click', function () {
                             style="background:#6c5ce7; color:#fff;{% if not sp.can_reverse %}display:none;{% endif %}"
                             title="红字冲销:写入反向流水,余额回到扣减前"
                             onclick="openStockReverseModal({{ group.id }})">↩ 冲销</button>
+                    {# 2026-11-24:仅已冲销单显示「复制为新单」—— 冲销后原单不能再扣减,
+                       一键克隆成新单(新明细ID)即可改完再过账,原单审计链不动。 #}
+                    {% if sp.is_reversed %}
+                    <button type="button" class="btn btn-sm stock-duplicate-btn"
+                            style="background:#0984e3; color:#fff;"
+                            title="已冲销单不能重新扣减;复制成新单后改明细再过账"
+                            onclick="openDuplicateModal({{ group.id }}, '{{ group.date }}', '{{ group.customer|e }}')">⧉ 复制为新单</button>
+                    {% endif %}
                 </span>
                 <span class="lock-hide smart-add-btn btn btn-sm" style="background:#ffeaa7; color:#2d3436;" data-pk="{{ group.id }}" data-date="{{ group.date }}" data-customer="{{ group.customer }}">🧠 智能添加</span>
                 <button type="button" class="btn btn-sm note-btn lock-hide" style="background:#a29bfe; color:#fff;{% if group.order_note %} box-shadow: 0 0 0 2px #6c5ce7;{% endif %}" data-pk="{{ group.id }}" data-note="{{ group.order_note|e }}" title="{% if group.order_note %}修改备注{% else %}添加备注{% endif %}">📝 备注</button>
@@ -1184,6 +1197,9 @@ document.getElementById('voiceInputBtn').addEventListener('click', function () {
                 </thead>
                 <tbody>
                 {% for item in group.records %}
+                {# 2026-11-24:商品编号悬浮提示 = product 表 aux_unit 原文,
+                   不换算、不展示 YPP 算出来的支数/件数；没填也要明确写出。 #}
+                {% set _code_tip = ('辅单位：' ~ item.product_aux_unit) if item.product_aux_unit else '该商品未填辅单位' %}
                 <tr class="{% if item.qty_invalid %}row-out-of-stock{% elif item.mismatch == 'warn' or item.piece_mismatch == 'warn' %}row-warn{% elif item.mismatch == 'info' or item.piece_mismatch == 'info' %}row-info{% endif %}{% if '环保' in item.product_name %} row-eco{% endif %}"
                     data-record-id="{{ item.id }}"
                     {# 2026-10-08: 商品分类语义统一到 is_no_ai_match(拷贝纸/日本纸/快巴纸/腊光纸 0105-0108)。
@@ -1195,7 +1211,7 @@ document.getElementById('voiceInputBtn').addEventListener('click', function () {
                     data-verified-warnings="{{ item.verified_warnings or '{}' }}">
                     <td style="text-align:center; color:#868e96; font-size:0.85rem;">{% if item.qty_invalid %}<span class="stock-icon" title="数量异常">❌</span>{% elif item.mismatch == 'warn' or item.piece_mismatch == 'warn' %}❌ {% elif item.mismatch == 'info' or item.piece_mismatch == 'info' %}💡 {% endif %}{{ loop.index }}</td>
                     <td class="eco-col">{% if '环保' in item.product_name %}<span class="eco-icon" title="环保产品">🌿</span>{% endif %}{% if '杂胶' in item.product_name and '加面' in item.specification %}<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" class="jia-mian-icon" title="加面工艺"><defs><pattern id="jm-mesh-{{ loop.index }}" width="2" height="2" patternUnits="userSpaceOnUse"><path d="M 2 0 L 0 0 0 2" fill="none" stroke="currentColor" stroke-width="0.5"/></pattern></defs><rect width="16" height="16" fill="url(#jm-mesh-{{ loop.index }})"/><line x1="0" y1="8" x2="16" y2="8" stroke="currentColor" stroke-width="1"/></svg>{% endif %}</td>
-                    <td class="product-code-cell">{% if item.product_code %}<span class="product-code-badge">{{ item.product_code }}</span>{% else %}<span class="product-code-missing" title="商品档案中未找到匹配的编号">未匹配</span>{% endif %}</td>
+                    <td class="product-code-cell">{% if item.product_code %}<span class="product-code-badge" title="{{ _code_tip|e }}">{{ item.product_code }}</span>{% else %}<span class="product-code-missing" title="商品档案中未找到匹配的编号">未匹配</span>{% endif %}</td>
                     <td class="product-name-cell" style="font-size:0.9rem;" data-record-id-cell="{{ item.id }}">{{ item.product_name }}</td>
                     <td class="spec-cell" style="color:#636e72; font-size:0.9rem;">{{ item.specification }}</td>
                     <td class="qty-cell"><span class="qty-badge">{{ item.quantity }}</span></td>
@@ -1438,6 +1454,32 @@ document.getElementById('voiceInputBtn').addEventListener('click', function () {
     </div>
 </div>
 
+<!-- 复制已冲销单为新单弹框（2026-11-24） -->
+<div class="note-modal" id="duplicateModal">
+    <div class="note-dialog">
+        <h3>⧉ 复制为新单</h3>
+        <p id="duplicateOrderInfo" class="order-info"></p>
+        <div style="margin-bottom:0.6rem;">
+            <label style="display:block; font-size:0.85rem; color:#636e72; margin-bottom:0.25rem; font-weight:600;">新单日期</label>
+            <input type="date" id="duplicateDateInput" style="width:100%; padding:0.5rem; border:1px solid #dfe6e9; border-radius:6px; font-size:0.9rem; box-sizing:border-box;">
+        </div>
+        <div style="margin-bottom:0.6rem;">
+            <label style="display:block; font-size:0.85rem; color:#636e72; margin-bottom:0.25rem; font-weight:600;">新单客户</label>
+            <input type="text" id="duplicateCustomerInput" placeholder="客户名称" style="width:100%; padding:0.5rem; border:1px solid #dfe6e9; border-radius:6px; font-size:0.9rem; box-sizing:border-box;">
+        </div>
+        <div style="background:#f1f8ff; border-left:3px solid #0984e3; padding:0.6rem 0.75rem; border-radius:4px; font-size:0.82rem; color:#2d3436; line-height:1.7; margin-bottom:0.4rem;">
+            <div style="font-weight:600; margin-bottom:0.2rem;">复制范围</div>
+            <div>✓ 日期 · 客户 · 仓库 · 备注 · 全部明细行（品名/规格/数量/单位/备注）</div>
+            <div>✗ 不复制：图片 · 核查状态 · AI 匹配结果 · 锁定状态</div>
+            <div style="color:#0984e3; margin-top:0.3rem;">新单为「未锁定」，生成全新单据号；原单流水与审计链完全不变。</div>
+        </div>
+        <div class="actions">
+            <button type="button" class="btn" onclick="closeDuplicateModal()" style="background:#868e96;color:#fff;">取消</button>
+            <button type="button" class="btn" id="duplicateConfirmBtn" onclick="confirmDuplicate()" style="background:#0984e3;color:#fff;">创建并跳转</button>
+        </div>
+    </div>
+</div>
+
 {% with smart_add_api="/api/v1/shipping-orders" %}{% include "_smart_add_modal.html" %}{% endwith %}
 {% with image_api="/api/v1/shipping-orders" %}{% include "_image_upload_modal.html" %}{% endwith %}
 
@@ -1468,10 +1510,23 @@ window.STOCK_BIZ = {
     // 2026-11-14:商品编号列 —— 未匹配显示红色「未匹配」(入库页是「—」,差异只在本页)。
     // 共享弹窗 buildShippingRecordRow 通过 window.productCodeMissingHtml 取未匹配占位,
     // 未定义该钩子的页面(入库)自动回退「—」,装柜页无编号列。
-    function productCodeInnerHtml(code) {
-        return code ? '<span class="product-code-badge">' + escHtml(code) + '</span>'
-                    : '<span class="product-code-missing" title="商品档案中未找到匹配的编号">未匹配</span>';
+    // 2026-11-24:商品编号悬浮提示 = product 表 aux_unit 原文,
+    // 不换算、不展示 YPP 算出来的支数/件数(那是「辅助单位提示」列的事)。
+    function productUnitTipText(auxUnit) {
+        return auxUnit ? ('辅单位：' + auxUnit) : '该商品未填辅单位';
     }
+    function productCodeInnerHtml(code, auxUnit) {
+        if (!code) {
+            return '<span class="product-code-missing" title="商品档案中未找到匹配的编号">未匹配</span>';
+        }
+        return '<span class="product-code-badge" title="'
+             + escHtml(productUnitTipText(auxUnit)) + '">'
+             + escHtml(code) + '</span>';
+    }
+    // 共享弹窗新增行走这个钩子;入库页未定义时仍用原来的裸徽章。
+    window.productCodeBadgeHtml = function(code, auxUnit) {
+        return productCodeInnerHtml(code, auxUnit);
+    };
     window.productCodeMissingHtml = function() {
         return productCodeInnerHtml('');
     };
@@ -1759,10 +1814,10 @@ window.STOCK_BIZ = {
     var today = new Date().toISOString().split('T')[0];
     document.getElementById('date').value = today;
 
-    // 页内轻提示 —— 统一走共享弹框模板里的 _spToast(出货/装柜/入库三页同一个实现)
-    // ⚠️ 本函数**只做兜底**:共享弹框没被 include 时退回 console,绝不退回原生 alert()
+    // 页内轻提示 —— 统一走全局 pageToast()(static/js/common.js),全站只有这一份实现
+    // ⚠️ 本函数**只做兜底**:common.js 没加载时退回 console,绝不退回原生 alert()
     function _pageToast(msg, isErr) {
-        if (typeof _spToast === 'function') { _spToast(msg, isErr); return; }
+        if (typeof pageToast === 'function') { pageToast(msg, isErr ? 'error' : 'info'); return; }
         if (window.console) console.error('[page-toast]', msg);
     }
 
@@ -1865,8 +1920,8 @@ window.STOCK_BIZ = {
         var noteText = document.getElementById('noteTextarea').value.trim();
         var customerText = document.getElementById('noteCustomerInput').value.trim();
         var dateText = document.getElementById('noteDateInput').value.trim();
-        if (!customerText) { alert('客户名称不能为空'); return; }
-        if (!dateText) { alert('出货日期不能为空'); return; }
+        if (!customerText) { pageToast('客户名称不能为空', 'warn'); return; }
+        if (!dateText) { pageToast('出货日期不能为空', 'warn'); return; }
 
         var payload = {order_note: noteText, customer: customerText, date: dateText};
 
@@ -1891,10 +1946,10 @@ window.STOCK_BIZ = {
                 }
                 closeNoteModal();
             } else {
-                alert('保存失败：' + (data.error || '未知错误'));
+                pageToast('保存失败：' + (data.error || '未知错误'), 'error');
             }
         })
-        .catch(function(err) { alert('请求失败：' + err); });
+        .catch(function(err) { pageToast('请求失败：' + err, 'error'); });
     }
 
     // 局部更新客户名称（订单头部）
@@ -2037,7 +2092,7 @@ window.STOCK_BIZ = {
                     btn.disabled = false;
                     btn.textContent = _oldText;
                     if (!data.success) {
-                        alert('AI 匹配失败：' + (data.error || '未知错误'));
+                        pageToast('AI 匹配失败：' + (data.error || '未知错误'), 'error');
                         return;
                     }
                     // 逐行更新徽章
@@ -2046,12 +2101,12 @@ window.STOCK_BIZ = {
                             setRowMatchBadge(r.record_id, r.match_status);
                         }
                     });
-                    alert(data.summary || ('已核对 ' + (data.results || []).length + ' 行'));
+                    pageToast(data.summary || ('已核对 ' + (data.results || []).length + ' 行'), 'success');
                 })
                 .catch(function(err) {
                     btn.disabled = false;
                     btn.textContent = _oldText;
-                    alert('请求失败：' + err);
+                    pageToast('请求失败：' + err, 'error');
                 });
         });
     });
@@ -2059,7 +2114,7 @@ window.STOCK_BIZ = {
     // 删除订单按钮（事件监听器方式）
     document.querySelectorAll('.delete-order-btn').forEach(function(btn) {
         btn.addEventListener('click', function() {
-            if (this.disabled) { alert('有明细或图片的订单不可删除！'); return; }
+            if (this.disabled) { pageToast('有明细或图片的订单不可删除！', 'warn'); return; }
             var pk = this.getAttribute('data-pk');
             confirmDialog('确定要删除整个订单吗？', function() {
                 showLoading('删除中...');
@@ -2070,9 +2125,9 @@ window.STOCK_BIZ = {
                         window.location.href = '/shipping-records';
                     } else {
                         hideLoading();
-                        alert('删除失败：' + (data.error || ''));
+                        pageToast('删除失败：' + (data.error || ''), 'error');
                     }
-                }).catch(function(err) { hideLoading(); alert('请求失败：' + err); });
+                }).catch(function(err) { hideLoading(); pageToast('请求失败：' + err, 'error'); });
             });
         });
     });
@@ -2095,9 +2150,9 @@ window.STOCK_BIZ = {
                             refreshRemarkSummary(dg);
                         }
                     } else {
-                        alert('删除失败：' + (data.error || ''));
+                        pageToast('删除失败：' + (data.error || ''), 'error');
                     }
-                }).catch(function(err) { hideLoading(); alert('请求失败：' + err); });
+                }).catch(function(err) { hideLoading(); pageToast('请求失败：' + err, 'error'); });
             });
         });
     });
@@ -2204,6 +2259,7 @@ function bindEditDeleteButtons() {
                         var bad = isInvalidQty(r.quantity);
                         // 保留原序号数字，替换图标前缀
                         var rowNum = (tds[0].textContent || '').replace(/^[\s\S]*?(?=\d)/, '');
+                        var newUnitHint = getUnitHint(r.product_name, r.specification || '', r.quantity, r.unit, r.remark);
                         var newPieceHint = getPieceHint(r.product_name, r.specification || '');
                         var newPieceMismatch = checkPieceMismatch(r.remark || '', r.quantity, r.product_name, r.specification || '');
                         var combinedMismatch = '';
@@ -2214,7 +2270,7 @@ function bindEditDeleteButtons() {
                         var _oldBadgeHtml = tr.dataset.matchBadgeHtml || '';
                         // 2026-11-14:改品名/规格后按服务端回传值刷新编号列(未匹配转红色)
                         var codeTd = tr.querySelector('.product-code-cell');
-                        if (codeTd) codeTd.innerHTML = productCodeInnerHtml(r.product_code);
+                        if (codeTd) codeTd.innerHTML = productCodeInnerHtml(r.product_code, r.product_aux_unit);
                         if (nameTd) {
                             nameTd.textContent = r.product_name;
                             if (_oldBadgeHtml) nameTd.insertAdjacentHTML('afterbegin', _oldBadgeHtml);
@@ -2223,7 +2279,7 @@ function bindEditDeleteButtons() {
                         if (qtyTd) qtyTd.innerHTML = '<span class="qty-badge">' + escHtml(r.quantity) + '</span>';
                         if (unitTd) unitTd.innerHTML = '<span class="unit-badge">' + escHtml(r.unit) + '</span>';
                         if (remarkTd) remarkTd.textContent = r.remark || '—';
-                        var hint = getUnitHint(r.product_name, r.specification || '', r.quantity, r.unit, r.remark) || '—';
+                        var hint = newUnitHint || '—';
                         if (unitHintTd) unitHintTd.innerHTML = escHtml(hint) + (newPieceHint ? '<br><span style="color:#0984e3;">' + escHtml(newPieceHint) + '</span>' : '');
                         if (newMismatch === 'warn' || newPieceMismatch === 'warn') { applyMismatchClass(tr, 'warn'); }
                         else if (newMismatch === 'info' || newPieceMismatch === 'info') { applyMismatchClass(tr, 'info'); }
@@ -2249,17 +2305,17 @@ function bindEditDeleteButtons() {
                     } else {
                         if (result.error_code === 'WEIGHT_UNIT_INVALID') {
                             var au = (result.allowed_units || []).join(' / ');
-                            alert('⚖ 单位越界:' + (result.error || '')
+                            pageToast('单位越界:' + (result.error || '')
                                 + '\n\n仅允许单位:' + au
-                                + '\n\n该商品绑定了重量类别,如需修改请到\n/manage/weight-categories');
+                                + '\n\n该商品绑定了重量类别,如需修改请到\n/manage/weight-categories', 'error');
                             // 视觉反馈:给该行加红边
                             tr.setAttribute('data-wc-invalid', '1');
                             tr.style.backgroundColor = '#fef2f2';
                         } else {
-                            alert('保存失败：' + (result.error || ''));
+                            pageToast('保存失败：' + (result.error || ''), 'error');
                         }
                     }
-                }).catch(function(err) { hideBtnLoading(btn); alert('请求失败：' + err); });
+                }).catch(function(err) { hideBtnLoading(btn); pageToast('请求失败：' + err, 'error'); });
             } else {
                 // 保存现有徽章 HTML 到 tr.dataset,编辑保存后能恢复
                 var _badgeEl = nameTd ? nameTd.querySelector('.match-badge') : null;
@@ -2321,8 +2377,8 @@ function bindEditDeleteButtons() {
                             // dataRow 已移除,validateAllRows 结果变了,刷新 nav 指示器
                             if (typeof updateNavIndicator === 'function') updateNavIndicator();
                         }, 300);
-                    } else { alert('删除失败：' + (data.error || '')); }
-                }).catch(function(err) { hideLoading(); alert('请求失败：' + err); });
+                    } else { pageToast('删除失败：' + (data.error || ''), 'error'); }
+                }).catch(function(err) { hideLoading(); pageToast('请求失败：' + err, 'error'); });
             });
         });
     });
@@ -2348,7 +2404,7 @@ function bindMoveButtons() {
                         var prev = tr.previousElementSibling;
                         if (prev) tr.parentNode.insertBefore(tr, prev);
                     } else {
-                        alert(data.error || '操作失败');
+                        pageToast(data.error || '操作失败', 'error');
                     }
                 });
         });
@@ -2370,7 +2426,7 @@ function bindMoveButtons() {
                         var nxt = tr.nextElementSibling;
                         if (nxt) tr.parentNode.insertBefore(nxt, tr);
                     } else {
-                        alert(data.error || '操作失败');
+                        pageToast(data.error || '操作失败', 'error');
                     }
                 });
         });
@@ -2383,7 +2439,7 @@ if (createOrderForm) {
         e.preventDefault();
         var date = document.getElementById('date').value;
         var customer = document.getElementById('customer').value;
-        if (!date || !customer) { alert('请填写日期和客户'); return; }
+        if (!date || !customer) { pageToast('请填写日期和客户', 'warn'); return; }
         fetch('/api/v1/shipping-orders', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
@@ -2395,11 +2451,70 @@ if (createOrderForm) {
                 // 刷新页面，默认显示最近3天（包含今日新建订单）
                 window.location.href = '/shipping-records';
             } else {
-                alert('创建失败：' + (data.error || '未知错误'));
+                pageToast('创建失败：' + (data.error || '未知错误'), 'error');
             }
-        }).catch(function(err) { alert('请求失败：' + err); });
+        }).catch(function(err) { pageToast('请求失败：' + err, 'error'); });
     });
 }
+
+// ── 复制已冲销单为新单（2026-11-24）───────────────────────────────
+var _duplicateCtx = {orderId: null};
+function openDuplicateModal(orderId, date, customer) {
+    _duplicateCtx.orderId = parseInt(orderId, 10);
+    document.getElementById('duplicateOrderInfo').textContent =
+        '原单 #' + _duplicateCtx.orderId + ' · ' + (date || '') + ' · ' + (customer || '');
+    document.getElementById('duplicateDateInput').value = date || '';
+    document.getElementById('duplicateCustomerInput').value = customer || '';
+    document.getElementById('duplicateModal').classList.add('show');
+}
+function closeDuplicateModal() {
+    document.getElementById('duplicateModal').classList.remove('show');
+}
+function confirmDuplicate() {
+    var orderId = _duplicateCtx.orderId;
+    if (!orderId) return;
+    var date = document.getElementById('duplicateDateInput').value.trim();
+    var customer = document.getElementById('duplicateCustomerInput').value.trim();
+    if (!date || !customer) { pageToast('新单日期和客户不能为空', 'warn'); return; }
+    var btn = document.getElementById('duplicateConfirmBtn');
+    showBtnLoading(btn, '创建中...');
+    fetch('/api/v1/shipping-orders/' + orderId + '/duplicate', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({date: date, customer: customer})
+    })
+    .then(function(r) { return r.json().then(function(d) { return {ok: r.ok, d: d}; }); })
+    .then(function(res) {
+        hideBtnLoading(btn);
+        if (!res.ok || !res.d.success) {
+            pageToast('复制失败：' + (res.d.error || '未知错误'), 'error');
+            return;
+        }
+        closeDuplicateModal();
+        var nid = res.d.order.id;
+        // 跳到新单日期区间 + 滚动定位到新单（date-group 带 data-order-id）
+        var target = '/shipping-records?start_date=' + date + '&end_date=' + date + '#order-' + nid;
+        window.location.href = target;
+    })
+    .catch(function(err) {
+        hideBtnLoading(btn);
+        pageToast('请求失败：' + err, 'error');
+    });
+}
+// 页面加载后：URL hash 指向新单时滚动定位 + 高亮 2 秒
+(function() {
+    var m = /^#order-(\d+)$/.exec(window.location.hash || '');
+    if (!m) return;
+    var oid = m[1];
+    setTimeout(function() {
+        var el = document.querySelector('.date-group[data-order-id="' + oid + '"]');
+        if (!el) return;
+        el.scrollIntoView({behavior: 'smooth', block: 'center'});
+        el.style.transition = 'box-shadow 0.3s';
+        el.style.boxShadow = '0 0 0 3px #0984e3';
+        setTimeout(function() { el.style.boxShadow = ''; }, 2200);
+    }, 300);
+})();
 
 // 初始化绑定
 bindEditDeleteButtons();
@@ -2599,12 +2714,12 @@ if (typeof bindReOcrButtons === 'function') bindReOcrButtons();
         if (!input) return;
         var raw = (input.value || '').trim();
         if (raw === '') {
-            alert('请填当日纸面单据总数(没有单据就填 0)');
+            pageToast('请填当日纸面单据总数(没有单据就填 0)', 'warn');
             return;
         }
         var val = parseInt(raw, 10);
         if (isNaN(val) || val < 0) {
-            alert('手填单数必须是非负整数');
+            pageToast('手填单数必须是非负整数', 'warn');
             return;
         }
         if (typeof showBtnLoading === 'function') showBtnLoading(btn, '保存中');
@@ -2619,20 +2734,21 @@ if (typeof bindReOcrButtons === 'function') bindReOcrButtons();
         }).then(function (res) {
             if (typeof hideBtnLoading === 'function') hideBtnLoading(btn);
             if (!res.ok || !res.body.success) {
-                alert('保存失败:' + ((res.body && res.body.error) || '未知错误'));
+                pageToast('保存失败:' + ((res.body && res.body.error) || '未知错误'), 'error');
                 return;
             }
             renderEodDay(res.body.day);
         }).catch(function (err) {
             if (typeof hideBtnLoading === 'function') hideBtnLoading(btn);
-            alert('请求失败:' + err.message);
+            pageToast('请求失败:' + err.message, 'error');
         });
     }
 
     // 清除某天的手填值 → 恢复「未盘点」
     function clearEod(btn) {
         var dateStr = btn.getAttribute('data-eod-clear');
-        if (!confirm('清除 ' + dateStr + ' 的手填单数?\n清除后该天恢复「未盘点」。')) return;
+        // ⚠️ 页内二次确认(替代原生 confirm)——原生弹框会阻塞渲染线程
+        confirmDialog('清除 ' + dateStr + ' 的手填单数?\n清除后该天恢复「未盘点」。', function () {
         if (typeof showBtnLoading === 'function') showBtnLoading(btn, '清除中');
         fetch(API + '/' + encodeURIComponent(dateStr), {method: 'DELETE'})
             .then(function (r) {
@@ -2640,14 +2756,15 @@ if (typeof bindReOcrButtons === 'function') bindReOcrButtons();
             }).then(function (res) {
                 if (typeof hideBtnLoading === 'function') hideBtnLoading(btn);
                 if (!res.ok || !res.body.success) {
-                    alert('清除失败:' + ((res.body && res.body.error) || '未知错误'));
+                    pageToast('清除失败:' + ((res.body && res.body.error) || '未知错误'), 'error');
                     return;
                 }
                 renderEodDay(res.body.day);
             }).catch(function (err) {
                 if (typeof hideBtnLoading === 'function') hideBtnLoading(btn);
-                alert('请求失败:' + err.message);
+                pageToast('请求失败:' + err.message, 'error');
             });
+        }, { danger: true, title: '清除手填单数' });
     }
 
     // 事件代理:输入框回车即保存

@@ -131,9 +131,14 @@ function buildShippingRecordRow(rec, tbody) {
     if (_tbl && _tbl.querySelector('thead th.product-code-col')) {
         var _missing = (typeof window.productCodeMissingHtml === 'function')
             ? window.productCodeMissingHtml() : '—';
-        _codeTd = '<td class="product-code-cell">'
-            + (rec.product_code ? '<span class="product-code-badge">'+escHtml(rec.product_code)+'</span>' : _missing)
-            + '</td>';
+        // 2026-11-24:出货页提供 productCodeBadgeHtml 钩子,把辅助单位提示挂到编号悬浮提示;
+        // 入库页未定义钩子时保持原来的裸徽章。
+        var _badge = rec.product_code
+            ? ((typeof window.productCodeBadgeHtml === 'function')
+                ? window.productCodeBadgeHtml(rec.product_code, rec.product_aux_unit)
+                : '<span class="product-code-badge">'+escHtml(rec.product_code)+'</span>')
+            : _missing;
+        _codeTd = '<td class="product-code-cell">' + _badge + '</td>';
     }
     tr.innerHTML =
         // 1. 序号(可能带 ❌/💡/❌ 前缀图标)
@@ -222,8 +227,8 @@ function doBatchAdd(items, imgData) {
                     notifyImportValidation(data.validation);
                 }
             }
-        } else { alert('添加失败：' + (data.error || '未知错误')); }
-    }).catch(function(err){ alert('请求失败：'+err); });
+        } else { pageToast('添加失败：' + (data.error || '未知错误'), 'error'); }
+    }).catch(function(err){ pageToast('请求失败：'+err, 'error'); });
 }
 
 // ── 导入校验汇总提示(2026-10-09,概述 §f)──────────────────────────
@@ -328,17 +333,20 @@ window.closeOcrVerify = function() {
 window.copyOcrRaw = function() {
     var text = document.getElementById('ocrRawContent').textContent;
     if (!text || text.indexOf('(暂无') === 0) {
-        alert('暂无可复制的 OCR 原文,请先在「📷 AI 图片识别」跑一次识别');
+        pageToast('暂无可复制的 OCR 原文,请先在「📷 AI 图片识别」跑一次识别', 'warn');
         return;
     }
     if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(function() {
-            alert('✅ OCR 原文已复制到剪贴板');
+            pageToast('OCR 原文已复制到剪贴板', 'success');
         }, function() {
-            prompt('OCR 原文(手动复制):', text);
+            // ⚠️ 页内只读文本框(替代原生 prompt)——原生弹框会阻塞渲染线程
+            if (typeof showCopyFallback === 'function') { showCopyFallback(text, 'OCR 原文(手动复制)'); }
+            else { pageToast('复制失败,请手动选择 OCR 原文复制', 'warn'); }
         });
     } else {
-        prompt('OCR 原文(手动复制):', text);
+        if (typeof showCopyFallback === 'function') { showCopyFallback(text, 'OCR 原文(手动复制)'); }
+        else { pageToast('浏览器不支持自动复制,请手动选择 OCR 原文复制', 'warn'); }
     }
 };
 window.confirmOcrVerify = function() {
@@ -396,8 +404,8 @@ function resetAiState() {
 function handleAiFileSelect(input) {
     var file = input.files[0];
     if (!file) return;
-    if (!file.type.startsWith('image/')) { alert('请选择图片文件！'); return; }
-    if (file.size > 10*1024*1024) { alert('图片大小不能超过 10MB！'); return; }
+    if (!file.type.startsWith('image/')) { pageToast('请选择图片文件！', 'warn'); return; }
+    if (file.size > 10*1024*1024) { pageToast('图片大小不能超过 10MB！', 'warn'); return; }
     _smartAiImageFile = file;
     var reader = new FileReader();
     reader.onload = function(e) {
@@ -537,7 +545,7 @@ function _toggleRecordVerified(recordId, dataRow, verified) {
         body: JSON.stringify({verified: verified ? 1 : 0})
     }).then(function(res) { return res.json(); }).then(function(data) {
         if (!data.success) {
-            alert((verified ? '标记失败：' : '取消核查失败：') + (data.error || '未知错误'));
+            pageToast((verified ? '标记失败：' : '取消核查失败：') + (data.error || '未知错误'), 'error');
             return;
         }
         dataRow.setAttribute('data-verified', verified ? '1' : '0');
@@ -553,7 +561,7 @@ function _toggleRecordVerified(recordId, dataRow, verified) {
             record_id: recordId,
             verified_warnings: verified ? readRowVerifiedWarnings(dataRow) : {}
         });
-    }).catch(function(err) { alert('请求失败：' + err); });
+    }).catch(function(err) { pageToast('请求失败：' + err, 'error'); });
 }
 window.markRecordVerified = function(recordId, dataRow) {
     _toggleRecordVerified(recordId, dataRow, true);
@@ -598,7 +606,7 @@ function bindRowWarningClickHandler() {
 bindRowWarningClickHandler();
 
 function submitAiRecognize() {
-    if (!_smartAiImageFile) { alert('请先选择图片'); return; }
+    if (!_smartAiImageFile) { pageToast('请先选择图片', 'warn'); return; }
     document.getElementById('aiLoading').classList.add('show');
     document.getElementById('aiResultArea').classList.remove('show');
     document.getElementById('aiAddBtn').disabled = true;
@@ -628,22 +636,24 @@ function submitAiRecognize() {
                 document.getElementById('aiResultArea').classList.add('show');
                 document.getElementById('aiAddBtn').disabled = false;
             }
-            alert('AI 未能从图片中识别到商品信息，请尝试其他图片或手动输入。');
+            pageToast('AI 未能从图片中识别到商品信息，请尝试其他图片或手动输入。', 'warn');
         } else if (data.same_warehouse) {
             // 【2026-10-21】同仓库流转拦截:出货订单默认芙蓉仓 → 田心仓,
             // 单据两个仓库相同说明没有真实货物位移,禁止凭空记一笔出货。
-            // 用醒目红框而非普通 alert,避免被一路"确定"点过去忽略掉。
+            // 用醒目红色确认框而非普通 toast,避免被一路"确定"点过去忽略掉。
             document.getElementById('aiAddBtn').disabled = false;
             var whMsg = '🚫 出货订单禁止同仓库流转\n\n'
                 + '发货仓库：' + (data.from_warehouse || '?') + '\n'
                 + '收货仓库：' + (data.to_warehouse || '?') + '\n\n'
                 + (data.hint || '出货订单默认是芙蓉仓 → 田心仓,同仓库不允许。');
-            if (confirm(whMsg)) { /* 用户已读;不改任何状态,留在当前弹框 */ }
+            // ⚠️ 页内告知框(替代原生 confirm)——原生弹框会阻塞渲染线程
+            confirmDialog(whMsg, function () { /* 用户已读;不改任何状态,留在当前弹框 */ },
+                         { title: '禁止同仓库流转', okText: '知道了', hideCancel: true, danger: true });
         } else {
             var m = data.hint ? data.error + '\n\n💡 ' + data.hint : (data.error || '未知错误');
-            alert('识别失败：' + m);
+            pageToast('识别失败：' + m, 'error');
         }
-    }).catch(function(err) { document.getElementById('aiLoading').classList.remove('show'); alert('请求失败：' + err); });
+    }).catch(function(err) { document.getElementById('aiLoading').classList.remove('show'); pageToast('请求失败：' + err, 'error'); });
 }
 
 // ── 码基产品归一化 ──────────────────────────────────────────────
@@ -844,7 +854,7 @@ function addRowWarning(targetTr, item) {
                         body: JSON.stringify({verified: 1})
                     }).then(function(r) { return r.json(); }).then(function(data) {
                         btn.disabled = false;
-                        if (!data.success) { alert('操作失败：' + (data.error || '')); return; }
+                        if (!data.success) { pageToast('操作失败：' + (data.error || ''), 'error'); return; }
                         targetTr.setAttribute('data-verified', '1');
                         targetTr.dataset.verifiedWarnings = '{}';
                         // addRowWarning 看到 verified=1 会走"全部已核查"分支:加绿底 toggle,清警告行
@@ -855,7 +865,7 @@ function addRowWarning(targetTr, item) {
                             record_id: recordId,
                             verified_warnings: {}
                         });
-                    }).catch(function(err) { btn.disabled = false; alert('请求失败：' + err); });
+                    }).catch(function(err) { btn.disabled = false; pageToast('请求失败：' + err, 'error'); });
                     return;
                 }
                 // ── 多条警告:走 per-rule 切换路径 ──
@@ -865,7 +875,7 @@ function addRowWarning(targetTr, item) {
                     body: JSON.stringify({rule_id: ruleId, verified: verified})
                 }).then(function(r) { return r.json(); }).then(function(data) {
                     btn.disabled = false;
-                    if (!data.success) { alert('操作失败：' + (data.error || '')); return; }
+                    if (!data.success) { pageToast('操作失败：' + (data.error || ''), 'error'); return; }
                     // 把最新 verified_warnings 写回 tr.dataset,下次 addRowWarning 用得到
                     targetTr.dataset.verifiedWarnings = JSON.stringify(data.verified_warnings || {});
                     // 重新渲染本行的警告区(把刚点的项移到正确分组)
@@ -878,7 +888,7 @@ function addRowWarning(targetTr, item) {
                         record_id: recordId,
                         verified_warnings: data.verified_warnings || {}
                     });
-                }).catch(function(err) { btn.disabled = false; alert('请求失败：' + err); });
+                }).catch(function(err) { btn.disabled = false; pageToast('请求失败：' + err, 'error'); });
             });
         });
     }
@@ -1162,7 +1172,7 @@ function insertAiImage(imgData, dateGroup) {
 }
 
 window.submitAiResults = function() {
-    if (_smartFillOrderPk === null) { alert('缺少订单信息'); return; }
+    if (_smartFillOrderPk === null) { pageToast('缺少订单信息', 'error'); return; }
     var rows = document.querySelectorAll('#aiResultBody tr'), items = [], i, row, pn, sp, qt, un, rm;
     for (i = 0; i < rows.length; i++) {
         row = rows[i];
@@ -1176,9 +1186,9 @@ window.submitAiResults = function() {
         rm = row.querySelector('[data-field="remark"]').value.trim();
         if (pn && qt) items.push({product_name:pn, specification:sp, quantity:qt, unit:un, remark:rm});
     }
-    if (items.length === 0) { alert('没有有效的数据可添加'); return; }
+    if (items.length === 0) { pageToast('没有有效的数据可添加', 'error'); return; }
 
-    // ── 校验规则二次确认:汇总所有 warning 弹一次性 confirm ──
+    // ── 校验规则二次确认:汇总所有 warning 弹一次性页内确认框 ──
     var warnItems = collectRowWarnings();
     if (warnItems.length > 0) {
         // 同时统计"含警告的行数"和"警告条数",避免用户把 "N 项需核查" 误读成"N 个商品行"
@@ -1197,18 +1207,24 @@ window.submitAiResults = function() {
             lines.push('• ' + label + (w.warnings.length > 1 ? ' (共 ' + w.warnings.length + ' 项)' : '') + ':');
             w.warnings.forEach(function(msg){ lines.push('    - ' + msg); });
         });
-        lines.push('');
-        lines.push('(点"取消"返回修改,点"确定"继续添加)');
-        if (!confirm(lines.join('\n'))) return;
+        // ⚠️ 页内二次确认(替代原生 confirm)——原生弹框会阻塞渲染线程
+        confirmDialog(lines.join('\n'), function () { doSmartAdd(items); },
+                     { title: '以下商品需核查', okText: '仍然添加', cancelText: '返回修改' });
+        return;
     }
 
+    doSmartAdd(items);
+};
+
+// 真正落库的动作(被上面二次确认框调用)
+function doSmartAdd(items) {
     if (_smartAiImageFile) {
         if (typeof showLoading === 'function') showLoading('上传图片中...');
         var fd = new FormData(); fd.append('image', _smartAiImageFile); fd.append('source', 'ai');
         fetch(_smartAddApi + '/' + _smartFillOrderPk + '/images', { method:'POST', body:fd })
         .then(function(r){return r.json();}).then(function(d){doBatchAdd(items, d);}).catch(function(){doBatchAdd(items, null);});
     } else { doBatchAdd(items, null); }
-};
+}
 
 function updateOrderDocNumber() {
     if (!_smartDocNumber) return;
@@ -1270,14 +1286,14 @@ window.confirmAiTextSubmit = function() {
     if (typeof window.submitAiResults === 'function') {
         window.submitAiResults();
     } else {
-        alert('submitAiResults 函数未定义');
+        pageToast('submitAiResults 函数未定义', 'error');
     }
 };
 window.submitAiText = function() {
     var textEl = document.getElementById('aiTextInput');
     var text = textEl ? textEl.value.trim() : '';
-    if (!text) { alert('请输入要解析的商品描述'); return; }
-    if (_smartFillOrderPk === null) { alert('缺少订单信息'); return; }
+    if (!text) { pageToast('请输入要解析的商品描述', 'warn'); return; }
+    if (_smartFillOrderPk === null) { pageToast('缺少订单信息', 'error'); return; }
     var btn = document.getElementById('aiTextParseBtn');
     var loading = document.getElementById('aiTextLoading');
     btn.disabled = true;
@@ -1318,7 +1334,7 @@ window.submitAiText = function() {
             // 让用户主动选择入库还是再核对,避免「AI 解析后以为已入库」的认知错位。
             showAiTextConfirm(_smartAiItems);
             if (data.truncated) {
-                alert('⚠️ ' + (data.hint || '输入文本过长,已截断部分内容'));
+                pageToast((data.hint || '输入文本过长,已截断部分内容'), 'warn');
             }
         } else if (data.success && data.items && data.items.length === 0) {
             // 没识别到商品但识别到了客户/单号 → 也填上
@@ -1331,21 +1347,21 @@ window.submitAiText = function() {
                 document.getElementById('aiAddBtn').disabled = false;
                 switchSmartFillTab('ai');
             }
-            alert('AI 未能从文本中识别到商品信息,请尝试更结构化的格式(如每行一个商品)或切换到「📝 文本输入」手动填写。');
+            pageToast('AI 未能从文本中识别到商品信息,请尝试更结构化的格式(如每行一个商品)或切换到「📝 文本输入」手动填写。', 'warn');
         } else {
             var m = data.hint ? data.error + '\n\n💡 ' + data.hint : (data.error || '未知错误');
-            alert('解析失败:' + m);
+            pageToast('解析失败:' + m, 'error');
         }
     }).catch(function(err) {
         btn.disabled = false;
         loading.style.display = 'none';
-        alert('请求失败:' + err);
+        pageToast('请求失败:' + err, 'error');
     });
 };
 
 window.submitSmartFill = function() {
     var text = document.getElementById('smartFillText').value.trim();
-    if (!text) { alert('请输入要解析的内容'); return; }
+    if (!text) { pageToast('请输入要解析的内容', 'warn'); return; }
     var lines = text.split('\n').filter(function(l){return l.trim();}), items=[], i, parts;
     for (i=0;i<lines.length;i++) {
         parts = lines[i].trim().split(/[,\s;\t]+/).filter(function(p){return p.length>0;});
@@ -1353,10 +1369,10 @@ window.submitSmartFill = function() {
             var u = parts[2]; if (u==='码') u='y';
             var rk = formatPiecePlusYardsRemark(parts.slice(4).join(' ') || '');
             items.push({product_name:parts[0], specification:parts[1], unit:u, quantity:parts[3], remark:rk});
-        } else { alert('第'+(i+1)+'行格式不正确，至少需：商品名称 规格 单位 数量'); return; }
+        } else { pageToast('第'+(i+1)+'行格式不正确，至少需：商品名称 规格 单位 数量', 'warn'); return; }
     }
-    if (items.length===0) { alert('没有有效数据'); return; }
-    if (_smartFillOrderPk===null) { alert('缺少订单信息'); return; }
+    if (items.length===0) { pageToast('没有有效数据', 'warn'); return; }
+    if (_smartFillOrderPk===null) { pageToast('缺少订单信息', 'error'); return; }
     // 委托 doBatchAdd 走局部刷新路径(appendChild tr + 绑定事件),跟 AI 识别走同一条路
     doBatchAdd(items, null);
 };
@@ -1416,15 +1432,15 @@ function renderSuppressList(items) {
 window.addSuppress = function() {
     var ta = document.getElementById('suppressNewText');
     var txt = ta.value.trim();
-    if (!txt) { alert('请输入提示词内容'); return; }
-    if (txt.length > 500) { alert('提示词长度不超过 500 字'); return; }
+    if (!txt) { pageToast('请输入提示词内容', 'warn'); return; }
+    if (txt.length > 500) { pageToast('提示词长度不超过 500 字', 'warn'); return; }
     var sourceText = (document.getElementById('aiTextInput')||{}).value || '';
     fetch('/api/v1/text-recognize-supplements', {
         method: 'POST',
         headers: {'Content-Type':'application/json'},
         body: JSON.stringify({prompt_text: txt, source_ocr_text: sourceText.slice(0, 4000)})
     }).then(function(r){return r.json();}).then(function(data){
-        if (!data.success) { alert('添加失败:'+(data.error||'未知错误')); return; }
+        if (!data.success) { pageToast('添加失败:'+(data.error||'未知错误'), 'error'); return; }
         ta.value = '';
         loadSuppressList();
         // 同步顶栏计数
@@ -1432,18 +1448,20 @@ window.addSuppress = function() {
         var summaryEl = document.getElementById('suppressSummary');
         if (countEl) { countEl.textContent = (parseInt(countEl.textContent||'0') + 1); }
         if (summaryEl) summaryEl.style.display = 'block';
-    }).catch(function(e){ alert('请求失败:'+e); });
+    }).catch(function(e){ pageToast('请求失败:'+e, 'error'); });
 };
 window.archiveSuppress = function(id) {
-    if (!confirm('软删这条提示词?它将不再注入 prompt,但保留记录可恢复。')) return;
+    // ⚠️ 页内二次确认(替代原生 confirm)——原生弹框会阻塞渲染线程
+    confirmDialog('软删这条提示词?它将不再注入 prompt,但保留记录可恢复。', function () {
     fetch('/api/v1/text-recognize-supplements/'+id, {
         method: 'PATCH',
         headers: {'Content-Type':'application/json'},
         body: JSON.stringify({status: 'archived'})
     }).then(function(r){return r.json();}).then(function(data){
-        if (!data.success) { alert('操作失败:'+(data.error||'未知错误')); return; }
+        if (!data.success) { pageToast('操作失败:'+(data.error||'未知错误'), 'error'); return; }
         loadSuppressList();
-    }).catch(function(e){ alert('请求失败:'+e); });
+    }).catch(function(e){ pageToast('请求失败:'+e, 'error'); });
+    }, { danger: true, title: '软删提示词', okText: '软删' });
 };
 window.restoreSuppress = function(id) {
     fetch('/api/v1/text-recognize-supplements/'+id, {
@@ -1451,9 +1469,9 @@ window.restoreSuppress = function(id) {
         headers: {'Content-Type':'application/json'},
         body: JSON.stringify({status: 'active'})
     }).then(function(r){return r.json();}).then(function(data){
-        if (!data.success) { alert('恢复失败:'+(data.error||'未知错误')); return; }
+        if (!data.success) { pageToast('恢复失败:'+(data.error||'未知错误'), 'error'); return; }
         loadSuppressList();
-    }).catch(function(e){ alert('请求失败:'+e); });
+    }).catch(function(e){ pageToast('请求失败:'+e, 'error'); });
 };
 // 打开弹框时拉一次(顺便更新顶栏「激活 N 条约束」标签)
 function refreshSuppressSummary() {

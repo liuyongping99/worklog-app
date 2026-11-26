@@ -61,11 +61,12 @@ class _TempDb(unittest.TestCase):
         self._cat_counter = getattr(self, '_cat_counter', 0) + 1
         return self._cat_counter
 
-    def _product(self, code, name, spec, category_id=None):
+    def _product(self, code, name, spec, category_id=None, aux_unit=''):
         from models import Product
         if category_id is None:
             category_id = self._category_id()
-        Product.create(code, name, category_id, specification=spec, base_unit='y')
+        Product.create(code, name, category_id, specification=spec,
+                       base_unit='y', aux_unit=aux_unit)
         return code
 
 
@@ -93,12 +94,26 @@ class InboundProductCodeRenderTests(_TempDb):
     def test_code_cell_before_name_cell(self):
         html = self._render_one('供应商A2', '环保杂胶', '1.0白中')
         code_td = ('<td class="product-code-cell">'
-                   '<span class="product-code-badge">02100131</span></td>')
+                   '<span class="product-code-badge" title="该商品未填辅单位">02100131</span></td>')
         self.assertIn(code_td, html, '编号应渲染在独立 cell 里')
         name_td = '<td class="product-name-cell"'
         self.assertGreater(html.find(name_td), -1, '应有商品名称 cell')
         self.assertLess(html.find(code_td), html.find(name_td),
                         '编号 cell 必须在商品名称 cell 之前')
+
+    def test_code_badge_hover_shows_raw_aux_unit(self):
+        """2026-11-24:与出货页一致,编号悬浮提示只读 product.aux_unit 原文。"""
+        from models import InboundOrder, InboundRecord
+        self._product('02100131', '环保杂胶', '1.0白中', aux_unit='1支=46码')
+        oid = InboundOrder.create('2026-08-13', '供应商A3')
+        InboundRecord.create(oid, '环保杂胶', '1.0白中', '10', 'y', '')
+        html = self.client.get(
+            '/inbound-records?start_date=2026-08-13&end_date=2026-08-13'
+        ).get_data(as_text=True)
+        badge = '<span class="product-code-badge" title="'
+        self.assertIn(badge, html)
+        self.assertEqual(html.split(badge, 1)[1].split('"', 1)[0],
+                         '辅单位：1支=46码')
 
     def test_no_product_code_shows_dash(self):
         html = self._render_one('供应商B', '没建档的商品', '1.0白中',
@@ -125,10 +140,14 @@ class InboundProductCodeRenderTests(_TempDb):
             content = f.read()
         self.assertIn('function productCodeCellHtml(', content,
             '应有共用的编号 cell 构造函数')
-        self.assertIn('productCodeCellHtml(rec.product_code) +', content,
+        self.assertIn('function productUnitTipText(auxUnit)', content,
+            '编号悬浮提示应读 product.aux_unit 原文')
+        self.assertIn('window.productCodeBadgeHtml = function(', content,
+            '共享弹窗新增行也要挂辅单位悬浮提示')
+        self.assertIn('productCodeCellHtml(rec.product_code, rec.product_aux_unit) +', content,
             'buildInboundRecordRow 应在品名前插入编号列')
         self.assertEqual(
-            content.count('tds[2].innerHTML = productCodeInnerHtml(r.product_code);'), 2,
+            content.count('tds[2].innerHTML = productCodeInnerHtml(r.product_code, r.product_aux_unit);'), 2,
             '两处行内编辑保存后都要按服务端回传值刷新编号列')
         self.assertIn("tds[3].textContent.trim()", content,
             '可编辑列应从 tds[3] 起(旧版是 tds[2])')
@@ -141,7 +160,7 @@ class InboundProductCodeApiTests(_TempDb):
 
     def test_add_record_returns_product_code(self):
         from models import InboundOrder
-        self._product('02100131', '环保杂胶', '1.0白中')
+        self._product('02100131', '环保杂胶', '1.0白中', aux_unit='1支=46码')
         oid = InboundOrder.create('2026-08-13', '供应商D')
         res = self.client.post(
             f'/api/v1/inbound-orders/{oid}/records',
@@ -153,10 +172,12 @@ class InboundProductCodeApiTests(_TempDb):
         self.assertTrue(data['success'])
         self.assertEqual(data['record']['product_code'], '02100131',
             '新增明细应回传商品编号')
+        self.assertEqual(data['record']['product_aux_unit'], '1支=46码',
+            '新增明细应回传 product.aux_unit 原文')
 
     def test_batch_add_returns_product_code(self):
         from models import InboundOrder
-        self._product('02100131', '环保杂胶', '1.0白中')
+        self._product('02100131', '环保杂胶', '1.0白中', aux_unit='1支=46码')
         oid = InboundOrder.create('2026-08-13', '供应商E')
         res = self.client.post(
             f'/api/v1/inbound-orders/{oid}/records/batch',
@@ -168,11 +189,13 @@ class InboundProductCodeApiTests(_TempDb):
         self.assertTrue(data['success'])
         self.assertEqual(data['records'][0]['product_code'], '02100131',
             '批量新增应回传商品编号')
+        self.assertEqual(data['records'][0]['product_aux_unit'], '1支=46码',
+            '批量新增应回传 product.aux_unit 原文')
 
     def test_update_record_recomputes_product_code(self):
         from models import InboundOrder, InboundRecord
         self._product('02100131', '环保杂胶', '1.0白中')
-        self._product('02100137', '环保杂胶', '1.0白中加面')
+        self._product('02100137', '环保杂胶', '1.0白中加面', aux_unit='1支=52码')
         oid = InboundOrder.create('2026-08-13', '供应商F')
         rid = InboundRecord.create(oid, '环保杂胶', '1.0白中', '10', 'y', '')
         res = self.client.put(
@@ -185,6 +208,8 @@ class InboundProductCodeApiTests(_TempDb):
         self.assertTrue(data['success'])
         self.assertEqual(data['record']['product_code'], '02100137',
             '改规格后应重算商品编号')
+        self.assertEqual(data['record']['product_aux_unit'], '1支=52码',
+            '改规格后悬浮提示要跟着新商品的 aux_unit 走')
 
 
 class ProductMatchCodeTests(_TempDb):

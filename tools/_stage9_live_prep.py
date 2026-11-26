@@ -56,6 +56,9 @@ def main():
     conn = sqlite3.connect(str(LIVE_DB))
     conn.row_factory = sqlite3.Row
     conn.isolation_level = None
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from _qty_compat import qty_mode, to_storage
+    fixed = qty_mode(conn)
     try:
         conn.execute('PRAGMA foreign_keys = ON')
         wids = [dict(r) for r in q(conn, 'SELECT * FROM warehouses ORDER BY id')]
@@ -78,12 +81,14 @@ def main():
             idx += 1
             # 第 2 个 SKU 只给 1 单位 → 扣减后必然变负
             qty = 50.0 if idx == 1 else 1.0
+            stored = to_storage(qty, fixed)
             conn.execute(
                 'INSERT INTO product_stock (warehouse_id, product_id, quantity, is_tracking) '
                 'VALUES (1, ?, ?, 1) '
                 'ON CONFLICT(warehouse_id, product_id) DO UPDATE SET quantity = ?, is_tracking = 1',
-                (pid, qty, qty))
-            print(f'  灌库存 pid={pid} {p["product_name"]}|{p["specification"]} qty={qty} tracking=1')
+                (pid, stored, stored))
+            print(f'  灌库存 pid={pid} {p["product_name"]}|{p["specification"]} qty={qty} tracking=1'
+                  + (f' (物理 {stored})' if fixed else ''))
 
         # 出货单仓库统一设成默认仓
         conn.execute('UPDATE shipping_orders SET warehouse_id = 1 WHERE id = ?', (so['id'],))

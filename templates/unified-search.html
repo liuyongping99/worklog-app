@@ -40,6 +40,16 @@
 .search-page .link-order { color: var(--color-purple); text-decoration: none; font-weight: 500; }
 .search-page .link-order:hover { text-decoration: underline; }
 .search-page .is-locked { color: var(--color-danger); font-size: var(--font-xs); }
+/* 过账状态标注（2026-11-24）—— 判据复用库存账，纯展示 */
+.search-page .ps-badge { display:inline-block; padding:0.12rem 0.45rem; border-radius:10px; font-size:var(--font-xs); font-weight:600; white-space:nowrap; }
+.search-page .ps-reversed { background:#fcebeb; color:#a32d2d; border:1px solid #e24b4a; }
+.search-page .ps-posted { background:#e1f5ee; color:#0f6e56; }
+.search-page .ps-none { background:var(--gray-100); color:var(--gray-500); }
+.search-page tr.row-reversed td { background:#fff5f5; }
+.search-page tr.row-reversed:hover td { background:#ffeaea; }
+.search-page .qty-void { color:#a32d2d; text-decoration:line-through; }
+.search-page .only-reversed-label { display:flex; align-items:center; gap:0.35rem; font-size:var(--font-sm); color:var(--gray-700); cursor:pointer; }
+.search-page .only-reversed-label input { accent-color:var(--color-danger); cursor:pointer; }
 </style>
 
 <div class="search-page">
@@ -74,6 +84,12 @@
                 <div class="form-group">
                     <label for="specification">规格</label>
                     <input type="text" id="specification" name="specification" placeholder="输入规格或型号">
+                </div>
+                <div class="form-group" style="display:flex;align-items:flex-end;">
+                    <label class="only-reversed-label" title="只返回库存账里已红字冲销的明细">
+                        <input type="checkbox" id="only_reversed" name="only_reversed">
+                        仅看已冲销
+                    </label>
                 </div>
             </div>
             <div class="form-group" style="display:flex;align-items:flex-end;">
@@ -130,6 +146,7 @@ function performSearch() {
             customer: customer || null,
             product_name: productName || null,
             specification: specification || null,
+            only_reversed: document.getElementById('only_reversed').checked,
         })
     })
     .then(r => r.json())
@@ -158,7 +175,11 @@ function renderResults(results, count) {
     summary.textContent = `共找到 ${count} 条记录`;
 
     if (count === 0) {
-        container.innerHTML = '<div class="no-results">😕 没有找到匹配的记录，请尝试调整搜索条件</div>';
+        const onlyRev = document.getElementById('only_reversed').checked;
+        const msg = onlyRev
+            ? '😕 当前条件下没有已冲销的明细。可取消「仅看已冲销」查看全部记录'
+            : '😕 没有找到匹配的记录，请尝试调整搜索条件';
+        container.innerHTML = `<div class="no-results">${msg}</div>`;
         return;
     }
 
@@ -178,23 +199,36 @@ function renderResults(results, count) {
     html += '<th>规格</th>';
     html += '<th>数量</th>';
     html += '<th>单位</th>';
+    html += '<th>状态</th>';
     html += '<th>备注</th>';
     html += '</tr></thead><tbody>';
 
+    const statusMap = {
+        reversed: '<span class="ps-badge ps-reversed" title="已红字冲销，数量作废">↩ 已冲销</span>',
+        posted: '<span class="ps-badge ps-posted" title="已过账（已扣减/已入库）">✓ 已过账</span>',
+        none: '<span class="ps-badge ps-none" title="未过账">— 未过账</span>'
+    };
     for (const row of results) {
         const type = row.type;
         const label = typeLabels[type] || type;
         const link = typeLink[type] || '#';
         const lockIcon = row.is_locked ? ' <span class="is-locked">🔒</span>' : '';
-        html += '<tr>';
+        const st = row.posting_status || 'none';
+        const reversed = st === 'reversed';
+        const qtyHtml = reversed
+            ? `<span class="qty-void" title="已冲销，数量作废">${escapeHtml(row.quantity || '')}</span>`
+            : escapeHtml(row.quantity || '');
+        const revTitle = reversed && row.reversed_at ? ` title="冲销于 ${escapeHtml(row.reversed_at)}"` : '';
+        html += `<tr class="${reversed ? 'row-reversed' : ''}">`;
         html += `<td><span class="type-badge ${type}">${label}</span></td>`;
         html += `<td>${escapeHtml(row.date)}</td>`;
         html += `<td>${escapeHtml(row.customer || '')}${lockIcon}</td>`;
         html += `<td><a href="${link}?start_date=${encodeURIComponent(row.date)}&end_date=${encodeURIComponent(row.date)}" class="link-order">#${row.order_num}</a></td>`;
         html += `<td>${escapeHtml(row.product_name || '')}</td>`;
         html += `<td>${escapeHtml(row.specification || '')}</td>`;
-        html += `<td>${escapeHtml(row.quantity || '')}</td>`;
+        html += `<td>${qtyHtml}</td>`;
         html += `<td>${escapeHtml(row.unit || '')}</td>`;
+        html += `<td${revTitle}>${statusMap[st] || statusMap.none}</td>`;
         html += `<td>${escapeHtml(row.remark || '')}</td>`;
         html += '</tr>';
     }
@@ -227,7 +261,8 @@ function resetForm() {
     document.getElementById('customer').value = '';
     document.getElementById('product_name').value = '';
     document.getElementById('specification').value = '';
-    // 保留勾选项不变
+    document.getElementById('only_reversed').checked = false;
+    // 保留查找范围(scope)勾选项不变
     document.getElementById('resultsArea').style.display = 'none';
     document.getElementById('resultsTableContainer').innerHTML = '';
 }

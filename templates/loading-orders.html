@@ -38,6 +38,21 @@
 .img-count-badge { background: var(--page-accent); color: white; padding: 0.15rem 0.4rem; border-radius: var(--radius-lg); font-size: var(--font-xs); }
 .loading-page .record-table th { font-size: var(--font-sm); }
 .loading-page .record-table td { font-size: var(--font-base); }
+/* 2026-11-24:商品编号列 + 悬浮显示 product.aux_unit 原文(与出货/入库同款) */
+.loading-page .record-table .product-code-cell { font-size: 0.82rem; white-space: nowrap; }
+.loading-page .record-table .product-code-badge {
+    display: inline-block;
+    padding: 0 0.35rem;
+    background: #eef1ff;
+    color: #5c6bc0;
+    border: 1px solid #d5dbff;
+    border-radius: 4px;
+    font-size: 0.72rem;
+    line-height: 1.5;
+    white-space: nowrap;
+    cursor: help;
+    border-bottom: 1px dashed #9aa5e8;
+}
 .loading-page .img-area .img-item { position: relative; overflow: hidden; border-radius: var(--radius-lg); }
 .loading-page .img-area .img-item:hover .del-img-btn { opacity: 1; }
 .loading-page .ai-images-area .ai-img-wrap:hover .del-img-btn { opacity: 1 !important; }
@@ -456,6 +471,8 @@
     <!-- 装柜明细全局标题 -->
     <div style="display:flex; align-items:center; justify-content:space-between; padding:0.4rem 1rem; background:#f8f9fa; border-bottom:1px solid #dfe6e9; margin-bottom:0.5rem;" data-page-node-id="sGFwXdXtcwywHotIbYnfQR">
         <span style="font-size:1.5rem; font-weight:600; color:#00b894;" data-page-node-id="4lXr7kkKAwsHnY6RmBr9HE">📋 装柜明细</span>
+        {% set _need_post_n = groups|selectattr('stock_post.needs_posting')|list|length %}
+        {% if _need_post_n %}<span class="stock-badge badge-required" title="从 2026-11-24 起创建、尚未全部过账的单据">⛔ 从今天起待过账 {{ _need_post_n }} 单</span>{% endif %}
         <div style="display:flex; align-items:center; gap:0.5rem;" data-page-node-id="GwBYQHJQm88Fv4o3faVvuI">
             <input type="text" id="searchInput" placeholder="🔍 搜索客户/商品" style="padding:0.3rem 0.6rem; border:1px solid #dfe6e9; border-radius:6px; font-size:0.82rem; width:150px;" data-page-node-id="jXw4iES3PxdAnvEowl5aMM">
             <span style="font-size:0.8rem; color:#636e72;" data-page-node-id="F44H8cVD8gYPIz5EzwCWvo">{{ start_date }} ~ {{ end_date }}</span>
@@ -470,14 +487,16 @@
             var customer = (g.querySelector('.group-customer') || {}).textContent || '';
             var productNames = Array.from(g.querySelectorAll('.record-table td.product-name-cell')).map(function(td) { return td.textContent; }).join(' ');
             var specs = Array.from(g.querySelectorAll('.record-table td.spec-cell')).map(function(td) { return td.textContent; }).join(' ');
-            var match = !kw || customer.toLowerCase().includes(kw) || productNames.toLowerCase().includes(kw) || specs.toLowerCase().includes(kw);
+            var codes = Array.from(g.querySelectorAll('.record-table td.product-code-cell')).map(function(td) { return td.textContent; }).join(' ');
+            var match = !kw || customer.toLowerCase().includes(kw) || productNames.toLowerCase().includes(kw) || specs.toLowerCase().includes(kw) || codes.toLowerCase().includes(kw);
             g.style.display = match ? '' : 'none';
         });
     });
     </script>
     {% if groups %}
         {% for group in groups %}
-        <div class="date-group" data-order-pk="{{ group.order_pk }}" data-locked="{{ '1' if group.is_locked else '0' }}" data-img-cols="{{ group.img_cols | default(3) }}" data-page-node-id="KYRZE35gum9i3ehvcTGEYP">
+        {% set sp = group.stock_post or {} %}
+        <div class="date-group{% if sp.needs_posting %} post-required{% endif %}" data-order-pk="{{ group.order_pk }}" data-locked="{{ '1' if group.is_locked else '0' }}" data-img-cols="{{ group.img_cols | default(3) }}" data-page-node-id="KYRZE35gum9i3ehvcTGEYP">
             <div class="group-header" style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem;" data-page-node-id="35UBexSx2RAWvT5yPttT8K">
                 <div style="display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap;" data-page-node-id="fb1E4YW4PWCosbIon1oDI0">
                     <span class="group-date" data-page-node-id="A9HbqfNpvKqYtTo5Urbk8T">{{ group.date }}</span>
@@ -491,8 +510,8 @@
                     <span class="img-count-badge" data-page-node-id="pj9yqLGtlEzBPt5yCyGnch">{{ img_count }}张图片</span>
                     {% endif %}
                     {# 2026-11-21 阶段 9:装柜扣减状态徽章(服务端渲染,口径同 /stock-status) #}
-                    {% set sp = group.stock_post or {} %}
                     <span class="stock-badge-area" data-order-id="{{ group.order_pk }}">
+                        {% if sp.needs_posting %}<span class="stock-badge badge-required" title="该单创建于强制过账生效日后,必须全部明细入账">⛔ 待过账</span>{% endif %}
                         {% if sp.is_reversed %}
                         <span class="stock-badge badge-rev" title="已红字冲销,余额回到扣减前">↩ 已冲销</span>
                         {% elif sp.posted %}
@@ -556,8 +575,10 @@
                 <colgroup data-page-node-id="Jbmc2UMzuH2arCUy9LQVRr">
                     <col style="width:40px;" data-page-node-id="EhpxjDnjJYvEurcQNQr3ko">
                     <col class="eco-col" style="width:35px;{% if not has_eco and not has_jia_mian %} display:none;{% endif %}" data-page-node-id="Uvwflh2qiA6LKLl33wtqvD">
-                    <col style="width:18%;" data-page-node-id="6Ryn6RHfTkwAPQzfK7QUwR">
-                    <col style="width:18%;" data-page-node-id="6zHAeb38G3UrtAQ4gB0NqI">
+                    {# 2026-11-24:新增商品编号列(8%),品名/规格各从 18% 收到 14%,总宽口径不变 #}
+                    <col class="product-code-col" style="width:8%;">
+                    <col style="width:14%;" data-page-node-id="6Ryn6RHfTkwAPQzfK7QUwR">
+                    <col style="width:14%;" data-page-node-id="6zHAeb38G3UrtAQ4gB0NqI">
                     <col style="width:10%;" data-page-node-id="SQlKIUEZ2EZKaRTYSYSB0U">
                     <col style="width:8%;" data-page-node-id="B3bQiNRvanY2XJUW147XhZ">
                     <col style="width:12%;" data-page-node-id="HkafZRCPnLgkrDNsQmGnxs">
@@ -571,8 +592,10 @@
                     <tr data-page-node-id="HuzwdykJL4KCkng0ErBZ4b">
                         <th style="text-align:center;width:40px;" data-page-node-id="s0AXJ9FAIB2JNu5MKJVv7U">序号</th>
                         <th class="eco-col" style="width:48px;" data-page-node-id="VJUQ3d4DqpdgDEjsVAe1aE">重点</th>
-                        <th style="width:18%;" data-page-node-id="c3l6zWAfSQ6UV1PXUuVvwS">品名</th>
-                        <th style="width:18%;" data-page-node-id="WdojPEcxOxoDEYgTgcMbS0">规格</th>
+                        {# 2026-11-24:与出货/入库对齐 —— 商品编号独立成列,悬浮显示 product.aux_unit #}
+                        <th class="product-code-col" style="width:8%;">商品编号</th>
+                        <th style="width:14%;" data-page-node-id="c3l6zWAfSQ6UV1PXUuVvwS">品名</th>
+                        <th class="spec-cell" style="width:14%;" data-page-node-id="WdojPEcxOxoDEYgTgcMbS0">规格</th>
                         <th style="width:12%;" data-page-node-id="oZOhYfM5LJKZqZsw9ccEn2">数量</th>
                         <th style="width:8%;" data-page-node-id="jBzCDHeJlKLtyVkQk0AuNH">单位</th>
                         <th style="width:14%;" data-page-node-id="EQFuXXZqkRtXTKnEh1KJXZ">备注</th>
@@ -582,6 +605,8 @@
                 </thead>
                 <tbody data-page-node-id="FIdNZijR1dM82ZhcsxKJGV">
                     {% for record in group.records %}
+                    {# 2026-11-24:编号悬浮提示 = product.aux_unit 原文,与出货/入库同口径 #}
+                    {% set _code_tip = ('辅单位：' ~ record.product_aux_unit) if record.product_aux_unit else '该商品未填辅单位' %}
                     <tr class="{% if record.qty_invalid %}row-out-of-stock{% elif record.mismatch == 'warn' or record.piece_mismatch == 'warn' %}row-warn{% elif record.mismatch == 'info' or record.piece_mismatch == 'info' %}row-info{% endif %}{% if '环保' in record.product_name %} row-eco{% endif %}"
                         data-record-id="{{ record.id }}"
                         {# 2026-09-18: data-count-unit/data-has-loose 让 JS 弹框按明细行的实际单位显示「清点桶数」等;桶装类无散码 has-loose=0 #}
@@ -591,6 +616,8 @@
                         data-verified-warnings="{{ record.verified_warnings or '{}' }}" data-page-node-id="XVh9Ayi55lJ43uzCT8dsNk">
                         <td style="text-align:center; color:#868e96; font-size:0.85rem;" data-page-node-id="T0BKhDMDBG5Z3OrAAxXIyz">{% if record.qty_invalid %}<span class="stock-icon" title="数量异常" data-page-node-id="6vYvCw8Ay5PulsFp1CLWpJ">⚠️</span>{% elif record.mismatch == 'warn' or record.piece_mismatch == 'warn' %}❌ {% elif record.mismatch == 'info' or record.piece_mismatch == 'info' %}💡 {% endif %}{{ loop.index }}</td>
                         <td class="eco-col" data-page-node-id="teHbBCKJTYVCsSRHqEXHIx">{% if '环保' in record.product_name %}<span class="eco-icon" title="环保产品" data-page-node-id="UXPm1TI3CiZ2vEDQBFvhwg">🌿</span>{% endif %}{% if '杂胶' in record.product_name and '加面' in (record.specification or '') %}<svg class="jia-mian-icon" viewBox="0 0 16 16" width="14" height="14" title="加面工艺" data-page-node-id="fAQOnuWVppaSOntkekenBA"><defs data-page-node-id="N4m0g6kAM8l6DeQAtMClif"><pattern id="jm-mesh-load-{{ record.id }}" width="3" height="3" patternUnits="userSpaceOnUse" data-page-node-id="OYeWGycTvTDtgPMlBr2RwM"><path d="M0,3 L3,0" stroke="currentColor" stroke-width="0.6" data-page-node-id="3ZkzzdjauoMjVbFJHSWloG"/><path d="M0,0 L3,3" stroke="currentColor" stroke-width="0.6" data-page-node-id="BUzDiCrK8x3XeJUEO2JBcA"/></pattern></defs><rect width="16" height="16" fill="url(#jm-mesh-load-{{ record.id }})" data-page-node-id="3vgmYOyPQqhndhFwdKooVS"/></svg>{% endif %}</td>
+                        {# 2026-11-24:商品编号独立成列,悬浮显示 product.aux_unit 原文;未匹配显示 — #}
+                        <td class="product-code-cell">{% if record.product_code %}<span class="product-code-badge" title="{{ _code_tip|e }}">{{ record.product_code }}</span>{% else %}—{% endif %}</td>
                         <td class="product-name-cell" style="font-size:0.9rem;" data-page-node-id="ATCnu12xEFBlvONuXB3X9P">{{ record.product_name }}</td>
                         <td class="spec-cell" style="color:#636e72; font-size:0.9rem;" data-page-node-id="cZI7kTvFfOhNUVPbcLRxfY">{{ record.specification or '-' }}</td>
                         <td data-page-node-id="Ji52GFshvGUnttUh1eCUmT"><span class="qty-badge" data-page-node-id="cVJqiqh59eTJxDqURZ0FZx">{{ record.quantity }}</span></td>
@@ -624,7 +651,7 @@
                     {% endfor %}
                     {% if group.summary_pieces > 0 or group.summary_loose_pieces > 0 or group.summary_unit_pieces > 0 %}
                     <tr class="summary-row" style="background:#f0fdf4; font-weight:600; border-top:2px solid #00b894;" data-page-node-id="pCf1vDmtCQnvgQZT8bnu5c">
-                        <td colspan="5" style="text-align:right; padding:0.6rem 0.75rem; color:#00b894; font-size:0.9rem;" data-page-node-id="f3baxHWFXRyfYQElmjBuos">📊 备注支数：</td>
+                        <td colspan="6" style="text-align:right; padding:0.6rem 0.75rem; color:#00b894; font-size:0.9rem;" data-page-node-id="f3baxHWFXRyfYQElmjBuos">📊 备注支数：</td>
                         <td style="padding:0.6rem 0.75rem; color:#2d3436; font-size:0.9rem;" data-page-node-id="36CAOKMVtkAS6JSbrfRmjI">
                             {{ group.summary_pieces }}支
                             {% if group.summary_loose_pieces > 0 %}
@@ -639,7 +666,7 @@
                     </tr>
                     {% endif %}
                     <tr class="quick-add-row lock-hide" data-page-node-id="VDClAlQeFTAugwDrlWxdK4">
-                        <td colspan="9" style="padding: 0; background: #fafafa;" data-page-node-id="ZCmgWJ3c1b7YEvwYRwuHwm">
+                        <td colspan="10" style="padding: 0; background: #fafafa;" data-page-node-id="ZCmgWJ3c1b7YEvwYRwuHwm">
                             <div class="quick-add" data-order-pk="{{ group.order_pk }}" data-page-node-id="EA4DEmiNevXh5peeYcHNUW">
                                 <input type="text" name="product_name" placeholder="品名" required data-page-node-id="tTokEBVSUKUklnjk0cyGXI">
                                 <input type="text" name="specification" placeholder="规格" data-page-node-id="6OrshE0kXWLIzFbDHdF0tL">
@@ -870,6 +897,22 @@ var LOADING_UNIT_LIST = {{ unit_list | default([]) | tojson }};
 
 var PIECE_CONVERSIONS = {{ piece_conversions | tojson }};
 
+// 2026-11-24:商品编号悬浮提示 = product.aux_unit 原文(与出货/入库同口径),
+// 不换算、不展示 YPP 算出来的支数/件数。
+function productUnitTipText(auxUnit) {
+    return auxUnit ? ('辅单位：' + auxUnit) : '该商品未填辅单位';
+}
+function loadingCodeBadgeHtml(code, auxUnit) {
+    if (!code) return '—';
+    return '<span class="product-code-badge" title="'
+         + escHtml(productUnitTipText(auxUnit)) + '">'
+         + escHtml(code) + '</span>';
+}
+// 共享弹窗(文本智能添加)新增行走这个钩子;未匹配仍保持入库页同款「—」
+window.productCodeBadgeHtml = function(code, auxUnit) {
+    return loadingCodeBadgeHtml(code, auxUnit);
+};
+
 // 商品行明细功能委托给共享工具 (static/js/product_row_utils.js)
 // 三个页面共用同一份实现, 减少重复维护; 下方包装函数保持原页面调用方式不变
 function findPieceConversion(productName, spec) {
@@ -923,8 +966,9 @@ document.addEventListener('DOMContentLoaded', function() {
     // ⚠️ **绝不用原生 alert()** —— 在嵌入式/无头浏览器里会阻塞渲染线程,
     //    整页彻底无响应(服务端 API 却一直 200,极易误判成后端挂了)。
     //    阶段 9 的 A6 守卫把「已扣减库存后解锁」变成日常可达的 403,必须走页内 toast。
+    //    统一走全局 pageToast()(static/js/common.js),全站只有这一份实现。
     function _pageToast(msg, isErr) {
-        if (typeof _spToast === 'function') { _spToast(msg, isErr); return; }
+        if (typeof pageToast === 'function') { pageToast(msg, isErr ? 'error' : 'info'); return; }
         if (window.console) console.error('[page-toast]', msg);
     }
 
@@ -1046,11 +1090,11 @@ document.addEventListener('DOMContentLoaded', function() {
                 if (result.success) {
                     location.reload();
                 } else {
-                    alert('添加失败: ' + (result.error || '未知错误'));
+                    pageToast('添加失败: ' + (result.error || '未知错误'), 'error');
                 }
             } catch (err) {
                 console.error('请求失败:', err);
-                alert('请求失败: ' + err.message);
+                pageToast('请求失败: ' + err.message, 'error');
             }
         });
     }
@@ -1108,7 +1152,8 @@ document.addEventListener('DOMContentLoaded', function() {
     };
 
     window.deleteImage = function(imageId, btn) {
-        if (!confirm('确定删除这张图片？')) return;
+        // ⚠️ 页内二次确认(替代原生 confirm)——原生弹框会阻塞渲染线程
+        confirmDialog('确定删除这张图片？删除后不可恢复。', function () {
         fetch('/api/v1/loading-orders/images/' + imageId, {
             method: 'DELETE'
         }).then(checkResponse)
@@ -1125,9 +1170,10 @@ document.addEventListener('DOMContentLoaded', function() {
                     }
                 }
             } else {
-                alert('删除失败：' + (data.error || '未知错误'));
+                pageToast('删除失败：' + (data.error || '未知错误'), 'error');
             }
         }).catch(function(err) { handleApiError(err, '删除图片'); });
+        }, { danger: true });
     };
 
     // === 其他功能 ===
@@ -1213,7 +1259,8 @@ document.addEventListener('DOMContentLoaded', function() {
     };
 
     window.deleteOrder = function(orderPk) {
-        if (!confirm('确定删除这个订单及其所有记录？')) return;
+        // ⚠️ 页内二次确认(替代原生 confirm)——原生弹框会阻塞渲染线程
+        confirmDialog('确定删除这个订单及其所有记录？\n删除后不可恢复。', function () {
         showLoading('删除中...');
         fetch('/api/v1/loading-orders/' + orderPk, {
             method: 'DELETE'
@@ -1224,26 +1271,31 @@ document.addEventListener('DOMContentLoaded', function() {
                 var section = document.querySelector('.date-group[data-order-pk="' + orderPk + '"]');
                 if (section) section.remove();
             } else {
-                alert('删除失败：' + (data.error || '未知错误'));
+                pageToast('删除失败：' + (data.error || '未知错误'), 'error');
             }
         }).catch(function(err) { hideLoading(); handleApiError(err, '删除订单'); });
+        }, { danger: true });
     };
 
     window.editRecord = function(recordId, btn) {
         var tr = btn.closest('tr');
         var tds = tr.querySelectorAll('td');
         var seq = tds[0].textContent.trim();
-        // 2026-09-18:明细表第 2 列是「重点」(eco-col),数据列从 tds[2] 开始
-        var name = tds[2].textContent.trim();
-        var spec = tds[3].textContent.trim();
-        var qty = tds[4].textContent.trim();
-        var unit = tds[5].textContent.trim();
-        var remark = tds[6].textContent.trim();
+        // 2026-11-24:新增商品编号列 → 数据列从 tds[3] 起;tds[2] 是编号
+        var code = tds[2].textContent.trim();
+        var codeBadge = tr.querySelector('.product-code-badge');
+        var auxUnit = codeBadge ? (codeBadge.getAttribute('title') || '').replace(/^辅单位：/, '') : '';
+        var name = tds[3].textContent.trim();
+        var spec = tds[4].textContent.trim();
+        var qty = tds[5].textContent.trim();
+        var unit = tds[6].textContent.trim();
+        var remark = tds[7].textContent.trim();
         // 保留「重点」td 的 outerHTML(含 eco-icon / jia-mian SVG),编辑模式下不重建
         var ecoTdHtml = tr.children[1] ? tr.children[1].outerHTML : '<td class="eco-col"></td>';
 
-        // 保存原始行内容用于取消
-        tr.dataset.orig = JSON.stringify({name: name, spec: spec, qty: qty, unit: unit, remark: remark});
+        // 保存原始行内容用于取消(含编号与辅单位,取消时原样恢复)
+        tr.dataset.orig = JSON.stringify({name: name, spec: spec, qty: qty, unit: unit,
+                                          remark: remark, code: code, auxUnit: auxUnit});
         tr.dataset.seq = seq;
         tr.dataset.editId = recordId;
 
@@ -1258,6 +1310,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
         tr.innerHTML = '<td style="width:36px; text-align:center; color:#868e96; font-size:0.85rem;">'+seq+'</td>' +
             ecoTdHtml +
+            '<td class="product-code-cell">' + loadingCodeBadgeHtml(code, auxUnit) + '</td>' +
             '<td><input type="text" name="name" value="'+escAttr(name)+'" style="width:100%;padding:0.65rem;border:1px solid #dfe6e9;border-radius:4px;font-size:1.1rem;box-sizing:border-box;"></td>' +
             '<td><input type="text" name="spec" value="'+escAttr(spec)+'" style="width:100%;padding:0.65rem;border:1px solid #dfe6e9;border-radius:4px;font-size:1.1rem;box-sizing:border-box;"></td>' +
             '<td><input type="number" name="qty" value="'+escAttr(qty)+'" style="width:100%;padding:0.65rem;border:1px solid #dfe6e9;border-radius:4px;font-size:1.1rem;box-sizing:border-box;"></td>' +
@@ -1306,6 +1359,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     '</td>';
                 tr.innerHTML = '<td style="width:36px; text-align:center; color:#868e96; font-size:0.85rem;">' + loadingMismatchIcon(mismatch) + seq + '</td>' +
                     ecoTdHtml +
+                    '<td class="product-code-cell">' + loadingCodeBadgeHtml(r.product_code, r.product_aux_unit) + '</td>' +
                     '<td class="product-name-cell">' + escHtml(r.product_name) + '</td>' +
                     '<td class="spec-cell">' + escHtml(r.specification || '-') + '</td>' +
                     '<td><span class="qty-badge">' + escHtml(r.quantity) + '</span></td>' +
@@ -1336,11 +1390,11 @@ document.addEventListener('DOMContentLoaded', function() {
             } else {
                 if (res.error_code === 'WEIGHT_UNIT_INVALID') {
                     var au = (res.allowed_units || []).join(' / ');
-                    alert('⚖ 单位越界:' + (res.error || '')
+                    pageToast('单位越界:' + (res.error || '')
                         + '\n\n仅允许单位:' + au
-                        + '\n\n该商品绑定了重量类别,如需修改请到\n/manage/weight-categories');
+                        + '\n\n该商品绑定了重量类别,如需修改请到\n/manage/weight-categories', 'error');
                 } else {
-                    alert('保存失败：' + (res.error || '未知错误'));
+                    pageToast('保存失败：' + (res.error || '未知错误'), 'error');
                 }
             }
         }).catch(function(err) { handleApiError(err, '保存记录'); });
@@ -1364,6 +1418,7 @@ document.addEventListener('DOMContentLoaded', function() {
             '</td>';
         tr.innerHTML = '<td style="width:36px; text-align:center; color:#868e96; font-size:0.85rem;">'+tr.dataset.seq+'</td>' +
             ecoTdHtml +
+            '<td class="product-code-cell">'+loadingCodeBadgeHtml(orig.code, orig.auxUnit)+'</td>' +
             '<td class="product-name-cell">'+escHtml(orig.name)+'</td>' +
             '<td class="spec-cell">'+escHtml(orig.spec)+'</td>' +
             '<td>'+escHtml(orig.qty)+'</td>' +
@@ -1381,7 +1436,8 @@ document.addEventListener('DOMContentLoaded', function() {
     };
 
     window.deleteRecord = function(recordId, btn) {
-        if (!confirm('确定删除这条记录？')) return;
+        // ⚠️ 页内二次确认(替代原生 confirm)——原生弹框会阻塞渲染线程
+        confirmDialog('确定删除这条记录？删除后不可恢复。', function () {
         showBtnLoading(btn, '删除中...');
         fetch('/api/v1/loading-orders/records/' + recordId, {
             method: 'DELETE'
@@ -1399,9 +1455,10 @@ document.addEventListener('DOMContentLoaded', function() {
                 }
                 if (dateGroup) recalcLoadingSummary(dateGroup);
             } else {
-                alert('删除失败：' + (data.error || '未知错误'));
+                pageToast('删除失败：' + (data.error || '未知错误'), 'error');
             }
         }).catch(function(err) { hideBtnLoading(btn); handleApiError(err, '删除记录'); });
+        }, { danger: true });
     };
 
     window.moveRecord = function(recordId, direction, btn) {
@@ -1422,7 +1479,7 @@ document.addEventListener('DOMContentLoaded', function() {
                         if (nxt && nxt.querySelector('td')) tr.parentNode.insertBefore(nxt, tr);
                     }
                 } else {
-                    alert(data.error || '操作失败');
+                    pageToast(data.error || '操作失败', 'error');
                 }
             }).catch(function(err) { handleApiError(err, '移动记录'); });
     };
@@ -1503,7 +1560,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     newTr.style.backgroundColor = '#d4f5e9';
                     setTimeout(function() { newTr.style.backgroundColor = ''; }, 1500);
                 } else {
-                    alert('添加失败：' + (res.error || '未知错误'));
+                    pageToast('添加失败：' + (res.error || '未知错误'), 'error');
                 }
             }).catch(function(err) { handleApiError(err, '添加记录'); });
         });
@@ -1540,6 +1597,7 @@ document.addEventListener('DOMContentLoaded', function() {
         tr.innerHTML =
             '<td style="text-align:center;color:#868e96;font-size:0.85rem;"' + (flagTitle ? ' title="' + escAttr(flagTitle) + '"' : '') + '>' + iconHtml + (existingRows + 1) + '</td>' +
             '<td class="eco-col">' + ecoHtml + jiaHtml + '</td>' +
+            '<td class="product-code-cell">' + loadingCodeBadgeHtml(rec.product_code, rec.product_aux_unit) + '</td>' +
             '<td class="product-name-cell" style="font-size:0.9rem;">' + escHtml(rec.product_name) + '</td>' +
             '<td class="spec-cell" style="color:#636e72; font-size:0.9rem;">' + escHtml(rec.specification || '-') + '</td>' +
             '<td class="qty-cell"><span class="qty-badge">' + escHtml(rec.quantity) + '</span></td>' +
@@ -1565,7 +1623,7 @@ document.addEventListener('DOMContentLoaded', function() {
     // ── 覆盖共享 _smart_add_modal.html 的 submitAiResults ──
     // 原因：共享模板发送 {items} 但装柜 API 需要 {records}；行格式也需匹配装柜页面
     window.submitAiResults = function() {
-        if (_smartFillOrderPk === null) { alert('缺少订单信息'); return; }
+        if (_smartFillOrderPk === null) { pageToast('缺少订单信息', 'warn'); return; }
         var rows = document.querySelectorAll('#aiResultBody tr'), items = [], i, row, pn, sp, qt, un, rm;
         for (i = 0; i < rows.length; i++) {
             row = rows[i];
@@ -1576,7 +1634,7 @@ document.addEventListener('DOMContentLoaded', function() {
             rm = row.querySelector('[data-field="remark"]').value.trim();
             if (pn && qt) items.push({product_name:pn, specification:sp, quantity:qt, unit:un, remark:rm});
         }
-        if (items.length === 0) { alert('没有有效的数据可添加'); return; }
+        if (items.length === 0) { pageToast('没有有效的数据可添加', 'warn'); return; }
 
         var doBatchAdd = function(imgData) {
             if (typeof showLoading === 'function') showLoading('批量添加中...');
@@ -1599,8 +1657,8 @@ document.addEventListener('DOMContentLoaded', function() {
                             if (typeof notifyImportValidation === 'function') notifyImportValidation(data.validation);
                         }
                     }
-                } else { alert('添加失败：' + (data.error || '未知错误')); }
-            }).catch(function(err){ alert('请求失败：'+err); });
+                } else { pageToast('添加失败：' + (data.error || '未知错误'), 'error'); }
+            }).catch(function(err){ pageToast('请求失败：'+err, 'error'); });
         };
 
         if (_smartAiImageFile) {
@@ -1787,10 +1845,10 @@ function saveNote() {
             }
             closeNoteModal();
         } else {
-            alert('保存失败：' + (data.error || '未知错误'));
+            pageToast('保存失败：' + (data.error || '未知错误'), 'error');
         }
     })
-    .catch(function(err) { alert('请求失败：' + err); });
+    .catch(function(err) { pageToast('请求失败：' + err, 'error'); });
 }
 
 function updateCustomerRow(orderPk, newCustomer) {

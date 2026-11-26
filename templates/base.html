@@ -280,6 +280,7 @@
                 <a href="#" class="nav-dropdown-toggle">📦 库存 ▾</a>
                 <div class="nav-dropdown-menu">
                     <a href="/stock" class="{% if request.endpoint == 'stock.stock_page' %}active{% endif %}" title="按仓库查看每个 SKU 的当前库存（阶段 2~4）">📊 库存查询</a>
+                    <a href="/stock-ledger" class="{% if request.endpoint == 'stock.stock_ledger_page' %}active{% endif %}" title="一次列出所有 SKU 的过账流水，按仓库/业务类型/日期筛选">📜 库存流水</a>
                     <a href="/stock-count" class="{% if request.endpoint in ('stock_count.stock_count_page', 'stock_count.stock_count_detail_page') %}active{% endif %}" title="盘点单：建单 → 数货 → 粘贴回填 → 提交对齐（阶段 5 / 6）">📋 盘点</a>
                     <a href="/stock-zero" class="{% if request.endpoint == 'stock_zero.stock_zero_page' %}active{% endif %}" title="归零：把库存余额清成 0 并置为「已启用」（阶段 7）">⭕ 归零</a>
                     <a href="/warehouse" class="{% if request.endpoint == 'warehouse' %}active{% endif %}" title="仓库布局图">🏭 仓库布局</a>

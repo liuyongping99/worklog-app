@@ -792,3 +792,93 @@ def test_group10_shared_modal_has_no_html_tags_in_js_comments():
         assert '<script' not in block.lower(), (
             '弹框模板的 JS 块里出现了 <script 字面量 —— HTML 解析器会提前截断')
         pos = c.end()
+
+
+# ══ 组 11 · 9.6b/D4 跨单重叠只读提示 ═══════════════════════════
+def test_group11_cross_doc_hint_hits_loading_order(client, operator):
+    """出货单 —— 同仓同 SKU 的装柜单被揪出来,且对方未扣 → 弱提示。"""
+    name = '阶段9跨单提示布'
+    spec = 'H1'
+    pid = _make_product(name, spec, base_unit='码')
+    # 装柜单:同仓、日期相差 2 天、同 SKU
+    _make_loading_order('2026-11-15', '跨单客户甲',
+                        [(name, spec, '20', 'y')])
+    # 出货单(本单):日期 11-17,在 ±7 天窗口内
+    oid, _ = _make_shipping_order('2026-11-17', '跨单客户乙',
+                                  [(name, spec, '30', 'y')])
+    st = client.get(f'/api/v1/shipping-orders/{oid}/stock-status').get_json()
+    assert st['success'] is True
+    hint = st['cross_doc_hint']
+    assert hint['enabled'] is True
+    assert hint['other_label'] == '装柜单'
+    assert hint['sku_count'] == 1
+    assert len(hint['docs']) == 1
+    doc = hint['docs'][0]
+    assert doc['already_posted'] is False
+    assert doc['posted_count'] == 0
+    assert any(it['product_id'] == pid and it['posted'] is False
+               for it in doc['items'])
+
+
+def test_group11_cross_doc_hint_strong_when_other_posted(client, operator):
+    """对方装柜单已经扣过 → 强提示(already_posted=True)。"""
+    from blueprints.stock_posting import post_order, SPEC_LOADING
+    name = '阶段9跨单重复布'
+    spec = 'H1'
+    _make_product(name, spec, base_unit='码')
+    lod, _ = _make_loading_order('2026-11-15', '跨单客户丙',
+                                 [(name, spec, '15', 'y')])
+    post_order(SPEC_LOADING, lod, operator_id=operator, operator_name='测试')
+    soid, _ = _make_shipping_order('2026-11-16', '跨单客户丁',
+                                   [(name, spec, '25', 'y')])
+    hint = client.get(
+        f'/api/v1/shipping-orders/{soid}/stock-status').get_json()['cross_doc_hint']
+    assert hint['docs'], '应命中已扣的装柜单'
+    assert hint['docs'][0]['already_posted'] is True
+    assert hint['docs'][0]['posted_count'] >= 1
+
+
+def test_group11_cross_doc_hint_respects_warehouse_and_date(client, operator):
+    """跨仓 / 超窗口的单据不该混进来。"""
+    name = '阶段9跨单隔离布'
+    spec = 'H1'
+    _make_product(name, spec, base_unit='码')
+    _make_loading_order('2026-11-15', '异仓客户', [(name, spec, '10', 'y')],
+                        warehouse_id=2)
+    _make_loading_order('2026-09-01', '超期客户', [(name, spec, '10', 'y')],
+                        warehouse_id=1)
+    oid, _ = _make_shipping_order('2026-11-17', '本单客户',
+                                  [(name, spec, '10', 'y')], warehouse_id=1)
+    hint = client.get(f'/api/v1/shipping-orders/{oid}/stock-status').get_json()['cross_doc_hint']
+    assert hint['docs'] == [], '异仓 + 超期的单不该出现在提示里'
+
+
+def test_group11_cross_doc_hint_disabled_for_inbound(client, operator):
+    """入库单不做跨单提示(入库不是出库,不存在重复扣的问题)。"""
+    from blueprints.stock_posting import find_cross_doc_hint, SPEC_INBOUND
+    hint = find_cross_doc_hint(SPEC_INBOUND, {'id': 1, 'warehouse_id': 1, 'date': '2026-11-17'},
+                               [1], None, None)
+    assert hint['enabled'] is False
+
+
+def test_group11_cross_doc_hint_is_readonly(client, operator):
+    """提示查询前后,流水行数不变(纯只读,不写库)。"""
+    name = '阶段9跨单只读布'
+    spec = 'H1'
+    _make_product(name, spec, base_unit='码')
+    _make_loading_order('2026-11-16', '只读客户甲', [(name, spec, '10', 'y')])
+    oid, _ = _make_shipping_order('2026-11-17', '只读客户乙',
+                                  [(name, spec, '10', 'y')])
+    before = len(_ledger('outbound', oid))
+    client.get(f'/api/v1/shipping-orders/{oid}/stock-status')
+    assert len(_ledger('outbound', oid)) == before == 0, '查状态不该写任何流水'
+
+
+def test_group11_shared_modal_renders_cross_hint():
+    """共享弹框里确实渲染了 cross_doc_hint 块(静态钉死)。"""
+    path = os.path.join(ROOT, 'templates', '_stock_posting_modal.html')
+    with open(path, encoding='utf-8') as f:
+        src = f.read()
+    assert 'cross_doc_hint' in src
+    assert 'sp-block-cross' in src
+    assert '可能重复扣减' in src

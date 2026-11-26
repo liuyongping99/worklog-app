@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{% block title %}库存流水 · 丰源工作台{% endblock %}
+{% block head %}
+<style>
+.slg-page { max-width: 1500px; margin: 0 auto; padding: 1rem 0.75rem 2.5rem; }
+.slg-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; margin-bottom: 0.9rem; flex-wrap: wrap; }
+.slg-head h1 { font-size: 1.4rem; margin: 0; color: #2d3436; }
+.slg-head .subtitle { color: #636e72; font-size: 0.88rem; margin: 0.3rem 0 0; line-height: 1.55; }
+.slg-error { background: #fdecea; color: #c0392b; border: 1px solid #f0c9c6; border-radius: 10px; padding: 0.7rem 0.9rem; margin-bottom: 0.9rem; font-size: 0.9rem; }
+.slg-filter { background: #fff; border-radius: 12px; padding: 0.75rem 0.9rem; box-shadow: 0 2px 8px rgba(0,0,0,0.06); display: flex; gap: 0.6rem; align-items: flex-end; flex-wrap: wrap; margin-bottom: 0.8rem; }
+.slg-filter .fld { display: flex; flex-direction: column; gap: 0.25rem; }
+.slg-filter label { font-size: 0.76rem; color: #868e96; font-weight: 600; letter-spacing: 0.3px; }
+.slg-filter select, .slg-filter input {
+    border: 1px solid #d6dee0; border-radius: 8px; padding: 0.42rem 0.55rem;
+    font-size: 0.88rem; background: #fff; color: #2d3436; min-height: 34px;
+}
+.slg-filter input[type="text"] { width: 130px; }
+.slg-filter input[type="date"] { width: 145px; }
+.slg-btn {
+    border: 1px solid #14664d; background: #14664d; color: #fff; font-size: 0.88rem;
+    padding: 0.42rem 0.95rem; border-radius: 8px; cursor: pointer; min-height: 34px;
+}
+.slg-btn:hover { background: #0f513d; }
+.slg-btn.ghost { background: #fff; color: #636e72; border-color: #d6dee0; text-decoration: none; display: inline-block; }
+.slg-btn.ghost:hover { background: #f1f8f4; color: #14664d; }
+.slg-summary { font-size: 0.85rem; color: #636e72; margin: 0 0 0.5rem; display: flex; gap: 0.8rem; flex-wrap: wrap; align-items: center; }
+.slg-summary b { color: #14664d; }
+.slg-card { background: #fff; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.06); overflow-x: auto; }
+.slg-card table { width: 100%; border-collapse: collapse; min-width: 1100px; }
+.slg-card th, .slg-card td { text-align: left; padding: 0.5rem 0.65rem; border-bottom: 1px solid #f1f3f5; font-size: 0.84rem; white-space: nowrap; }
+.slg-card th { background: #f8f9fa; font-weight: 600; color: #636e72; font-size: 0.75rem; letter-spacing: 0.3px; position: sticky; top: 0; }
+.slg-card tbody tr:hover { background: #f8fbf9; }
+.slg-card td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.slg-pos { color: #0b8457; font-weight: 600; }
+.slg-neg { color: #c0392b; font-weight: 600; }
+.slg-rev { display: inline-block; background: #ffe3e3; color: #c0392b; font-size: 0.72rem; font-weight: 600; padding: 0.1rem 0.4rem; border-radius: 6px; margin-left: 0.3rem; }
+.slg-type { display: inline-block; background: #e8f5ee; color: #14664d; font-size: 0.75rem; padding: 0.12rem 0.45rem; border-radius: 6px; }
+.slg-prod a { color: #14664d; text-decoration: none; }
+.slg-prod a:hover { text-decoration: underline; }
+.slg-prod .spec { color: #868e96; font-size: 0.78rem; margin-left: 0.3rem; }
+.slg-memo { color: #868e96; max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.slg-empty { padding: 2.5rem 1rem; text-align: center; color: #868e96; font-size: 0.95rem; }
+.slg-pager { display: flex; gap: 0.5rem; align-items: center; justify-content: center; margin-top: 0.9rem; flex-wrap: wrap; }
+.slg-pager a, .slg-pager span {
+    font-size: 0.85rem; padding: 0.35rem 0.7rem; border-radius: 8px;
+    border: 1px solid #d6dee0; background: #fff; color: #2d3436; text-decoration: none;
+}
+.slg-pager a:hover { background: #f1f8f4; color: #14664d; }
+.slg-pager .cur { background: #14664d; border-color: #14664d; color: #fff; font-weight: 600; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="slg-page">
+    <div class="slg-head">
+        <div>
+            <h1>📜 库存流水</h1>
+            <p class="subtitle">
+                按仓库、商品、业务类型、业务日期一次查全部流水。日期筛的是 <b>occurred_at</b>（订单业务日期），不是记账时间；
+                红冲不删原记录，以 <b>红冲</b> 标记追加。
+            </p>
+        </div>
+    </div>
+
+    {% if error %}<div class="slg-error">{{ error }}</div>{% endif %}
+
+    <form class="slg-filter" method="get" action="/stock-ledger">
+        <div class="fld">
+            <label for="warehouse_id">仓库</label>
+            <select id="warehouse_id" name="warehouse_id">
+                {% for w in warehouses %}
+                <option value="{{ w.id }}" {% if warehouse and warehouse.id == w.id %}selected{% endif %}>{{ w.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="fld">
+            <label for="product_id">商品 ID</label>
+            <input id="product_id" type="text" name="product_id" value="{{ product_id }}" placeholder="留空=全部">
+        </div>
+        <div class="fld">
+            <label for="biz_type">业务类型</label>
+            <select id="biz_type" name="biz_type">
+                <option value="">全部</option>
+                {% for b in biz_types %}
+                <option value="{{ b }}" {% if biz_type == b %}selected{% endif %}>{{ biz_labels.get(b, b) }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="fld">
+            <label for="date_from">开始日期</label>
+            <input id="date_from" type="date" name="date_from" value="{{ date_from }}">
+        </div>
+        <div class="fld">
+            <label for="date_to">结束日期</label>
+            <input id="date_to" type="date" name="date_to" value="{{ date_to }}">
+        </div>
+        <div class="fld">
+            <label for="page_size">每页</label>
+            <select id="page_size" name="page_size">
+                {% for n in [20, 50, 100, 200] %}
+                <option value="{{ n }}" {% if page_size == n %}selected{% endif %}>{{ n }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <button type="submit" class="slg-btn">查询</button>
+        <a href="/stock-ledger" class="slg-btn ghost">重置</a>
+    </form>
+
+    <div class="slg-summary">
+        <span>共 <b>{{ total }}</b> 条流水</span>
+        <span>第 <b>{{ page }}</b> / {{ pages }} 页</span>
+        {% if warehouse %}<span>仓库：<b>{{ warehouse.name }}</b></span>{% endif %}
+        {% if biz_type %}<span>类型：<b>{{ biz_labels.get(biz_type, biz_type) }}</b></span>{% endif %}
+        {% if product_id %}<span>商品 ID：<b>{{ product_id }}</b></span>{% endif %}
+        {% if date_from or date_to %}<span>日期：<b>{{ date_from or '不限' }} ~ {{ date_to or '不限' }}</b></span>{% endif %}
+    </div>
+
+    <div class="slg-card">
+        {% if rows %}
+        <table>
+            <thead>
+            <tr>
+                <th>业务日期</th><th>记账时间</th><th>商品</th><th>类型</th>
+                <th style="text-align:right;">数量</th><th>原始数量</th>
+                <th style="text-align:right;">余额</th><th>单据</th><th>明细行</th><th>操作人</th><th>备注</th>
+            </tr>
+            </thead>
+            <tbody>
+            {% for r in rows %}
+            <tr>
+                <td>{{ r.occurred_at or '—' }}</td>
+                <td style="color:#868e96;">{{ (r.created_at or '')[5:16] }}</td>
+                <td class="slg-prod">
+                    <a href="/stock?q={{ r.product_code|urlencode }}" title="到库存页查这个商品">{{ r.product_name or ('SKU #' ~ r.product_id) }}</a>
+                    {% if r.specification %}<span class="spec">{{ r.specification }}</span>{% endif %}
+                </td>
+                <td><span class="slg-type">{{ biz_labels.get(r.biz_type, r.biz_type) }}</span>{% if r.is_reversal %}<span class="slg-rev">红冲</span>{% endif %}</td>
+                <td class="num {{ 'slg-pos' if r.quantity > 0 else ('slg-neg' if r.quantity < 0 else '') }}">{{ r.quantity }} {{ r.unit or '' }}</td>
+                <td>{{ r.raw_quantity if r.raw_quantity is not none else '—' }} {{ r.raw_unit or '' }}</td>
+                <td class="num">{{ r.balance_after if r.balance_after is not none else '—' }}</td>
+                <td>{% if r.order_pk %}#{{ r.order_pk }}{% else %}—{% endif %}</td>
+                <td>{{ r.record_id or '—' }}</td>
+                <td>{% if r.operator_id %}#{{ r.operator_id }}{% else %}—{% endif %}</td>
+                <td class="slg-memo" title="{{ r.memo or '' }}">{{ r.memo or '—' }}</td>
+            </tr>
+            {% endfor %}
+            </tbody>
+        </table>
+        {% else %}
+        <div class="slg-empty">当前筛选条件下没有流水记录</div>
+        {% endif %}
+    </div>
+
+    {% if pages > 1 %}
+    <div class="slg-pager">
+        {% if page > 1 %}<a href="/stock-ledger?{{ qs(page=page-1) }}">上一页</a>{% endif %}
+        {% for n in range(1, pages + 1) %}
+            {% if n == page %}<span class="cur">{{ n }}</span>
+            {% elif n <= 2 or n >= pages - 1 or (n - page)|abs <= 2 %}
+            <a href="/stock-ledger?{{ qs(page=n) }}">{{ n }}</a>
+            {% elif n == 3 or n == pages - 2 %}<span>...</span>{% endif %}
+        {% endfor %}
+        {% if page < pages %}<a href="/stock-ledger?{{ qs(page=page+1) }}">下一页</a>{% endif %}
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

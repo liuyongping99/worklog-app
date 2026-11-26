@@ -1,6 +1,6 @@
 // 验证「商品编号独立成列」后，表头 / JS 建行 / 共享弹窗插行 / AI 比对列定位 对齐。
-// 2026-11-14 扩展:入库 + 出货两页都是 10 列,装柜仍是 9 列;
-// 出货页「未匹配」由页面钩子 window.productCodeMissingHtml 决定(红色),入库回退「—」。
+// 2026-11-24 扩展:入库 + 出货 + 装柜三页都是 10 列(装柜本轮补齐商品编号列);
+// 出货页「未匹配」由页面钩子 window.productCodeMissingHtml 决定(红色),入库/装柜回退「—」。
 // 跑法: node tools/_verify_inbound_code_column.js
 const { JSDOM } = require('jsdom');
 const fs = require('fs');
@@ -10,6 +10,7 @@ const ROOT = path.join(__dirname, '..');
 const read = p => fs.readFileSync(path.join(ROOT, 'templates', p), 'utf8');
 const inbound = read('inbound-records.html');
 const shipping = read('shipping-records.html');
+const loading = read('loading-orders.html');
 const modal = read('_smart_add_modal.html');
 const imgScript = read('_record_image_script.html');
 
@@ -37,11 +38,14 @@ function check(cond, label, extra) {
 }
 
 function realThead(tpl, label) {
-  const m = tpl.match(/<table class="record-table[\s\S]*?<thead>([\s\S]*?)<\/thead>/);
+  // 装柜页 thead 带 data-page-node-id 属性,不能写死 `<thead>`
+  const m = tpl.match(/<table class="record-table[\s\S]*?<thead[^>]*>([\s\S]*?)<\/thead>/);
   if (!m) { console.error('FAIL: 找不到 ' + label + ' 的 record-table 表头'); process.exit(1); }
   const table = document.createElement('table');
   table.className = 'record-table';
-  table.innerHTML = '<thead>' + m[1] + '</thead><tbody></tbody>';
+  // Jinja 注释里的 `<th>` 字样会被 jsdom 当成真元素,先剥掉再解析
+  const headHtml = m[1].replace(/\{#[\s\S]*?#\}/g, '');
+  table.innerHTML = '<thead>' + headHtml + '</thead><tbody></tbody>';
   document.body.appendChild(table);
   return table;
 }
@@ -49,24 +53,30 @@ function realThead(tpl, label) {
 // ── 真实模板表头 ──
 const inTable = realThead(inbound, '入库');
 const shTable = realThead(shipping, '出货');
+const loTable = realThead(loading, '装柜');
 function headInfo(table) {
   const ths = Array.from(table.querySelectorAll('thead th'));
   return {
     ths,
     code: ths.findIndex(th => th.classList.contains('product-code-col')),
-    name: ths.findIndex(th => th.textContent.trim() === '商品名称'),
+    // 装柜页表头叫「品名」,其余两页叫「商品名称」
+    name: ths.findIndex(th => ['商品名称', '品名'].indexOf(th.textContent.trim()) > -1),
     spec: ths.findIndex(th => th.classList.contains('spec-cell')),
   };
 }
-const inH = headInfo(inTable), shH = headInfo(shTable);
+const inH = headInfo(inTable), shH = headInfo(shTable), loH = headInfo(loTable);
 console.log('\n--- 表头（真实模板）---');
 console.log('入库: ' + inH.ths.map(t => t.textContent.trim()).join(' | '));
 console.log('出货: ' + shH.ths.map(t => t.textContent.trim()).join(' | '));
-check(inH.ths.length === 10 && shH.ths.length === 10, '两页表头都是 10 列',
-      '入库=' + inH.ths.length + ' 出货=' + shH.ths.length);
-check(inH.code === 2 && shH.code === 2, '编号列都在索引 2');
-check(inH.code < inH.name && shH.code < shH.name, '编号列都在商品名称之前');
-check(inH.spec === 4 && shH.spec === 4, '规格 th 都带 spec-cell（供 AI 比对列定位）');
+console.log('装柜: ' + loH.ths.map(t => t.textContent.trim()).join(' | '));
+check(inH.ths.length === 10 && shH.ths.length === 10 && loH.ths.length === 10,
+      '三页表头都是 10 列',
+      '入库=' + inH.ths.length + ' 出货=' + shH.ths.length + ' 装柜=' + loH.ths.length);
+check(inH.code === 2 && shH.code === 2 && loH.code === 2, '编号列都在索引 2');
+check(inH.code < inH.name && shH.code < shH.name && loH.code < loH.name,
+      '编号列都在商品名称之前');
+check(inH.spec === 4 && shH.spec === 4 && loH.spec === 4,
+      '规格 th 都带 spec-cell（供 AI 比对列定位）');
 check(/\.shipping-page \.record-table \.product-code-missing \{[^}]*color: #d63031/.test(shipping),
       '出货页 CSS 有红色「未匹配」');
 check(shipping.indexOf('window.productCodeMissingHtml = function()') > -1,
@@ -90,7 +100,7 @@ window.eval(`
   var applyImportFlagClass = function(){};
   var _smartFillOrderPk = 1;
 `);
-['productCodeInnerHtml', 'productCodeCellHtml', 'buildInboundRecordRow'].forEach(function(n) {
+['productUnitTipText', 'productCodeInnerHtml', 'productCodeCellHtml', 'buildInboundRecordRow'].forEach(function(n) {
   const src = extractFunc(inbound, n);
   if (!src) { console.error('FAIL: 抽取失败 ' + n); process.exit(1); }
   window.eval(src);
@@ -137,21 +147,27 @@ check(rowE.children[2].textContent.trim() === '未匹配', '文案为「未匹�
       rowE.children[2].textContent.trim());
 window.productCodeMissingHtml = undefined;
 
-console.log('\n--- 共享弹窗插行：装柜目标（9 列，零回归）---');
-const table2 = document.createElement('table');
-table2.className = 'record-table';
-table2.innerHTML = '<thead><tr>' +
-  '<th>序号</th><th class="eco-col">重点</th><th>商品名称</th><th>规格</th>' +
-  '<th>数量</th><th>单位</th><th>备注</th><th>辅助单位提示</th><th>操作</th>' +
-  '</tr></thead><tbody></tbody>';
-document.body.appendChild(table2);
-const rowC = window.buildShippingRecordRow(matched, table2.querySelector('tbody'));
-check(rowC.children.length === 9, '无编号列目标仍是 9 个 td', rowC.children.length + ' 个');
-check(!rowC.querySelector('.product-code-cell'), '不会凭空多出编号列');
+console.log('\n--- 共享弹窗插行：装柜目标（2026-11-24 起 10 列，有编号列）---');
+['productUnitTipText', 'loadingCodeBadgeHtml'].forEach(function(n) {
+  const src = extractFunc(loading, n);
+  check(!!src, '抽取装柜页 ' + n + ' 成功');
+  if (src) window.eval(src);
+});
+window.productCodeBadgeHtml = function(code, auxUnit) {
+  return window.loadingCodeBadgeHtml(code, auxUnit);
+};
+const loTbody = loTable.querySelector('tbody');
+const rowC = window.buildShippingRecordRow(
+  Object.assign({}, matched, {product_aux_unit: '1吨=5818码'}), loTbody);
+check(rowC.children.length === 10, '装柜表 = 10 个 td', rowC.children.length + ' 个');
+check(!!rowC.querySelector('.product-code-cell'), '装柜也有商品编号列');
+check((rowC.querySelector('.product-code-badge') || {}).getAttribute
+      && rowC.querySelector('.product-code-badge').getAttribute('title') === '辅单位：1吨=5818码',
+      '装柜编号悬浮提示读 product.aux_unit 原文');
 
 console.log('\n--- AI 比对列定位（规格是第 5 列）---');
 window.eval(extractFunc(imgScript, '_ensureMatchColumn'));
-[['入库', inTable, rowA], ['出货', shTable, rowD]].forEach(function(entry) {
+[['入库', inTable, rowA], ['出货', shTable, rowD], ['装柜', loTable, rowC]].forEach(function(entry) {
   const label = entry[0], table = entry[1], row = entry[2];
   const dataRow = document.createElement('tr');
   dataRow.innerHTML = row.innerHTML;
@@ -163,6 +179,29 @@ window.eval(extractFunc(imgScript, '_ensureMatchColumn'));
   check(matchIdx === specIdx + 1, label + '：AI 比对列插在「规格」之后',
         'specIdx=' + specIdx + ' matchIdx=' + matchIdx);
 });
+
+console.log('\n--- 商品编号悬浮提示（2026-11-24）---');
+check(shipping.indexOf('window.productCodeBadgeHtml = function(') > -1,
+      '出货页暴露编号徽章钩子');
+['productUnitTipText', 'productCodeInnerHtml'].forEach(function(n) {
+  const src = extractFunc(shipping, n);
+  check(!!src, '抽取出货页 ' + n + ' 成功');
+  if (src) window.eval(src);
+});
+window.productCodeBadgeHtml = function(code, auxUnit) {
+  return window.productCodeInnerHtml(code, auxUnit);
+};
+const tipRec = Object.assign({}, matched, {
+  product_aux_unit: '1支=46码',
+  piece_hint: '100张/件'  // 故意塞入换算结果，确认悬浮提示不会读它
+});
+const tipRow = window.buildShippingRecordRow(tipRec, shTbody);
+const tipBadge = tipRow.querySelector('.product-code-badge');
+const tipText = tipBadge ? (tipBadge.getAttribute('title') || '') : '';
+check(tipText === '辅单位：1支=46码',
+      '新增行悬浮提示只读 product.aux_unit 原文', tipText);
+check(tipBadge && tipBadge.textContent.trim() === '02100131',
+      '悬浮提示不影响编号本身显示');
 
 console.log('\n' + (failed ? 'FAILED: ' + failed + ' 项' : 'ALL PASS'));
 process.exit(failed ? 1 : 0);

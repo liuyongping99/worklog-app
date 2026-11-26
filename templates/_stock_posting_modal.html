@@ -19,6 +19,15 @@
     justify-content: center;
 }
 .stock-post-modal.show { display: flex; }
+/* 2026-11-25: 入库页「过账」按钮改软禁用 —— 原先 HTML disabled 与可用按钮视觉完全一致
+   (内联绿底覆盖 UA 默认灰化,opacity/cursor 也相同),点下去 onclick 不触发、无 toast,
+   用户只看到「无反应」。现在给灰化类当视觉提示,点击仍能进守卫拿到明确原因。 */
+.stock-post-btn.sp-disabled {
+    opacity: 0.5;
+    filter: grayscale(0.7);
+    cursor: not-allowed;
+}
+.stock-post-btn.sp-disabled:hover { opacity: 0.68; }
 .stock-post-modal .modal-dialog {
     background: #fff;
     border-radius: 12px;
@@ -142,6 +151,31 @@
     border-radius: 8px;
     padding: 0.4rem 0.6rem;
 }
+/* 跨单重叠提示(9.6b/D4)—— 出货与装柜都是出库,同批货可能两边各记一次 */
+.stock-post-modal .sp-block-cross {
+    border-color: #ffeaa7;
+    background: #fffaf0;
+}
+.stock-post-modal .sp-block-cross.has-posted {
+    border-color: #ff7675;
+    background: #fff5f5;
+}
+.stock-post-modal .sp-block-cross .sp-block-title { color: #d63031; }
+.stock-post-modal .sp-block-cross.has-posted .sp-block-title { color: #c0392b; }
+.stock-post-modal .sp-cross-doc {
+    font-size: 0.8rem;
+    padding: 0.35rem 0;
+    border-bottom: 1px dashed #eee;
+}
+.stock-post-modal .sp-cross-doc:last-child { border-bottom: none; }
+.stock-post-modal .sp-cross-flag {
+    font-weight: 700;
+    padding: 0.05rem 0.35rem;
+    border-radius: 4px;
+    margin-left: 0.3rem;
+}
+.stock-post-modal .sp-cross-flag.on { background: #ffe3e3; color: #c0392b; }
+.stock-post-modal .sp-cross-flag.off { background: #fff3cd; color: #b8860b; }
 /* 未启用提示块 */
 .stock-post-modal .sp-block-nt {
     border-color: #dfe6e9;
@@ -202,24 +236,11 @@
 .stock-badge.badge-posted { background: #d3f9d8; color: #0b8457; }
 .stock-badge.badge-skip { background: #ffeaa7; color: #b8860b; }
 .stock-badge.badge-rev { background: #ffe3e3; color: #d63031; }
-/* 轻提示(替代 alert) */
-.sp-toast {
-    position: fixed;
-    left: 50%;
-    bottom: 40px;
-    transform: translateX(-50%);
-    background: rgba(45,52,54,0.95);
-    color: #fff;
-    padding: 0.6rem 1.2rem;
-    border-radius: 8px;
-    font-size: 0.9rem;
-    z-index: 2000;
-    display: none;
-    box-shadow: 0 6px 20px rgba(0,0,0,0.25);
-    max-width: 80vw;
-}
-.sp-toast.show { display: block; }
-.sp-toast.sp-toast-err { background: rgba(214,48,49,0.96); }
+/* 2026-11-24 强制过账:生效日后未完整入账的单据 */
+.stock-badge.badge-required { background: #ffdbdb; color: #c92a2a; }
+.date-group.post-required { background: #fff5f5; border-left: 4px solid #e03131; }
+/* ⭐ 轻提示(替代 alert)的样式已统一到 app.css 的 .page-toast,
+   实现在 static/js/common.js 的 pageToast() —— 全站只有这一份。 */
 </style>
 
 <!-- 过账 / 扣减确认（标题与按钮文案由 STOCK_BIZ 在脚本里统一改写） -->
@@ -247,8 +268,6 @@
         </div>
     </div>
 </div>
-
-<div id="spToast" class="sp-toast"></div>
 
 <script>
 /* ── 过账 / 扣减弹框(阶段 4 · 阶段 9 泛化)──────────────────────────
@@ -302,15 +321,16 @@ function _spFindGroup(orderId) {
 var _stockPostCtx = {orderId: null, status: null};
 var _stockReverseCtx = {orderId: null};
 
+// ⭐ 轻提示统一走全局 pageToast()(static/js/common.js)——
+//    全站只有这一份实现,样式在 app.css 的 .page-toast。
+//    ⚠️ **绝不用原生 alert()** —— 在嵌入式/无头浏览器里会阻塞渲染线程,
+//       整页无响应(服务端 API 却一直 200,极易误判成后端挂了)。
 function _spToast(msg, isErr) {
-    var el = document.getElementById('spToast');
-    // ⚠️ **绝不用原生 alert()** —— 在嵌入式/无头浏览器里会阻塞渲染线程,
-    //    整页无响应(服务端 API 却一直 200,极易误判成后端挂了)。
-    if (!el) { if (window.console) console.error('[stock-post]', msg); return; }
-    el.textContent = msg;
-    el.className = 'sp-toast show' + (isErr ? ' sp-toast-err' : '');
-    clearTimeout(_spToast._t);
-    _spToast._t = setTimeout(function() { el.className = 'sp-toast'; }, 3200);
+    if (typeof pageToast !== 'function') {
+        if (window.console) console.error('[stock-post]', msg);
+        return;
+    }
+    pageToast(msg, isErr ? 'error' : 'info');
 }
 
 // 数量格式化:整数不拖小数,小数最多 6 位(跟后端容差 1e-6 对齐)
@@ -327,6 +347,9 @@ function _spFmtQty(v) {
 function _spBadgesHtml(d) {
     var h = '';
     var c = d.counts || {};
+    if (d.needs_posting) {
+        h += '<span class="stock-badge badge-required" title="该单创建于强制过账生效日后,必须全部明细入账">⛔ 待过账</span>';
+    }
     if (d.is_reversed) {
         h += '<span class="stock-badge badge-rev" title="已红字冲销,余额回到' + STOCK_BIZ.verb + '前">↩ 已冲销</span>';
     } else if ((c.posted || 0) > 0) {
@@ -351,6 +374,12 @@ function openStockPostModal(orderId) {
         .then(function(r) { return r.json(); })
         .then(function(d) {
             if (!d.success) { _spToast(d.error || '查询过账状态失败', true); return; }
+            // 2026-11-25: 软禁用按钮点击后也走到这里 —— 以 API 的 can_post 为准,
+            // 不让前端自己推算(与后端 /stock-status 口径一致)。给出具体原因,不再静默无反应。
+            if (!d.can_post) {
+                _spToast('本单没有待' + STOCK_BIZ.doneWord + '的行，无需' + STOCK_BIZ.verb, true);
+                return;
+            }
             _renderStockPostModal(d);
         })
         .catch(function(e) { _spToast('查询失败:' + e.message, true); });
@@ -434,6 +463,48 @@ function _renderStockPostModal(d) {
         } else {
             html += '<div class="sp-hint">余额 = 当前仓的对外显示值（未启用库存计算的商品恒为 0）。</div>';
         }
+        html += '</div>';
+    }
+
+    // ⭐ 阶段 9 · 9.6b/D4:跨单重叠提示
+    //   出货单与装柜单都是出库,同一批货可能两边各记一次 → 库存被扣两遍。
+    //   数据由后端 /stock-status 只读算出(同仓 + 日期±7天 + 同 SKU),
+    //   前端只负责显示,**不拦扣减、不改数字** —— 用户拍板「两个都扣」。
+    var hint = d.cross_doc_hint || {};
+    if (hint.enabled && hint.docs && hint.docs.length) {
+        var postedDocs = hint.docs.filter(function(g) { return g.already_posted; });
+        var strong = postedDocs.length > 0;
+        html += '<div class="sp-block sp-block-cross' + (strong ? ' has-posted' : '') + '">';
+        html += '<div class="sp-block-title">'
+              + (strong ? '🔴 可能重复扣减' : '⚠ 另一类单据也有这批货')
+              + '（' + hint.other_label + '）</div>';
+        html += '<div class="sp-hint" style="margin-top:0;">'
+              + '本单 ' + hint.sku_count + ' 个商品，也在 <b>' + hint.docs.length + '</b> 张'
+              + escHtml(hint.other_label) + '里出现（同仓库、单据日期相差 '
+              + hint.window_days + ' 天内）。出货与装柜都会扣库存，'
+              + (strong ? '其中 <b>' + postedDocs.length + '</b> 张<b>已经扣过</b> —— 再扣就是重复，请核对后决定。'
+                        : '请确认这批货是不是只应扣一次。')
+              + '</div>';
+        hint.docs.forEach(function(g) {
+            html += '<div class="sp-cross-doc">'
+                  + '📄 ' + escHtml(hint.other_label) + ' #' + g.order_id
+                  + ' · ' + escHtml(g.date || '-')
+                  + (g.customer ? ' · ' + escHtml(g.customer) : '');
+            if (g.posted_count) {
+                html += '<span class="sp-cross-flag on">已扣 ' + g.posted_count + ' 项</span>';
+            } else {
+                html += '<span class="sp-cross-flag off">未扣</span>';
+            }
+            html += '<div class="sp-hint" style="margin-top:0.15rem;">';
+            g.items.forEach(function(it) {
+                html += escHtml(it.product_name)
+                      + (it.specification ? ' · ' + escHtml(it.specification) : '')
+                      + ' × ' + escHtml(it.raw_quantity) + ' ' + escHtml(it.raw_unit)
+                      + (it.posted ? '（已扣）' : (it.reversed ? '（已冲销）' : '')) + '<br>';
+            });
+            html += '</div></div>';
+        });
+        html += '<div class="sp-hint">仅提示，不会阻止本单扣减；是否两边都扣请自行判断。</div>';
         html += '</div>';
     }
 
@@ -648,11 +719,16 @@ function refreshStockBadges(orderId) {
             if (!dg) return;
             var area = dg.querySelector('.stock-badge-area');
             if (area) area.innerHTML = _spBadgesHtml(d);
+            if (d.needs_posting) dg.classList.add('post-required');
+            else dg.classList.remove('post-required');
             var btn = dg.querySelector('.stock-post-btn');
             if (btn) {
                 var locked = dg.getAttribute('data-locked') === '1';
                 var canPost = locked && d.can_post;
-                btn.disabled = !canPost;
+                // 2026-11-25: 入库页已改软禁用(无 disabled 属性)→ 用类切视觉态,
+                //   点击仍进守卫拿提示;出货/装柜页仍是 disabled 属性 → 保持原行为。
+                if (btn.hasAttribute('disabled')) btn.disabled = !canPost;
+                else btn.classList.toggle('sp-disabled', !canPost);
                 btn.title = !locked ? '请先锁定订单'
                         : (canPost ? ('把这张单的数量' + (STOCK_BIZ.sign > 0 ? '计入' : '从库存里扣掉'))
                                    : ('本单没有待' + STOCK_BIZ.doneWord + '的行'));

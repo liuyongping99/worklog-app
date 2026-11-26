@@ -2,6 +2,7 @@
 """临时:阶段 7 实测 —— 给 pid=3 记一笔入库(余额 0 → 50),用于测「一键归零」。"""
 import os
 import sqlite3
+import sys
 import uuid
 from datetime import datetime
 
@@ -11,6 +12,9 @@ QTY = 50
 
 conn = sqlite3.connect(DB, timeout=30)
 conn.row_factory = sqlite3.Row
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _qty_compat import guard_legacy_seed
+guard_legacy_seed(conn, __file__)
 try:
     conn.execute('PRAGMA foreign_keys = OFF')
     ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')

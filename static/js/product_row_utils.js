@@ -310,7 +310,9 @@
                 var thead = tbody.parentNode.querySelector('thead tr');
                 var colspan = (thead && thead.children.length) || 9;
                 summaryRow.innerHTML =
-                    '<td colspan="' + Math.max(1, colspan - 5) + '" style="text-align:right;padding:0.6rem 0.75rem;color:#00b894;font-size:0.9rem;">备注支数:</td>' +
+                    // 2026-11-24:装柜新增商品编号列(共 10 列) —— 4 个尾部单元格之外的都并入首格,
+                    // 保证动态汇总行与表头列数一致(旧版 colspan-5 会少一格)。
+                    '<td colspan="' + Math.max(1, colspan - 4) + '" style="text-align:right;padding:0.6rem 0.75rem;color:#00b894;font-size:0.9rem;">备注支数:</td>' +
                     '<td style="padding:0.6rem 0.75rem;color:#2d3436;font-size:0.9rem;">' + summaryText1 + '</td>' +
                     '<td colspan="2" style="padding:0.6rem 0.75rem;color:#00b894;font-size:0.9rem;">明细支数:' + summaryText2 + '</td>' +
                     '<td style="padding:0.6rem 0.75rem;"></td>';

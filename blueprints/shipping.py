@@ -459,6 +459,9 @@ def shipping_records():
         for item in group['records']:
             item['product_code'] = Product.match_code(
                 item.get('product_name', ''), item.get('specification', ''), code_lookup)
+            # 2026-11-24:商品编号悬浮提示直接读 product.aux_unit 原文,不展示换算结果
+            item['product_aux_unit'] = Product.get_aux_unit_by_code(
+                item['product_code'], code_lookup)
             # 2026-09-29: 皮革/木板类不显示行级图片按钮 —— 模板守卫 `{% if not item.is_board %}`
             # 必须依赖此字段;若未设,模板里 item.is_board 为 undefined/falsy,按钮照旧显示。
             item['is_board'] = _is_board(item.get('product_name', ''))
@@ -740,6 +743,86 @@ def api_v1_shipping_orders_create():
     return jsonify({'success': True, 'order': {'id': order_id, 'date': date, 'customer': customer}}), 201
 
 
+# ── 复制已冲销单为新单（2026-11-24：省去重录）──────────────────────────
+@bp.route('/api/v1/shipping-orders/<int:order_id>/duplicate', methods=['POST'])
+def api_v1_shipping_orders_duplicate(order_id):
+    """把一张**已红字冲销**的出货单克隆成未锁定的新单。
+
+    ⚠️ 只对已冲销单开放：正常单没有重做的业务理由,克隆反而放大
+       「两张单都扣一次」的风险。判据用 get_stock_status 的 is_reversed。
+    只复制表头业务字段 + 明细文本;不碰图片 / 核查态 / AI 结果 / 库存流水。
+    新单全新 id + 全新 order_num,is_locked=0,走正常核查→锁定→扣减流程。
+    """
+    from blueprints.stock_posting import get_stock_status, SPEC_OUTBOUND, _tx_conn
+
+    order = ShippingOrder.get_by_id(order_id)
+    if not order:
+        return jsonify({'success': False, 'error': '订单不存在'}), 404
+
+    if not get_stock_status(order_id, SPEC_OUTBOUND).get('is_reversed'):
+        return jsonify({'success': False,
+                        'error': '只有已红字冲销的订单才能复制为新单'}), 403
+
+    data = request.get_json(silent=True) or {}
+    new_date = str(data.get('date') or order.get('date') or '').strip()
+    new_customer = str(data.get('customer') or order.get('customer') or '').strip()
+    if not new_date or not new_customer:
+        return jsonify({'success': False, 'error': '新单日期和客户不能为空'}), 400
+
+    now = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+    conn = _tx_conn()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        # 事务内再确认原单仍存在（防并发删单）
+        if not conn.execute('SELECT id FROM shipping_orders WHERE id = ?',
+                            (order_id,)).fetchone():
+            raise ValueError('原单已不存在')
+        records = conn.execute(
+            'SELECT product_name, specification, quantity, unit, remark, sort_order '
+            'FROM shipping_records WHERE order_pk = ? ORDER BY sort_order ASC, id ASC',
+            (order_id,)).fetchall()
+        new_num = conn.execute(
+            'SELECT COALESCE(MAX(order_num), 0) + 1 FROM shipping_orders '
+            'WHERE date = ? AND customer = ?', (new_date, new_customer)).fetchone()[0]
+        cur = conn.execute(
+            'INSERT INTO shipping_orders '
+            '(date, customer, order_num, created_at, is_locked, img_cols, order_note, warehouse_id) '
+            'VALUES (?, ?, ?, ?, 0, ?, ?, ?)',
+            (new_date, new_customer, new_num, now,
+             order.get('img_cols') or 1, order.get('order_note') or '',
+             order.get('warehouse_id') or 1))
+        new_id = cur.lastrowid
+        for r in records:
+            conn.execute(
+                'INSERT INTO shipping_records '
+                '(order_pk, product_name, specification, quantity, unit, remark, '
+                ' sort_order, created_at, verified, verified_warnings) '
+                'VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)',
+                (new_id, r['product_name'], r['specification'], r['quantity'],
+                 r['unit'], r['remark'] or '', r['sort_order'], now, '{}'))
+        conn.execute('COMMIT')
+    except Exception as e:
+        try:
+            conn.execute('ROLLBACK')
+        except Exception:
+            pass
+        current_app.logger.exception('duplicate shipping order failed')
+        return jsonify({'success': False, 'error': '复制失败: %s' % e}), 500
+    finally:
+        conn.close()
+
+    AuditLog.log('duplicate_order', 'shipping_order', new_id,
+                 detail={'source_order_id': order_id, 'date': new_date,
+                         'customer': new_customer, 'records': len(records)})
+    return jsonify({
+        'success': True,
+        'order': {'id': new_id, 'date': new_date,
+                  'customer': new_customer, 'order_num': new_num},
+        'copied_records': len(records),
+        'message': '已克隆为新单 #%s,请核查明细后锁定过账' % new_id,
+    }), 201
+
+
 @bp.route('/api/v1/shipping-orders/<int:order_id>', methods=['DELETE'])
 def api_v1_shipping_orders_delete(order_id):
     """删除出货单 → 200（有明细或图片时拒绝）"""
@@ -986,6 +1069,8 @@ def api_v1_shipping_orders_add_records_batch(order_id):
     for rec in records:
         rec['product_code'] = Product.match_code(
             rec.get('product_name', ''), rec.get('specification', ''), code_lookup)
+        rec['product_aux_unit'] = Product.get_aux_unit_by_code(
+            rec['product_code'], code_lookup)
 
     # 一条都没成功 → 400:让前端知道这次提交完全无效,而不是收一个 201 空响应当成功
     if not records:
@@ -1062,6 +1147,7 @@ def api_v1_shipping_orders_update_record(record_id):
     # 2026-11-14:改品名/规格后商品编号要重算 —— 前端行内编辑保存后刷新编号列
     updated['product_code'] = Product.match_code(
         updated.get('product_name', ''), updated.get('specification', ''))
+    updated['product_aux_unit'] = Product.get_aux_unit_by_code(updated['product_code'])
     AuditLog.log('update_record', 'shipping_order', updated['order_pk'], detail={'record_id': record_id})
     return jsonify({'success': True, 'record': updated})
 

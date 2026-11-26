@@ -60,6 +60,7 @@ def unified_search_api():
     customer = (data.get('customer') or '').strip() or None
     product_name = (data.get('product_name') or '').strip() or None
     specification = (data.get('specification') or '').strip() or None
+    only_reversed = bool(data.get('only_reversed'))
 
     try:
         results = UnifiedSearch.search(
@@ -69,6 +70,7 @@ def unified_search_api():
             customer=customer,
             product_name=product_name,
             specification=specification,
+            only_reversed=only_reversed,
         )
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500

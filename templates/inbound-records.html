@@ -51,6 +51,8 @@
     font-size: 0.72rem;
     line-height: 1.5;
     white-space: nowrap;
+    cursor: help;
+    border-bottom: 1px dashed #9aa5e8;
 }
 /* 订单备注弹框 */
 .note-modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1020; justify-content: center; align-items: center; }
@@ -649,6 +651,25 @@
     border: 2px solid #dc2626;
 }
 
+/* 2026-11-25: 操作列按钮压缩 ——「点数」后的绿色「✅ 已核查」提示被裁到只剩左边缘
+   (用户反馈 2026-11-25)。对齐装柜页 loading-orders.html:144-160 的同款修法。
+   成因: table-layout:fixed 下操作列固定 240px,按钮之间的 HTML 空白(每个 4~6px)
+        叠加 margin 后 7 个元素合计 ~300px,溢出 60px,
+        被 .inbound-page .section{overflow:hidden} 从右边界裁断。
+   修法: 1) font-size:0 折叠元素间空白  2) 间距统一交给 margin-right
+        3) white-space:normal —— 放不下的徽章换行显示,而不是被裁掉
+   ⚠️ td 上不能再写内联 white-space:nowrap(优先级高于本规则),服务端行 / JS 新增行都要去掉。 */
+.inbound-page .record-table .actions-cell {
+    white-space: normal;
+    font-size: 0;
+}
+.inbound-page .record-table .actions-cell > * {
+    margin-right: 0.1rem;
+    white-space: nowrap;
+    vertical-align: middle;
+}
+.inbound-page .record-table .actions-cell > *:last-child { margin-right: 0; }
+
 /* 2026-09-15: 操作列按钮统一中等尺寸 — 6 个按钮(▲▼✏️✕🖼️点数)单行排开,
    操作列扩到 28% 后给按钮留足空间。padding 适中,不挤压可点击区域。 */
 .inbound-page .record-table .actions-cell button,
@@ -816,6 +837,8 @@
     <div class="card">
         <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:1rem;">
             <h2 class="card-title" style="margin-bottom:0; border-bottom:none;">📋 入库记录</h2>
+            {% set _need_post_n = groups|selectattr('stock_post.needs_posting')|list|length %}
+            {% if _need_post_n %}<span class="stock-badge badge-required" title="从 2026-11-24 起创建、尚未全部过账的单据">⛔ 从今天起待过账 {{ _need_post_n }} 单</span>{% endif %}
             <div style="display:flex; align-items:center; gap:0.5rem;">
             <input type="text" id="searchInput" placeholder="🔍 搜索供应商/商品" style="padding:0.3rem 0.6rem; border:1px solid #dfe6e9; border-radius:6px; font-size:0.82rem; width:160px;">
             <button type="button" id="dateRangeBtn" style="padding:0.35rem 0.8rem; background:#e8f5e9; color:#00b894; border:1px solid #b2dfdb; border-radius:6px; font-size:0.82rem; cursor:pointer; font-weight:600; display:flex; align-items:center; gap:0.3rem;">⚙️ <span id="dateRangeLabel">{{ start_date }} ~ {{ end_date }}</span></button>
@@ -944,15 +967,16 @@
     
     <!-- 入库单列表 -->
     {% for group in groups %}
-    <div class="section date-group" data-order-id="{{ group.id }}" data-locked="{{ '1' if group.is_locked else '0' }}">
+    {% set sp = group.stock_post or {} %}
+    <div class="section date-group{% if sp.needs_posting %} post-required{% endif %}" data-order-id="{{ group.id }}" data-locked="{{ '1' if group.is_locked else '0' }}">
         <div class="group-header">
             <span class="group-date">{{ group.date }}</span>
             <span class="group-supplier">{{ group.supplier }}</span>
             <span class="group-num">#{{ group.order_num }}</span>
             {% if group.doc_number %}<span id="docNumber{{ group.id }}" style="font-size:0.75rem;color:#0984e3;background:#e8f4fd;padding:0.15rem 0.5rem;border-radius:10px;margin-left:0.25rem;">{{ group.doc_number }}</span>{% endif %}
             {# 2026-11-18 阶段 4:过账状态徽章(服务端渲染,口径同 /stock-status) #}
-            {% set sp = group.stock_post or {} %}
             <span class="stock-badge-area" data-order-id="{{ group.id }}">
+                {% if sp.needs_posting %}<span class="stock-badge badge-required" title="该单创建于强制过账生效日后,必须全部明细入账">⛔ 待过账</span>{% endif %}
                 {% if sp.is_reversed %}
                     <span class="stock-badge badge-rev" title="已红字冲销,余额回到过账前">↩ 已冲销</span>
                 {% elif sp.posted %}
@@ -981,9 +1005,11 @@
             {% set _skipped = sp.skipped or 0 %}
             {% set _can_post = group.is_locked and (_pending > 0 or _skipped > 0) %}
             <div style="display:flex; gap:0.5rem; margin-left:0.5rem;">
-                <button type="button" class="btn btn-sm stock-post-btn"
+                {# 2026-11-25: 不用 disabled —— 视觉和可用按钮完全一样,点了又没任何反馈(用户报「无反应」)。
+                   改软禁用:加 sp-disabled 类做灰化,点击仍进 openStockPostModal 的统一守卫弹明确提示。
+                   业务门槛不变(必须锁定 + 有待入账行),只是把静默拒绝改成可解释的反馈。 #}
+                <button type="button" class="btn btn-sm stock-post-btn{% if not _can_post %} sp-disabled{% endif %}"
                         style="background:#00b894; color:#fff;"
-                        {% if not _can_post %}disabled{% endif %}
                         title="{% if not group.is_locked %}请先锁定订单{% elif not _can_post %}本单没有待入账的行{% else %}把这张单的数量计入库存{% endif %}"
                         onclick="openStockPostModal({{ group.id }})">📥 过账</button>
                 <button type="button" class="btn btn-sm stock-reverse-btn"
@@ -1033,6 +1059,8 @@
             </thead>
             <tbody>
                 {% for record in group.records %}
+                {# 2026-11-24:编号悬浮提示 = product.aux_unit 原文,不换算支数/件数 #}
+                {% set _code_tip = ('辅单位：' ~ record.product_aux_unit) if record.product_aux_unit else '该商品未填辅单位' %}
                 <tr class="{% if record.qty_invalid %}row-out-of-stock{% elif record.mismatch == 'warn' or record.piece_mismatch == 'warn' %}row-warn{% elif record.mismatch == 'info' or record.piece_mismatch == 'info' %}row-info{% endif %}{% if '环保' in record.product_name %} row-eco{% endif %}"
                     data-record-id="{{ record.id }}"
                     {# 2026-09-18: data-count-unit/data-has-loose 让 JS 弹框按明细行实际单位显示「清点桶数」等 #}
@@ -1043,14 +1071,14 @@
                     <td style="text-align:center; color:#868e96; font-size:0.85rem;">{% if record.qty_invalid %}<span class="stock-icon" title="数量异常">❌</span>{% elif record.mismatch == 'warn' or record.piece_mismatch == 'warn' %}❌ {% elif record.mismatch == 'info' or record.piece_mismatch == 'info' %}💡 {% endif %}{{ loop.index }}</td>
                     <td class="eco-col">{% if '环保' in record.product_name %}<span class="eco-icon" title="环保产品">🌿</span>{% endif %}{% if '杂胶' in record.product_name and '加面' in (record.specification or '') %}<svg class="jia-mian-icon" viewBox="0 0 16 16" width="14" height="14" title="加面工艺"><defs><pattern id="mesh-{{ record.id }}" width="2" height="2" patternUnits="userSpaceOnUse"><path d="M 2 0 L 0 0 0 2" fill="none" stroke="currentColor" stroke-width="0.5"/></pattern></defs><rect width="16" height="16" fill="url(#mesh-{{ record.id }})"/><line x1="0" y1="8" x2="16" y2="8" stroke="currentColor" stroke-width="1"/></svg>{% endif %}</td>
                     {# 2026-11-14:商品编号独立成列,置于「商品名称」之前;未匹配到编号显示 — #}
-                    <td class="product-code-cell">{% if record.product_code %}<span class="product-code-badge">{{ record.product_code }}</span>{% else %}—{% endif %}</td>
+                    <td class="product-code-cell">{% if record.product_code %}<span class="product-code-badge" title="{{ _code_tip|e }}">{{ record.product_code }}</span>{% else %}—{% endif %}</td>
                     <td class="product-name-cell" data-record-id-cell="{{ record.id }}" title="{{ record.product_name }}">{{ record.product_name }}</td>
                     <td class="spec-cell">{{ record.specification }}</td>
                     <td class="qty-cell"><span class="qty-badge">{{ record.quantity }}</span></td>
                     <td class="unit-cell"><span class="unit-badge">{{ record.unit }}</span></td>
                     <td class="remark-cell{% if record.remark %} has-content{% endif %}">{{ record.remark or '—' }}</td>
                     <td class="unit-hint-cell" style="font-size:0.82rem;color:#e17055;">{{ record.unit_hint or '—' }}{% if record.piece_hint %}<br><span style="color:#0984e3;">{{ record.piece_hint }}</span>{% endif %}</td>
-                    <td class="actions-cell" style="white-space: nowrap;">
+                    <td class="actions-cell">
                         <button type="button" class="btn btn-sm move-up-btn lock-hide" data-id="{{ record.id }}" title="上移" style="background:#f0f0f0;color:#555;border:1px solid #ccc;padding:0.2rem 0.4rem;font-size:0.75rem;">▲</button>
                         <button type="button" class="btn btn-sm move-down-btn lock-hide" data-id="{{ record.id }}" title="下移" style="background:#f0f0f0;color:#555;border:1px solid #ccc;padding:0.2rem 0.4rem;font-size:0.75rem;">▼</button>
                         <button type="button" class="btn btn-primary btn-sm edit-inbound-btn lock-hide" data-id="{{ record.id }}">✏️</button>
@@ -1829,7 +1857,7 @@ setTimeout(() => {
                         // tds[0] = 索引列: 保留行号, 只更新 mismatchIcon
                         tds[0].textContent = mismatchIcon(newMismatch) + (tds[0].lastChild ? tds[0].lastChild.textContent : '');
                         // 2026-11-14:列序 [0]序号 [1]重点 [2]商品编号 [3]商品名称 [4]规格 [5]数量 [6]单位 [7]备注 [8]辅助提示 [9]操作
-                        tds[2].innerHTML = productCodeInnerHtml(r.product_code);
+                        tds[2].innerHTML = productCodeInnerHtml(r.product_code, r.product_aux_unit);
                         tds[3].textContent = r.product_name;
                         tds[4].textContent = r.specification;
                         tds[5].innerHTML = '<span class="qty-badge">' + escHtml(r.quantity) + '</span>';
@@ -2100,12 +2128,23 @@ setTimeout(() => {
 
 
     // ── 商品编号列(2026-11-14):服务端渲染 / JS 建行 / 行内编辑保存三处共用同一段 HTML ──
-    function productCodeInnerHtml(code) {
-        return code ? '<span class="product-code-badge">' + escHtml(code) + '</span>' : '—';
+    // 2026-11-24:悬浮提示读 product.aux_unit 原文,不展示 YPP 算出来的支数/件数
+    function productUnitTipText(auxUnit) {
+        return auxUnit ? ('辅单位：' + auxUnit) : '该商品未填辅单位';
     }
-    function productCodeCellHtml(code) {
-        return '<td class="product-code-cell">' + productCodeInnerHtml(code) + '</td>';
+    function productCodeInnerHtml(code, auxUnit) {
+        if (!code) return '—';
+        return '<span class="product-code-badge" title="'
+             + escHtml(productUnitTipText(auxUnit)) + '">'
+             + escHtml(code) + '</span>';
     }
+    function productCodeCellHtml(code, auxUnit) {
+        return '<td class="product-code-cell">' + productCodeInnerHtml(code, auxUnit) + '</td>';
+    }
+    // 共享弹窗新增行走这个钩子(入库页自己的「未匹配」仍是「—」)
+    window.productCodeBadgeHtml = function(code, auxUnit) {
+        return productCodeInnerHtml(code, auxUnit);
+    };
 
     // ── 构建入库明细行 ──
     function buildInboundRecordRow(rec, orderPk, tbody) {
@@ -2149,14 +2188,14 @@ setTimeout(() => {
         tr.innerHTML =
             '<td style="text-align:center; color:#868e96; font-size:0.85rem;"' + (flagTitle ? ' title="' + escAttr(flagTitle) + '"' : '') + '>' + prefixHtml + (existingRows + 1) + '</td>' +
             ecoTd +
-            productCodeCellHtml(rec.product_code) +
+            productCodeCellHtml(rec.product_code, rec.product_aux_unit) +
             '<td class="product-name product-name-cell" style="max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + escapedName + '">' + escHtml(rec.product_name) + '</td>' +
             '<td class="spec spec-cell">' + escHtml(rec.specification || '') + '</td>' +
             '<td class="qty-cell"><span class="qty-badge">' + escHtml(rec.quantity) + '</span></td>' +
             '<td class="unit-cell"><span class="unit-badge">' + escHtml(rec.unit) + '</span></td>' +
             '<td class="remark-cell' + (rec.remark ? ' has-content' : '') + '">' + escHtml(rec.remark || '-') + '</td>' +
             '<td class="unit-hint-cell" style="font-size:0.82rem;color:#e17055;">' + escHtml(unitHint) + (pieceHint ? '<br><span style="color:#0984e3;">' + escHtml(pieceHint) + '</span>' : '') + '</td>' +
-            '<td style="white-space:nowrap;">' +
+            '<td class="actions-cell">' +
                 '<button type="button" class="btn btn-sm move-up-btn lock-hide" data-id="' + rec.id + '" title="上移" style="background:#f0f0f0;color:#555;border:1px solid #ccc;padding:0.2rem 0.4rem;font-size:0.75rem;">▲</button> ' +
                 '<button type="button" class="btn btn-sm move-down-btn lock-hide" data-id="' + rec.id + '" title="下移" style="background:#f0f0f0;color:#555;border:1px solid #ccc;padding:0.2rem 0.4rem;font-size:0.75rem;">▼</button> ' +
                 '<button type="button" class="btn btn-primary btn-sm edit-inbound-btn lock-hide" data-id="' + rec.id + '">✏️</button> ' +
@@ -2231,7 +2270,7 @@ setTimeout(() => {
                         var newMismatch = checkInboundMismatch(r.remark || '', r.quantity, r.product_name, r.specification || '');
                         // 2026-11-14: tds[0]=索引列;可编辑列从 tds[3] 起(tds[2] 是只读的商品编号)
                         tds[0].textContent = mismatchIcon(newMismatch) + (tds[0].lastChild ? tds[0].lastChild.textContent : '');
-                        tds[2].innerHTML = productCodeInnerHtml(r.product_code);
+                        tds[2].innerHTML = productCodeInnerHtml(r.product_code, r.product_aux_unit);
                         tds[3].textContent = r.product_name;
                         tds[3].title = r.product_name;
                         tds[4].textContent = r.specification || '';

@@ -6,6 +6,7 @@
 """
 import os
 import sqlite3
+import sys
 import uuid
 from datetime import datetime
 
@@ -13,6 +14,9 @@ DB = os.environ.get('WORKLOG_DB') or r'D:\worklog-app\worklog_stage7_tmp.db'
 
 conn = sqlite3.connect(DB, timeout=30)
 conn.row_factory = sqlite3.Row
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _qty_compat import guard_legacy_seed
+guard_legacy_seed(conn, __file__)
 try:
     conn.execute('PRAGMA foreign_keys = OFF')
     rows = conn.execute(

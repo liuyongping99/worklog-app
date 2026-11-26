@@ -388,7 +388,9 @@
             box.innerHTML = '<h4>该商品在本仓还没有流水记录</h4>';
             return;
           }
-          var html = '<h4>流水明细（最近 ' + d.rows.length + ' 条，共 ' + d.total + ' 条）</h4><table>' +
+          var html = '<h4>流水明细（最近 ' + d.rows.length + ' 条，共 ' + d.total + ' 条）' +
+            '<a href="/stock-ledger?product_id=' + encodeURIComponent(pid) + '&warehouse_id=' + encodeURIComponent(wid) +
+            '" style="margin-left:0.8rem;font-size:0.8rem;color:#14664d;text-decoration:none;">查看全部流水 →</a></h4><table>' +
             '<tr><th>业务日期</th><th>类型</th><th>数量</th><th>单位</th><th>原数量</th>' +
             '<th>单据</th><th>备注</th></tr>';
           d.rows.forEach(function (r) {

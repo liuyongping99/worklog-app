@@ -41,6 +41,7 @@
 import collections
 import sqlite3
 from dataclasses import dataclass
+from datetime import date as _date, timedelta as _timedelta
 
 from models._db import get_db
 from models.inventory import (ProductStock, StockLedger, StockPosting,
@@ -58,6 +59,17 @@ TOL = 1e-6
 BIZ_INBOUND = 'inbound'
 BIZ_OUTBOUND = 'outbound'
 BIZ_LOADING = 'loading'
+
+# 2026-11-24 起创建的单据必须过账(按 created_at 判定,不看业务日期 date)。
+# 判定放宽为「创建日 >= 生效日」——今天补录的旧日期单同样强制。
+POSTING_REQUIRED_FROM = '2026-11-24'
+
+
+def _is_posting_required(created_at):
+    """是否属于强制过账单据。created_at 形如 '2026-11-24 12:39:49'。"""
+    if not created_at:
+        return False
+    return str(created_at).strip().replace('T', ' ')[:10] >= POSTING_REQUIRED_FROM
 
 
 @dataclass(frozen=True)
@@ -257,7 +269,8 @@ def post_order(spec, order_id, operator_id=None, operator_name=''):
             raise PostingError(f'{spec.label}不存在', 404)
         order = dict(order_row)
 
-        # 闸门①:先锁定才能过账
+        # 闸门①:先锁定才能过账(两步流程保持不变)。
+        # 2026-11-24 起只加「待过账」提示,不合并按钮、不自动锁定。
         if not order.get('is_locked'):
             raise PostingError('请先核查并锁定该订单,再执行过账', 409)
 
@@ -718,6 +731,122 @@ def has_live_posting(biz_type, order_pk):
         conn.close()
 
 
+def find_cross_doc_hint(spec, order, wanted_pids, index, conn, window_days=7):
+    """跨单重叠提示(阶段 9 · 9.6b / D4)—— 纯只读,不建表、不写库、不改单据。
+
+    出货单与装柜单**都是出库**,同一批货可能两边各记一次 → 库存被扣两遍。
+    用户拍板「两个都扣、不做单据关联」,所以这里**不拦、不改账**,只把
+    「本单这些 SKU 在对方单据里也出现了」摆到弹框上,由用户自己判断。
+
+    判据(三条同时满足才算重叠):
+      ① 同仓库            —— 跨仓不比
+      ② 日期 ±window_days —— 同批货不会隔太久;过宽会把无关单全捞进来
+      ③ 同一个 product_id —— 复用 resolve_product,不靠自由文本硬比
+
+    ⚠️ 只提示,不影响 can_post / 过账结果 —— 这是「提醒」不是「守卫」。
+    """
+    if spec.biz_type not in (BIZ_OUTBOUND, BIZ_LOADING):
+        return {'enabled': False}
+    wanted = set(int(p) for p in (wanted_pids or []))
+    other = SPECS[BIZ_LOADING if spec.biz_type == BIZ_OUTBOUND else BIZ_OUTBOUND]
+    if not wanted:
+        return {'enabled': True, 'docs': [], 'sku_count': 0,
+                'other_label': other.label, 'window_days': window_days}
+
+    wid = int(order.get('warehouse_id') or 1)
+    base_date = (order.get('date') or '').strip()
+    try:
+        d0 = _date.fromisoformat(base_date)
+        lo, hi = (d0 - _timedelta(days=window_days)).isoformat(), \
+                 (d0 + _timedelta(days=window_days)).isoformat()
+    except (ValueError, TypeError):
+        return {'enabled': True, 'docs': [], 'sku_count': 0,
+                'other_label': other.label, 'window_days': window_days,
+                'note': '订单日期缺失或格式异常,跳过跨单比对'}
+
+    rows = conn.execute(
+        f'SELECT o.id AS order_id, o.date, o.customer, o.order_num, '
+        f'       r.product_name, r.specification, r.quantity, r.unit '
+        f'FROM {other.order_table} o '
+        f'JOIN {other.record_table} r ON r.order_pk = o.id '
+        f'WHERE o.warehouse_id = ? AND o.date BETWEEN ? AND ? AND o.id != ? '
+        f'ORDER BY o.date DESC, o.id DESC, r.sort_order ASC, r.id ASC',
+        (wid, lo, hi, int(order.get('id') or 0))).fetchall()
+
+    groups = collections.OrderedDict()
+    for r in rows:
+        product, _how = resolve_product(
+            r['product_name'], r['specification'], None, index)
+        if product is None or int(product['product_id']) not in wanted:
+            continue
+        oid = int(r['order_id'])
+        g = groups.get(oid)
+        if g is None:
+            g = groups[oid] = {
+                'order_id': oid, 'date': r['date'] or '',
+                'customer': r['customer'] or '', 'order_num': r['order_num'] or '',
+                'items': [],
+            }
+        g['items'].append({
+            'product_id': int(product['product_id']),
+            'product_name': r['product_name'] or '',
+            'specification': r['specification'] or '',
+            'raw_quantity': r['quantity'], 'raw_unit': r['unit'] or '',
+        })
+
+    if not groups:
+        return {'enabled': True, 'docs': [], 'sku_count': 0,
+                'other_label': other.label, 'window_days': window_days}
+
+    # 对方这些单据里,命中 SKU 是否已有「未冲销」的流水 —— 已扣过还再扣 = 真重复
+    oids = sorted(groups)
+    marks = ','.join(['?'] * len(oids))
+    led = conn.execute(
+        f'SELECT order_pk, product_id, uniq_key, is_reversal '
+        f'FROM stock_ledger WHERE biz_type = ? AND order_pk IN ({marks})',
+        [other.biz_type] + oids).fetchall()
+    rev_keys = {r['uniq_key'] for r in led if r['is_reversal']}
+    live_pids = collections.defaultdict(set)
+    reversed_pids = collections.defaultdict(set)
+    for r in led:
+        pid = int(r['product_id'] or 0)
+        if r['is_reversal']:
+            reversed_pids[int(r['order_pk'])].add(pid)
+        elif (r['uniq_key'] + ':rev') not in rev_keys:
+            live_pids[int(r['order_pk'])].add(pid)
+
+    docs = []
+    all_pids = set()
+    for oid in oids:
+        g = groups[oid]
+        posted, reversed_here = set(), set()
+        for it in g['items']:
+            pid = it['product_id']
+            all_pids.add(pid)
+            it['posted'] = pid in live_pids.get(oid, set())
+            it['reversed'] = pid in reversed_pids.get(oid, set())
+            if it['posted']:
+                posted.add(pid)
+            if it['reversed']:
+                reversed_here.add(pid)
+        # 一行可能重复命中同一 SKU(不同明细行),按 pid 去重展示
+        seen = set()
+        uniq_items = []
+        for it in g['items']:
+            if it['product_id'] in seen:
+                continue
+            seen.add(it['product_id'])
+            uniq_items.append(it)
+        g['items'] = uniq_items
+        g['posted_count'] = len(posted)
+        g['reversed_count'] = len(reversed_here)
+        g['already_posted'] = bool(posted)
+        docs.append(g)
+
+    return {'enabled': True, 'docs': docs, 'sku_count': len(all_pids),
+            'other_label': other.label, 'window_days': window_days}
+
+
 def get_stock_status(order_id, spec=None):
     """某单据的过账状态:已过账 / 跳过清单 / 未启用提示 / 能否过账 / **当前余额**。
 
@@ -738,6 +867,7 @@ def get_stock_status(order_id, spec=None):
         if not order_row:
             raise PostingError(f'{spec.label}不存在', 404)
         order = dict(order_row)
+        required = _is_posting_required(order.get('created_at'))
         wid = int(order.get('warehouse_id') or 1)
         # 阶段 4:弹框要显示仓库名(不只是 id)
         wh_row = conn.execute(
@@ -901,12 +1031,22 @@ def get_stock_status(order_id, spec=None):
             'AND is_reversal = 1', (spec.biz_type, order_id)).fetchall()}
         has_live = any(f'{r["uniq_key"]}:rev' not in rev_keys
                        for r in posted_rows)
+
+        # 9.6b/D4:跨单重叠提示必须在 conn 关闭前算完(纯只读)
+        cross_hint = find_cross_doc_hint(spec, order, wanted_pids, index, conn)
     finally:
         conn.close()
+
+    # 「全部入账才算完成」:pending / 未解决 skipped 都为 0,且至少入过一行账。
+    # 已冲销单仍算「曾完整过账」(正向流水还在账上,只是被反向流水抵掉)。
+    is_complete = (posted_n > 0 and pending_n == 0 and skipped_n == 0)
 
     return {
         'label': spec.label,
         'sign': spec.sign,
+        'posting_required': required,
+        'is_complete': is_complete,
+        'needs_posting': bool(required and not is_complete),
         'order': {
             'id': order_id,
             'date': order.get('date'),
@@ -933,7 +1073,9 @@ def get_stock_status(order_id, spec=None):
         'skipped': [s for s in skips if not s.get('resolved')],
         'skipped_all': skips,
         'not_tracking': untracked,
-        # 能不能点「过账」:必须已锁定,且还有没入账的行
+        # 9.6b/D4:跨单重叠提示(纯只读,不影响 can_post)
+        'cross_doc_hint': cross_hint,
+        # 能不能点「过账」:必须已锁定,且还有没入账的行(两步流程不变)
         'can_post': bool(order.get('is_locked')) and (pending_n > 0 or skipped_n > 0),
         # 能不能冲销:还有没被冲销的入账流水
         'can_reverse': bool(has_live),
@@ -951,13 +1093,17 @@ def get_stock_status_bulk(order_ids, spec=None):
        会打出同样多个请求(还带 N 次建连)。这里一次连接查完,O(1) 次查询。
 
     返回 {order_id: {posted, skipped, pending, total,
-                     has_posting, is_reversed, can_reverse}}
+                     has_posting, is_reversed, can_reverse,
+                     posting_required, is_complete, needs_posting}}
 
     口径与 `get_stock_status` 完全一致:
       · posted  = 有正向流水的明细行数
       · skipped = 未解决的跳过行数(resolved=0)
       · pending = 总行数 − posted − skipped
       · can_reverse = 还有**没被冲销**的正向流水(A6 守卫同一口径:流水为准)
+      · posting_required = created_at >= POSTING_REQUIRED_FROM(按创建时间,非业务日期)
+      · is_complete = 至少入一行 + pending=0 + skipped=0;已冲销仍算曾完整过账
+      · needs_posting = posting_required 且未完整过账 → 页面红标提示(不拦流程)
     """
     spec = spec or SPEC_INBOUND
     ids = []
@@ -973,6 +1119,13 @@ def get_stock_status_bulk(order_ids, spec=None):
     marks = ','.join(['?'] * len(ids))
     conn = _tx_conn()
     try:
+        required_ids = set()
+        for r in conn.execute(
+                f'SELECT id, created_at FROM {spec.order_table} WHERE id IN ({marks})',
+                ids).fetchall():
+            if _is_posting_required(r['created_at']):
+                required_ids.add(int(r['id']))
+
         totals = {oid: 0 for oid in ids}
         for r in conn.execute(
                 f'SELECT order_pk, COUNT(*) AS n FROM {spec.record_table} '
@@ -1024,6 +1177,9 @@ def get_stock_status_bulk(order_ids, spec=None):
         pending_n = max(0, total - posted_n - skipped_n)
         statuses = batch_status[oid]
         has_live = any(f'{k}:rev' not in rev_keys[oid] for k in posted_keys[oid])
+        # 与单笔状态同一口径:至少入过一行 + 无待入账 + 无未解决跳过 = 完整过账
+        is_complete = (posted_n > 0 and pending_n == 0 and skipped_n == 0)
+        required = oid in required_ids
         out[oid] = {
             'total': total,
             'posted': posted_n,
@@ -1032,5 +1188,8 @@ def get_stock_status_bulk(order_ids, spec=None):
             'has_posting': bool(statuses),
             'is_reversed': any(s == 'reversed' for s in statuses),
             'can_reverse': bool(has_live),
+            'posting_required': required,
+            'is_complete': is_complete,
+            'needs_posting': bool(required and not is_complete),
         }
     return out

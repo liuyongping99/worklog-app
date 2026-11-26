@@ -348,16 +348,20 @@ class Product:
             {
               'exact': {(商品名, 规格): 商品编号},      # 精确命中
               'norm':  {(去空格商品名, 规格): 商品编号},  # 名称去空格后命中
+              'aux':   {商品编号: product.aux_unit 原文}, # 2026-11-24 编号悬浮提示
             }
         匹配口径与 find_by_name_and_spec 一致(精确 → 同名默认行 → 去空格同名)。
         """
         conn = get_db()
         cursor = conn.cursor()
-        cursor.execute('SELECT product_code, product_name, specification FROM product ORDER BY product_id')
+        cursor.execute(
+            'SELECT product_code, product_name, specification, aux_unit '
+            'FROM product ORDER BY product_id')
         rows = cursor.fetchall()
         conn.close()
         exact = {}
         norm = {}
+        aux = {}
         for row in rows:
             code = row['product_code'] or ''
             if not code:
@@ -366,7 +370,18 @@ class Product:
             spec = row['specification'] or ''
             exact.setdefault((name, spec), code)
             norm.setdefault((_normalize_product_name(name), spec), code)
-        return {'exact': exact, 'norm': norm}
+            # 与 exact 同一「首行胜出」口径,避免重复编号时悬浮提示跳到别的行
+            aux.setdefault(code, row['aux_unit'] or '')
+        return {'exact': exact, 'norm': norm, 'aux': aux}
+
+    @staticmethod
+    def get_aux_unit_by_code(product_code, lookup=None):
+        """按商品编号取 product.aux_unit 原文(不换算、不补足);为空返回空串。"""
+        if not product_code:
+            return ''
+        if lookup is None:
+            lookup = Product.get_code_lookup()
+        return (lookup.get('aux') or {}).get(product_code, '')
 
     @staticmethod
     def match_code(product_name, specification='', lookup=None):

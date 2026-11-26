@@ -190,6 +190,8 @@ def inbound_records():
         for item in group['records']:
             item['product_code'] = Product.match_code(
                 item.get('product_name', ''), item.get('specification', ''), code_lookup)
+            item['product_aux_unit'] = Product.get_aux_unit_by_code(
+                item['product_code'], code_lookup)
             ypp = _get_ypp(item['product_name'], item.get('specification', ''))
             item['unit_hint'] = calc_hint(item['quantity'], ypp, unit=item.get('unit', ''), remark=item.get('remark', ''))
             item['mismatch'] = _check_remark(
@@ -545,6 +547,7 @@ def api_v1_inbound_orders_add_record(order_id):
     # 2026-11-13:回传商品编号 —— 前端新增行时在「规格」后显示编号
     record['product_code'] = Product.match_code(
         record.get('product_name', ''), record.get('specification', ''))
+    record['product_aux_unit'] = Product.get_aux_unit_by_code(record['product_code'])
     AuditLog.log('add_record', 'inbound_order', order_id, detail={'product': product_name, 'qty': quantity, 'unit': data.get('unit', '支')})
     return jsonify({'success': True, 'id': record_id, 'record': record}), 201
 
@@ -609,6 +612,8 @@ def api_v1_inbound_orders_add_records_batch(order_id):
                 (order_id, rec.get('product_name', ''), rec.get('specification', ''),
                  str(rec.get('quantity', '')), unit, rec.get('remark', ''),
                  sort_order, datetime.now().strftime('%Y-%m-%d %H:%M:%S')))
+            _code = Product.match_code(
+                rec.get('product_name', ''), rec.get('specification', ''), code_lookup)
             result_records.append({
                 'id': cursor.lastrowid,
                 'order_pk': order_id,
@@ -619,8 +624,9 @@ def api_v1_inbound_orders_add_records_batch(order_id):
                 'remark': rec.get('remark', ''),
                 'sort_order': sort_order,
                 # 2026-11-13:回传商品编号 —— 前端批量新增行时在「规格」后显示编号
-                'product_code': Product.match_code(
-                    rec.get('product_name', ''), rec.get('specification', ''), code_lookup),
+                'product_code': _code,
+                # 2026-11-24:编号悬浮提示直接读 product.aux_unit 原文
+                'product_aux_unit': Product.get_aux_unit_by_code(_code, code_lookup),
             })
         conn.commit()
         if result_records:
@@ -695,6 +701,7 @@ def api_v1_inbound_orders_update_record(record_id):
     # 2026-11-13:改品名/规格后商品编号要重算 —— 前端刷新「规格」后的编号
     updated['product_code'] = Product.match_code(
         updated.get('product_name', ''), updated.get('specification', ''))
+    updated['product_aux_unit'] = Product.get_aux_unit_by_code(updated['product_code'])
     AuditLog.log('update_record', 'inbound_order', updated['order_pk'], detail={'record_id': record_id})
     return jsonify({'success': True, 'record': updated})
 

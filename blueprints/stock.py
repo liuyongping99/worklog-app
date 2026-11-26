@@ -328,6 +328,73 @@ def stock_page():
     )
 
 
+@bp.route('/stock-ledger')
+def stock_ledger_page():
+    """全量库存流水页 —— 一次列出所有 SKU 的过账流水。
+
+    ⚠️ 只读页,复用 `StockLedger.list_ledger/count_ledger` 与
+       `/api/v1/stock/ledger` **完全相同的查询口径**:
+         · 日期筛的是 `occurred_at`(业务日期 = 订单 date),不是 created_at
+         · date_from / date_to 闭区间
+         · 红冲行保留在原流水里,is_reversal=1
+    页面是服务端渲染(首屏即有数据),筛选走普通 GET 表单,不依赖 JS。
+    """
+    error = None
+    try:
+        warehouse = _resolve_warehouse(request.args.get('warehouse_id'))
+        biz_type = (request.args.get('biz_type') or '').strip() or None
+        if biz_type and biz_type not in BIZ_TYPES:
+            raise ValueError(f'biz_type 只能是 {"/".join(BIZ_TYPES)}')
+        date_from = _parse_date(request.args.get('date_from'), 'date_from')
+        date_to = _parse_date(request.args.get('date_to'), 'date_to')
+        if date_from and date_to and date_from > date_to:
+            raise ValueError('开始日期不能晚于结束日期')
+        product_raw = (request.args.get('product_id') or '').strip()
+        product_id = int(product_raw) if product_raw else None
+        page, page_size = _parse_paging()
+    except (ValueError, TypeError) as e:
+        error = str(e)
+        warehouse = None
+        biz_type = None
+        date_from = date_to = None
+        product_id = None
+        product_raw = ''
+        page, page_size = 1, 50
+
+    if not error:
+        rows = StockLedger.list_ledger(
+            int(warehouse['id']), product_id=product_id, biz_type=biz_type,
+            date_from=date_from, date_to=date_to,
+            limit=page_size, offset=(page - 1) * page_size)
+        total = StockLedger.count_ledger(
+            int(warehouse['id']), product_id=product_id, biz_type=biz_type,
+            date_from=date_from, date_to=date_to)
+        pages = max(1, (total + page_size - 1) // page_size)
+    else:
+        rows, total, pages = [], 0, 1
+
+    return render_template(
+        'stock-ledger.html',
+        page_title='库存流水',
+        error=error,
+        warehouses=Warehouse.list_all(),
+        warehouse=warehouse,
+        biz_types=BIZ_TYPES,
+        biz_labels={'opening': '期初', 'inbound': '入库', 'adjust': '调整',
+                    'outbound': '出货', 'loading': '装柜'},
+        biz_type=biz_type or '',
+        product_id=product_raw,
+        date_from=date_from or '',
+        date_to=date_to or '',
+        rows=rows,
+        total=total,
+        page=page,
+        pages=pages,
+        page_size=page_size,
+        qs=_qs,
+    )
+
+
 # ── REST ──────────────────────────────────────────────────────
 @bp_api.route('/warehouses', methods=['GET'])
 def api_warehouses():

@@ -249,8 +249,8 @@ window.handleFileSelect = function(files) {
 
 function showPreview(file) {
     if (!file) return;
-    if (!file.type || file.type.indexOf('image/') !== 0) { alert('请选择图片文件！'); return; }
-    if (file.size > 20 * 1024 * 1024) { alert('图片大小不能超过 20MB！'); return; }
+    if (!file.type || file.type.indexOf('image/') !== 0) { pageToast('请选择图片文件！', 'warn'); return; }
+    if (file.size > 20 * 1024 * 1024) { pageToast('图片大小不能超过 20MB！', 'warn'); return; }
     pendingFile = file;
     uploadImageRotation = 0;
     var reader = new FileReader();
@@ -312,7 +312,7 @@ function getRotatedImageFile(file, rotation) {
 }
 
 window.confirmUpload = function() {
-    if (!pendingFile || !currentUploadTarget) { alert('请先选择图片'); return; }
+    if (!pendingFile || !currentUploadTarget) { pageToast('请先选择图片', 'warn'); return; }
     var savedTarget = currentUploadTarget;
     // 按 target.type 拼 URL:
     //   'order'  → IMAGE_API + '/<order_pk>/images'
@@ -373,12 +373,12 @@ window.confirmUpload = function() {
             }
         } else {
             _restoreBtn();
-            alert('上传失败：' + (data.error || '未知错误'));
+            pageToast('上传失败：' + (data.error || '未知错误'), 'error');
         }
     }).catch(function(err) {
         _restoreBtn();
         console.error('图片上传 error:', err);
-        alert('图片上传失败：' + (err && err.message ? err.message : err));
+        pageToast('图片上传失败：' + (err && err.message ? err.message : err), 'error');
     });
 };
 
@@ -426,7 +426,7 @@ document.getElementById('imageModal').addEventListener('click', function(e) {
                 return;
             }
         }
-        alert('请拖入图片文件');
+        pageToast('请拖入图片文件', 'warn');
     });
 })();
 </script>

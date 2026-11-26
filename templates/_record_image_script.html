@@ -230,8 +230,8 @@ function bindDeleteImageButtons() {
                             // 兜底: 没找到容器，直接刷新页面
                             location.reload();
                         }
-                    } else { alert('删除失败：' + (data.error || '')); }
-                }).catch(function(err) { alert('请求失败：' + err); });
+                    } else { pageToast('删除失败：' + (data.error || ''), 'error'); }
+                }).catch(function(err) { pageToast('请求失败：' + err, 'error'); });
             });
         });
     });
@@ -712,12 +712,12 @@ function bindManualConfirmButtons() {
                 } else {
                     self.disabled = false;
                     self.textContent = '✓ 确认通过';
-                    alert('确认失败: ' + (data.error || ''));
+                    pageToast('确认失败: ' + (data.error || ''), 'error');
                 }
             }).catch(function() {
                 self.disabled = false;
                 self.textContent = '✓ 确认通过';
-                alert('请求失败');
+                pageToast('请求失败', 'error');
             });
         });
     });
@@ -741,12 +741,12 @@ function bindManualConfirmButtons() {
                     _replaceUndoBtnWithConfirmBtn(self, imgId);
                 } else {
                     self.textContent = originalText;
-                    alert('撤销失败: ' + (data.error || ''));
+                    pageToast('撤销失败: ' + (data.error || ''), 'error');
                 }
             }).catch(function() {
                 self.disabled = false;
                 self.textContent = originalText;
-                alert('请求失败');
+                pageToast('请求失败', 'error');
             });
         });
     });
@@ -780,7 +780,7 @@ function _replaceConfirmBtnWithMarker(btn, imgId) {
         }).then(function(r){return r.json();}).then(function(d){
             self.disabled=false;
             if(d.success){ _replaceUndoBtnWithConfirmBtn(self,imgId); }
-            else { self.textContent='\u{1F464} 已确认'; alert('撤销失败: '+(d.error||'')); }
+            else { self.textContent='\u{1F464} 已确认'; pageToast('撤销失败: '+(d.error||''), 'error'); }
         }).catch(function(){ self.disabled=false; self.textContent='\u{1F464} 已确认'; });
     });
     _upgradeBadgeAfterConfirm(metaRow1, imgId);
@@ -818,7 +818,7 @@ function _replaceUndoBtnWithConfirmBtn(undoBtn, imgId) {
             body:JSON.stringify({verified:true})
         }).then(function(r){return r.json();}).then(function(d){
             if(d.success){ _replaceConfirmBtnWithMarker(self,imgId); }
-            else { self.disabled=false; self.textContent='\u2713 确认通过'; alert('确认失败: '+(d.error||'')); }
+            else { self.disabled=false; self.textContent='\u2713 确认通过'; pageToast('确认失败: '+(d.error||''), 'error'); }
         }).catch(function(){ self.disabled=false; self.textContent='\u2713 确认通过'; });
     });
     _downgradeBadgeAfterUnconfirm(metaRow1, imgId);
@@ -908,9 +908,9 @@ function bindGenPromptButtons() {
                 method: 'POST'
             }).then(function(res) { return res.json(); }).then(function(data) {
                 btn.disabled = false; btn.textContent = '💡 提示词优化';
-                if (!data.success) { alert('生成失败: ' + (data.error || '')); return; }
+                if (!data.success) { pageToast('生成失败: ' + (data.error || ''), 'error'); return; }
                 openCategoryPromptModal(data.suggestion, imgId);
-            }).catch(function(e) { btn.disabled = false; btn.textContent = '💡 提示词优化'; console.error(e); alert('请求失败: ' + (e && e.message || '')); });
+            }).catch(function(e) { btn.disabled = false; btn.textContent = '💡 提示词优化'; console.error(e); pageToast('请求失败: ' + (e && e.message || ''), 'error'); });
         });
     });
 }
@@ -972,10 +972,10 @@ function openCategoryPromptModal(sug, imgId) {
             saveBtn.disabled = false; saveBtn.textContent = '保存';
             if (data && data.success) {
                 modal.remove();
-                alert('已保存,下次同类比对生效');
-            } else { alert('保存失败: ' + ((data && data.error) || '')); }
+                pageToast('已保存,下次同类比对生效', 'success');
+            } else { pageToast('保存失败: ' + ((data && data.error) || ''), 'error'); }
         };
-        var onErr = function() { saveBtn.disabled = false; saveBtn.textContent = '保存'; alert('请求失败'); };
+        var onErr = function() { saveBtn.disabled = false; saveBtn.textContent = '保存'; pageToast('请求失败', 'error'); };
         // 已有提示词 → PATCH 更新(不新增);否则 POST 新建
         if (sug.existing_prompt_id) {
             fetch('/api/v1/manage/category-prompts/' + sug.existing_prompt_id, {
@@ -1015,10 +1015,10 @@ function bindOcrDetailButtons() {
                 .then(function(r){ return r.json(); })
                 .then(function(data){
                     btn.disabled = false;
-                    if (!data.success) { alert('获取详情失败: ' + (data.error || '')); return; }
+                    if (!data.success) { pageToast('获取详情失败: ' + (data.error || ''), 'error'); return; }
                     openOcrDetailModal(data.detail);
                 })
-                .catch(function(){ btn.disabled = false; alert('请求失败'); });
+                .catch(function(){ btn.disabled = false; pageToast('请求失败', 'error'); });
         });
     });
 }
@@ -1038,12 +1038,12 @@ function bindFuzzyMatchButtons() {
                 .then(function(data){
                     self.disabled = false;
                     self.textContent = '模糊匹配';
-                    if (!data.success) { alert('模糊匹配失败: ' + (data.error || '')); return; }
+                    if (!data.success) { pageToast('模糊匹配失败: ' + (data.error || ''), 'error'); return; }
                     if (!refreshImageMatchUI(imgId, data.match_status, data.match_score, data.reason, data.match_source)) {
-                        alert('模糊匹配结果: ' + (data.match_status || '无') + ' (界面未找到元素,请刷新)');
+                        pageToast('模糊匹配结果: ' + (data.match_status || '无') + ' (界面未找到元素,请刷新)', 'success');
                     }
                 })
-                .catch(function(){ self.disabled = false; self.textContent = '模糊匹配'; alert('请求失败,请检查网络'); });
+                .catch(function(){ self.disabled = false; self.textContent = '模糊匹配'; pageToast('请求失败,请检查网络', 'error'); });
         });
     });
 }
@@ -1080,16 +1080,16 @@ function bindAiJudgeButtons() {
                 .then(function(data){
                     self.disabled = false;
                     self.textContent = 'AI判别';
-                    if (!data.success) { alert('AI 判别失败: ' + (data.error || '')); return; }
+                    if (!data.success) { pageToast('AI 判别失败: ' + (data.error || ''), 'error'); return; }
                     if (!refreshImageMatchUI(imgId, data.match_status, data.match_score, data.reason, data.match_source)) {
-                        alert('AI判别结果: ' + (data.match_status || '无') + ' (界面未找到元素,请刷新)');
+                        pageToast('AI判别结果: ' + (data.match_status || '无') + ' (界面未找到元素,请刷新)', 'success');
                     }
                     // 2026-08-21: DeepSeek 失败回退本地时给用户一个提示,避免用户误以为 AI 没跑
                     if (data.deepseek_failed) {
                         _showDeepseekFallbackToast('⚠️ DeepSeek 不可用,本次用本地 RapidFuzz 匹配(准确度低于 AI)');
                     }
                 })
-                .catch(function(){ self.disabled = false; self.textContent = 'AI判别'; alert('请求失败,请检查网络'); });
+                .catch(function(){ self.disabled = false; self.textContent = 'AI判别'; pageToast('请求失败,请检查网络', 'error'); });
         });
     });
 }
@@ -1108,14 +1108,14 @@ function bindReOcrButtons() {
                 .then(function(r){ return r.json(); })
                 .then(function(data){
                     hideBtnLoading(btn);
-                    if (!data.success) { alert('OCR 重做失败: ' + (data.error || '')); return; }
+                    if (!data.success) { pageToast('OCR 重做失败: ' + (data.error || ''), 'error'); return; }
                     if (!refreshImageMatchUI(imgId, data.match_status, data.match_score, data.reason, data.match_source, { bgColor: data.bg_color })) {
-                        alert('OCR 重做完成, 结果: ' + (data.match_status || '无') + ' (界面未找到元素,请刷新)');
+                        pageToast('OCR 重做完成, 结果: ' + (data.match_status || '无') + ' (界面未找到元素,请刷新)', 'success');
                     }
                 })
                 .catch(function(){
                     hideBtnLoading(btn);
-                    alert('请求失败,请检查网络');
+                    pageToast('请求失败,请检查网络', 'error');
                 });
         });
     });
