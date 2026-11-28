@@ -22,10 +22,9 @@
   - **b. 商品行每行两类图片 —— 行级图 + 摆放图**：每个商品明细行可挂 **行级图**（`source='upload'` / `'ai'` / `'copy_paper_label'`，OCR + AI 比对或纯存档用）和 **摆放图**（`source='placement'`，清点支数用）。两类图**同表不同 source**，可同时存在、互不干扰。`copy_paper_label` 是不跑 OCR 的「免 AI 比对标签图」（详见 §e + §22），与 upload/ai 共存但走不同端点。行级图见 §6 + 「图片匹配流水线」，摆放图见 §21。
   - **c. 商品行级图 OCR → LLM 与数据库规格比对**：行级图上传后跑 PaddleOCR 取文本（部分商品标签不含颜色信息时还会抽取背景色），再交 DeepSeek / MiniMax 等大模型与该明细行的**数据库规格**（`product_name` / `specification`）做语义比对，产出 `match_status` 与 ✓⚠✗ 徽标；比对**只给结论、不改写品名/规格列**（页面规格永远以数据库为准）。判定源头由 `_helpers.check_remark` / `check_piece_mismatch` 驱动（同一套函数被 §f「导入即校验」复用，**与 YPP 无关**——YPP 是 §d 摆放图的支数换算）。
   - **d. 商品摆放图点数 → 与备注拆出的期望比对**：摆放图用于点击计数、清点散码、卸货取负，得出 `effective_zhi`（口径：`manual_count` 优先 → 回落 `n_marks` → `is_unload=1` 取负），再与**备注拆出的期望值**做比对：① 期望支数 `compute_placement_expected_zhi(remark, qty, unit)`（从备注拆 `X支*Yy` / `X支+Yy`；当 unit ∈ 支/令/张/桶 且备注无支数时**用 quantity 兜底**）；② 期望散码 `parse_loose_yards(remark)`（先抠掉乘法项再加散码）。任一不一致即 `placement_match=False`，前端按绿/红/黄徽章提示。
-  - **e. 商品行免 AI 比对标签图（手写/不规则标签的逃生口）**：部分商品的标签是**不规则手写信息**（`product_categories` 0105=日本纸 / 0106=快巴纸 / 0107=拷贝纸 / 0108=**腊光纸**——注：DB 源品类标准叫「腊光纸」，但实际 `shipping_records` 4 行都用「**蜡**光纸」，代码关键字含两个字），既跑不了可靠 OCR，AI 比对必然误判 ✗。这类行改用**「免 AI 比对标签图」按钮**上传：图片正常存档（`source='copy_paper_label'`），但**跳过 OCR 抽取、跳过 LLM 比对**，页面上品名规格仍取自数据库（详见 §22）。
+  - **e. 商品行免 AI 比对标签图（手写/不规则标签的逃生口）**：部分商品的标签是**不规则手写信息**（`product_categories` 0105=日本纸 / 0106=快巴纸 / 0107=拷贝纸 / 0108=**腊光纸**——注：DB 源品类标准叫「腊光纸」，但实际 `shipping_records` 4 行都用「**蜡**光纸」，代码关键字含两个字），既跑不了可靠 OCR，AI 比对必然误判 ✗。这类行改&#x7528;**「免 AI 比对标签图」按钮**上传：图片正常存档（`source='copy_paper_label'`），但**跳过 OCR 抽取、跳过 LLM 比对**，页面上品名规格仍取自数据库（详见 §22）。
   - **f. 商品明细导入即校验（数量 ↔ 换算规则当场对账）**：明细一落库就按该行匹配到的换算规则做**数量校验**，当场算出期望值与 `quantity` 的偏差，不把问题留到事后：① **按 y（码）卖的商品** → 走 **YPP 规则**（`get_ypp` 取 `product_units.yards_per_piece`／100.0），备注里的 `X支*Yy` / `X支+Yy` 反解出期望码数与 `quantity` 比对；② **纸类按「件」收的商品** → 走**件数换算规则**（`get_piece_conversion` 取 `piece_conversions.units_per_piece`），备注里的 `X件` / `X件+Zs张` 反解出期望张数与 `quantity` 比对；备注用 `*` 显式写了单支/单件码数时以备注为准（`extract_pieces_from_remark` 的 `per_piece_override` 字段）。**不匹配的行立即打错误提示标志**（`mismatch` / `piece_mismatch`），偏差 ≤0.01 视为一致；单件/单支偏差 `info`（粉），多件/多支偏差 `warn`（红）。判定走 `_helpers.annotate_import_validation()`，标志**只在响应体里、不落库**，前端导入后立即显示（详见 §12）。
   - **g. 商品分类提示词**：商品标签上的名称 / 规格与系统里的品名 / 规格常有出入，故另有一套分类提示词系统，把原厂标签映射到本系统的商品名称与规格上；实际映射不上时可随时调提示词，交由 LLM 判别后直接匹配（详见「自适应提示词系统」）。
-
 - **商品资料**：商品单位、商品分类（3 级树）、产品库（1000+ SKU）、件数换算规则
 - **任务流**：状态机驱动的送货任务管理（准备中 → 已装货 → 已点数 → 已到达 → 已卸货 → 已完成）+ 退单/退货/作废
 - **人员/车辆**：人员档案（6 种角色）、车辆档案、身份选择登录
@@ -37,8 +36,12 @@
 
 - **后端**: Python 3.12 + Flask 3.1.3
 - **数据库**: SQLite 3.45.3 (文件: `worklog.db`, WAL 模式)
-- **前端**: 原生 JavaScript + Tailwind CSS（内联在模板 + `static/css/app.css`）
-- **JS 模块**: `static/js/` 下 13 个文件（4,752 行）；`common.js`（151 行）提供公共工具；`product_row_utils.js`（641 行）**目前仅装柜页引入**（出货 / 入库各自内联复制了同名函数，见「模板设计约定」）；其余为专项模块（摆放图 / 免 AI 比对标签图 / 语音 / 独立点数 / 移动端）。各模板末尾另有 `<script>` 内联实现页面级交互
+- **前端**: 原生 JavaScript + **手写语义 CSS**（`static/css/app.css` 929 行 / `mobile.css` 416 / `point-count.css` 104 = 1,449 行）
+  - ⚠️ **2026-11-26 更正：作废「Tailwind CSS」的旧说法** —— 实测全库 `tailwind` 字样仅 22 处且**全在文档/注释里**；  
+    原子类命中数 `shipping-records.html` 2 处 / `stock.html` **0 处**。实际用的是 `.card` / `.card-title` / `.trends-grid`  
+    这类**自写语义类**。改前端时别去找 Tailwind 配置或 CDN —— 本项目**没有任何 Tailwind**。
+  - **零构建步骤**：无 npm / 无 webpack，运行时不需要 `node_modules`（仓库根目录那个 `node_modules/` 是历史残留，不是依赖）。改完刷新即生效。
+- **JS 模块**: `static/js/` 下 13 个文件（**4,869 行**，2026-11-26 实测）；`common.js`（267 行）提供公共工具；`product_row_utils.js`（642 行）**目前仅装柜页引入**（出货 / 入库各自内联复制了同名函数，见「模板设计约定」）；其余为专项模块（摆放图 / 免 AI 比对标签图 / 语音 / 独立点数 / 移动端）。各模板末尾另有 `<script>` 内联实现页面级交互
 - **AI 集成**:
   - Moonshot Kimi k2.6 Vision API — 云端图片直接识别
   - PaddleOCR 3.x — 本地 CPU OCR 文字提取
@@ -47,6 +50,18 @@
   - **2026-09-18 装车单 OCR 行合并修复**:装车单/出货单等紧凑表格(典型行距 8-12px),PaddleOCR 默认 clamp `[10,35]` 会把相邻 2 行合并为 1 行 → DeepSeek 串行错配。`_adaptive_y_threshold` clamp 已收紧到 **`[5, 20]`**(`blueprints/ocr_engine.py:1220` 起)。装车单等有表格线单据**不要**走 `KIND_FORM_NOLINES`(那是给无表格线磅布标签用的,固定 4 行,反而会把多行压成 4 段)。调试经验见 `~/.claude/projects/D--worklog-app/memory/ocr-threshold-tuning.md`。
 - **模糊匹配**: RapidFuzz（本地 FuzzyWuzzy 替代，用于标签行匹配）
 - **依赖**: 5 个直接依赖（Flask / openai / python-dotenv / rapidfuzz / Pillow）；rapidfuzz 为本地模糊匹配（标签行匹配），Pillow 为标签背景色检测（黑/白磅布三文治）
+- **五引擎 key 对照表**（`moonshot` / `paddleocr` / `deepseek` / `minimax` / `paddleocr_minimax`）  
+  见 §3「OCR 引擎抽象层」表格（含类名 / 类型 / 适用场景）；  
+  **各引擎的 API Key 见「环境变量」表格**，未配置的引擎只影响自己那一档，不影响其他引擎。  
+  ⚠️ **别被「五个引擎」误导成要装五个包** —— 5 个引擎**共用 3 个 HTTP API**（都走 `openai` 库）
+  - 1 个本地 OCR 库；**直接依赖仍是 5 个**（Flask / openai / python-dotenv / rapidfuzz / Pillow），  
+    PaddleOCR 由 `ocr_engine` 顶层惰性加载，**没装也能起服务**（只是 OCR 引擎不可用）。
+- **语音录入三档降级管线**（`POST /api/v1/voice/recognize`，仅出货页有入口，详见 §24）——  
+  顺序：**百度语音 API** → **LLM 纠错/补全** → **本地 RapidFuzz 兜底**。  
+  ⚠️ **百度不可用自动降级 LLM**：`.env` 没配 `BAIDU_API_KEY` / `BAIDU_SECRET_KEY` 就跳过第一档，  
+  **不会让功能挂掉**。实现拆在 `blueprints/voice_{pipeline,baidu,llm,fuzzy}.py` 四个子模块。  
+  ⚠️ **别把百度语音漏出「AI 集成」清单** —— 它不是 OCR 引擎，但同属「AI 集成」，  
+  依赖（`BAIDU_API_KEY` / `BAIDU_SECRET_KEY`）也写在下方「环境变量」表里。
 
 ## 开发命令
 
@@ -67,13 +82,13 @@ python -m pytest tests/ -v
 
 | 变量                                   | 用途                                                                                                          | 未配置时                                                 |
 | ------------------------------------ | ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| `SECRET_KEY`                         | Flask session 签名密钥                                                                                             | 回落 dev 默认值 `worklog-dev-secret-change-me`（**上线必改**） |
+| `SECRET_KEY`                         | Flask session 签名密钥                                                                                          | 回落 dev 默认值 `worklog-dev-secret-change-me`（**上线必改**）  |
 | `MOONSHOT_API_KEY`                   | Moonshot kimi-k2.6 云端视觉                                                                                     | 该引擎不可用                                               |
 | `DEEPSEEK_API_KEY`                   | DeepSeek v4-flash 结构化 + `ai-match` 比对                                                                       | 比对整体不可用                                              |
 | `MINIMAX_API_KEY`                    | **MiniMax-M3**：`minimax` 引擎 + **默认的 `paddleocr_minimax` 复合引擎**（2026-10-04）。端点 `https://api.minimaxi.com/v1` | `paddleocr_minimax` 本地直接判失败（不发请求）并自动降级 DeepSeek，功能不挂 |
 | `BAIDU_API_KEY` / `BAIDU_SECRET_KEY` | 语音录入第一档                                                                                                     | 降级 LLM → 本地 fuzzy                                    |
 | `OCR_BACKEND`                        | `ai-recognize` 端点 `engine` 字段为空时的默认引擎（5 选 1）                                                                | 默认 `moonshot`                                        |
-| `OCR_LOG_LEVEL`                      | OCR/AI 日志详细度（`DEBUG` 记完整 prompt + 原始返回）                                                                     | 默认 `INFO`（不记完整 prompt / 原始返回）                    |
+| `OCR_LOG_LEVEL`                      | OCR/AI 日志详细度（`DEBUG` 记完整 prompt + 原始返回）                                                                     | 默认 `INFO`（不记完整 prompt / 原始返回）                        |
 
 
 ## 目录结构
@@ -81,15 +96,17 @@ python -m pytest tests/ -v
 ```
 worklog-app/
 ├── app.py                  # 应用入口（220 行，工厂模式 + 登录闸门 + 26 个 Blueprint 实例注册）
-├── models/                 # 数据模型包（19 个 .py，47 张业务表）
-│   ├── __init__.py         # 统一 re-export（46 行）
+├── models/                 # 数据模型包（22 个 .py，47 张业务表）
+│   ├── __init__.py         # 统一 re-export（44 行）
 │   ├── _db.py              # get_db() + DB_PATH（22 行）
 │   ├── _init.py            # init_db() 建表 + 迁移（1,092 行）
 │   ├── _permissions.py     # 权限系统：Action 枚举（13 个）+ can() 集中校验（100 行）
 │   ├── basic.py            # WorkLog / ErrorLog / TodoItem / VehicleMaintenance（134 行）
 │   ├── fire_check.py       # FireCheck 消防检查记录 + FireCheckImage 记录图片：日期/部位/检查事项/遗留事项/状态（197 行）★
 │   ├── notice.py           # Notice / NoticeImage（144 行）
-│   ├── orders.py           # 三套订单 9 模型 + UnifiedSearch + OcrMatchEvent + PlacementImage / InboundPlacementImage / LoadingPlacementImage（3,096 行，最大文件）
+│   ├── orders.py           # 三套订单 9 模型 + UnifiedSearch + OcrMatchEvent（2,383 行，2026-11-26 从 3,096 行拆出 order_placements / _files）
+│   ├── order_placements.py # ⭐摆放图相关模型（PlacementImage / InboundPlacementImage / LoadingPlacementImage + marks）（375 行）★ 2026-11-26 拆出
+│   ├── _files.py           # 图片文件白名单安全删除（safe-delete 系列）（55 行）★ 2026-11-26 拆出
 │   ├── stock.py            # StockOutItem（40 行）
 │   ├── products.py         # ProductUnit / ProductCategory / Product（421 行）
 │   ├── piece_conversion.py # PieceConversion 件数换算规则（101 行）
@@ -100,6 +117,7 @@ worklog-app/
 │   ├── audit_query.py      # OcrEventAudit：OCR 事件审计只读查询（273 行）
 │   ├── category_prompt.py  # CategoryPrompt + classify_record：自适应提示词（647 行）
 │   ├── inventory.py        # ⭐ 库存 7 模型：Warehouse / ProductStock / StockLedger / StockPosting / StockPostingSkip / StockCount / StockCountItem（1,395 行；含 ⭐A5 `StockLedger.split_by_as_of()`，2026-11-16 建 / 2026-11-18 扩 / 2026-11-19 `list_by_count` 加分类列 / 2026-11-20 `list_stock_view`/`count_stock_view` 加可选 product_ids 过滤 / 2026-11-21 ⭐`ProductStock.stock_map()` 给产品页取当前仓快照）
+│   ├── qty.py              # ⭐库存账本 ×10000 定点整数换算层（QTY_SCALE / to_i / to_q / QtyRow / SQL UDF QT·QTI）★ 2026-11-25
 │   └── daily_check.py      # DailyOrderCheck 日终盘点（手填当日单据总量）（95 行）★
 ├── blueprints/             # 35 个文件（22 个蓝图文件 → 26 个 Blueprint 实例 + 12 个辅助模块 + 包标记）
 │   ├── __init__.py         # 包标记（1 行）
@@ -108,7 +126,7 @@ worklog-app/
 │   ├── ocr_pipeline.py     # 辅助：行级图 OCR pipeline 共享层（RecordImageProcessor，三订单共用，437 行）
 │   ├── ocr_log.py          # 辅助：业务日志上下文（set_log_context / clear_log_context，242 行）
 │   ├── inventory_engine.py # 辅助：库存折算/SKU 匹配引擎（纯函数，无 DB 依赖；L0~L5 级联 + 单位折算 + 重复键作废，259 行）★ 2026-11-16 新增
-│   ├── stock_posting.py    # 辅助：⭐过账服务层（阶段 3 入库 → 阶段 9 参数化；A2 单事务 + A1/A4 契约，1,036 行；`PostingSpec` + `SPECS` 白名单，入库/出货/装柜**共用同一条写路径**）★
+│   ├── stock_posting.py    # 辅助：⭐过账服务层（阶段 3 入库 → 阶段 9 参数化；A2 单事务 + A1/A4 契约，**1,195 行**；`PostingSpec` + `SPECS` 白名单，入库/出货/装柜**共用同一条写路径**）★
 │   ├── stock_counting.py   # 辅助：⭐盘点服务层（阶段 5；A5 差额计算 + 建单 / 粘贴 / 导出 / 提交，440 行）★ 2026-11-18 新增
 │   ├── stock_zeroing.py    # 辅助：⭐归零 + 启停服务层（阶段 7；zero_products / set_tracking / zero_all_in_count，自管 BEGIN IMMEDIATE 单一事务，372 行）★ 2026-11-20 新增
 │   ├── voice_pipeline.py / voice_llm.py / voice_fuzzy.py / voice_baidu.py  # 辅助：语音三档管线（150 / 176 / 135 / 90 行）★
@@ -134,7 +152,7 @@ worklog-app/
 │   ├── stock_count_mobile.py # 蓝图：⭐/m/stock-count 移动端盘点（348 行；**只读 + 2 个辅助端点，不含任何写路径** —— 写操作复用阶段 5 同一套 API）★ 2026-11-19
 │   ├── stock_zero.py       # 蓝图：⭐/stock-zero 归零页 + 3 个 REST 端点（270 行，含 bp+bp_api 两个 Blueprint；归零 / 停用 / 重新启用纠错）★ 2026-11-20
 │   └── audit.py            # 蓝图：OCR 事件审计页 + 聚合/钻取/CSV（132 行）★
-├── templates/              # 59 个 Jinja2 模板（49 主目录 + 10 mobile/）
+├── templates/              # 60 个 Jinja2 模板（50 主目录 + 10 mobile/）
 │   ├── base.html           # 公共布局 + 导航 + Tailwind + 顶栏头像（454 行）
 │   ├── _record_image_script.html # 共享行级图片 JS（1,185 行，31 具名 function + 5 箭头函数 + 3 个 window 导出，三订单共用）
 │   ├── _smart_add_modal.html    # 共享智能添加弹框（1,741 行）
@@ -161,7 +179,7 @@ worklog-app/
 │       ├── inbound-today.html（43）/ inbound-order.html（129）
 │       ├── loading-today.html（43）/ loading-order.html（167）
 │       └── ⭐stock-count.html（212，移动端盘点列表 + 建单弹框）/ stock-count-detail.html（411，详情 + 分组 + 大按钮录数 + 拍照预填 + A5 提交确认）★ 2026-11-19
-├── static/                 # 静态资源（js 13 个 4,752 行；css 3 个 1,170 行）
+├── static/                 # 静态资源（js 13 个 4,904 行；css 3 个 1,449 行；vendor/opencv.js 9.9 MB 第三方本地化）
 │   ├── css/app.css（807） / css/mobile.css（416） / css/point-count.css（104）
 │   ├── js/common.js（151，公共工具）
 │   ├── js/product_row_utils.js（641，商品行工具：件数换算/校验/mismatch/行内编辑/汇总；**仅装柜页引入**，出货/入库内联复制）★
@@ -179,7 +197,9 @@ worklog-app/
 ├── logging_setup.py        # 日志初始化（166 行）：trace_id ContextVar + 线程上下文传播 + 日志格式
 ├── tests/                  # 测试套件（131 个 .py = 顶层 128 + tests/regression/ 3）
 ├── tools/                  # 工具脚本（363 个 .py + 5 个 .js，含路径迁移/校验/OCR fixture/回归验证/CLAUDE.md 审计/红章白名单覆盖率审计/前端逻辑验证/库存体检与对账/建档脚本字段退役改造器）
-├── docs/superpowers/       # 设计文档：specs/（20）+ plans/（19）+ e2e/ + regression/（截图）
+├── docs/
+│   ├── 功能亮点.md         # ⭐面向人的功能介绍（8 大亮点 + 实测数据 + 适合谁/不适合谁），2026-11-26
+│   └── superpowers/       # 设计文档：specs/（20）+ plans/（19）+ e2e/ + regression/（截图）
 ├── sql/                    # SQL 脚本（15 个 = 13 .sql + 1 .json + 1 .txt；new.sql 为商品分类标准源 / new_sqlite.sql 为 SQLite 导入脚本，其余为历史导出与转换产物）
 ├── pyrightconfig.json      # Pyright 类型检查配置（仅覆盖 app.py + models/_db.py + models/__init__.py + models/_init.py）
 ├── _safe-snapshot/         # 高风险操作前的数据快照目录（当前存 8 份 product 重写 SQL 备份；**DB 快照统一走 D:\BAK\**）
@@ -206,6 +226,9 @@ worklog-app/
 
 ### `blueprints/auth.py` — 身份验证（3 个）
 
+|   |   |
+| - | - |
+
 - `GET /login` 登录页（选身份，无密码）· `POST /login` 设 session · `GET|POST /logout` 清 session
 
 ### `blueprints/basic_records.py` — 基础记录（22 个）
@@ -221,7 +244,7 @@ worklog-app/
   - `POST /fire-checks/add` 新增（日期 + 检查事项必填，部位/遗留事项/备注选填）
   - `POST /fire-checks/edit/<id>` 修改（弹框提交 → 表单 POST → flash + redirect）
   - `POST /fire-checks/delete/<id>` 删除
-  - 状态 `status` 由 `models/fire_check.py` 按「遗留事项是否为空」自动推导（有遗留=open / 无遗留=closed），
+  - 状态 `status` 由 `models/fire_check.py` 按「遗留事项是否为空」自动推导（有遗留=open / 无遗留=closed），  
     修改时可手选覆盖；避免出现「填了遗留事项却标成已闭环」的自相矛盾记录
 - **消防检查图片（2026-11-08 新增）**：
   - `POST /api/v1/fire-checks/<id>/images` 上传（multipart，字段名 `image`，`request.files.getlist` 收多张）
@@ -273,6 +296,8 @@ worklog-app/
 - `POST /api/v1/shipping-orders/records/<id>/verify-warning` 标记/取消单条警告核查
 
 **匹配与人工核查**（按图）：
+
+
 
 - `POST /api/v1/shipping-orders/images/<id>/manual-verify` 人工覆盖/撤销 AI 判定
 - `POST /api/v1/shipping-orders/images/<id>/fuzzy-match` 本地 RapidFuzz 重跑（**优先用缓存 `record_ocr` 事件，命中则不重跑 PaddleOCR**）
@@ -359,7 +384,9 @@ worklog-app/
 ### `blueprints/products.py` — 商品管理（18 条 rule）
 
 - `/product-units` 商品单位（83 条数据）
-- `/product-categories` 商品类型（`product_categories` 表，205 条 = 1 根 + 9 大类 + 分类树，以 `sql/new.sql` 为最终标准源）
+- `/product-categories` 商品类型（`product_categories` 表，205 条 = 1 根 + 9 大类 + 分类树，以 `sql/new.sql` 为最终标准源）  
+  |  |  |  |  |  |  |  |  |  |  
+  | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 - `/products` 产品管理（`product` 表，2026-11-21 为 1,828 条）；商品信息区表头 **9 列**：`序号 | 商品编号 | 品名 | 规格 | 型号 | 主单位 | 辅单位 | 库存 | 操作`（2026-11-15：「编号」改名「商品编号」、最前加序号列从 1 计数；2026-11-21 阶段 8 删「辅数量」列）。序号是**显示态**、不落库：`templates/products.html` 的 `renumberProductRows()` 按 tbody 内 `tr[data-pid]` 当前顺序重排，加载(2)/编辑替换(1)/新增(1)/删除(1) 共 **5 处调用**，`buildProductRow()` 首格为 `<td class="rowno-cell"></td>` 占位，骨架屏同步 `colspan=9` + 9 个占位格。⭐ **「库存」列口径 = 库存页的对外显示值**（来自 `/api/v1/products` 的 `stock` + `is_tracking`；未启用 → 灰色「未启用」角标，**未启用 ≠ 真 0**）。验证：`node tools/_verify_products_rowno.js`（静态列数 + jsdom 增删改序号）、`python tools/_verify_products_render.py`（真实 Jinja 渲染）。
 - `/piece-conversions` 件数换算规则（16 条）
 - `/api/v1/products` REST API（GET/POST/PUT/DELETE）
@@ -461,14 +488,16 @@ PC 端的 `/m/inbound` + `/m/inbound/order/<oid>` / `/m/loading` + `/m/loading/o
 
 ### `blueprints/stock.py` — 库存查询 + 过账端点（bp + bp_api 两个 Blueprint，15 个端点，2026-11-22 阶段 9 后）★
 
-**阶段 2 · 只读**：不写任何库存数据。
-**阶段 3 · 写库**：过账 / 冲销 —— **事务与写入契约在 `blueprints/stock_posting.py`（服务层）**，
+**阶段 2 · 只读**：不写任何库存数据。  
+**阶段 3 · 写库**：过账 / 冲销 —— **事务与写入契约在 `blueprints/stock_posting.py`（服务层）**，  
 本文件只做 HTTP 层（参数校验 → 调服务 → 返回 JSON）。
 
 `bp`（页面路由）：
+
 - `GET /stock` 库存查询页（服务端渲染：仓库标签 + 分类树 + 搜索 + 统计格 + 表格 + 行展开看流水）
 
 `bp_api`（REST 前缀 `/api/v1`）：
+
 - `GET /warehouses` 仓库列表（当前只有芙蓉仓）
 - `GET /stock` 库存列表（`warehouse_id` / `category_id` / `q` / `page` / `page_size` / `only_tracking`）
 - `GET /stock/<int:product_id>` 单 SKU：基本信息 + 各仓库存 + 最近 20 条流水
@@ -484,11 +513,11 @@ PC 端的 `/m/inbound` + `/m/inbound/order/<oid>` / `/m/loading` + `/m/loading/o
 - `POST /loading-orders/<int:order_id>/reverse` ↩ **装柜红字冲销**（阶段 9 新增）
 - `GET /loading-orders/<int:order_id>/stock-status` 装柜扣减状态（阶段 9 新增）
 
-⭐ 阶段 9 的 6 个新端点**全部走同一套服务层**（`stock_posting.py` 的 `post_order` / `reverse_order` / `get_stock_status`），
+⭐ 阶段 9 的 6 个新端点**全部走同一套服务层**（`stock_posting.py` 的 `post_order` / `reverse_order` / `get_stock_status`），  
 差别只有 `PostingSpec` 的 `biz_type` 与 `sign` —— **没有第二份写路径**。
 
-⚠️ `/api/*` 不在登录闸门白名单 → 这套 API **自己判 session**，没登录返回 401 + JSON。
-⭐ **改账类端点**（post / reverse）额外走 `_require_operator()`：session 里没有 `operator_id` 直接 401
+⚠️ `/api/*` 不在登录闸门白名单 → 这套 API **自己判 session**，没登录返回 401 + JSON。  
+⭐ **改账类端点**（post / reverse）额外走 `_require_operator()`：session 里没有 `operator_id` 直接 401  
 （A7：改账必须留痕，`audit_log.user_id` 不允许为 NULL）。
 
 ### `blueprints/stock_posting.py` — 过账服务层（阶段 3 新增 · 阶段 9 参数化，2026-11-22）★
@@ -507,7 +536,7 @@ class PostingSpec:
     sign: int            # +1 = 入库（加库存） / -1 = 出库装柜（减库存）
 ```
 
-- `SPECS` —— **白名单注册表**（`inbound` / `outbound` / `loading`）；`get_spec()` 只认这里的 key，
+- `SPECS` —— **白名单注册表**（`inbound` / `outbound` / `loading`）；`get_spec()` 只认这里的 key，  
   未知类型直接 `PostingError(400)` —— **不猜、不兜底**
 - ⚠️ `order_table` / `record_table` **只从 `SPECS` 取，绝不接受外部传参** —— 表名要拼进 SQL 字符串
 - `post_order(spec, order_id, operator_id, operator_name)` → **三业务共用的写路径**
@@ -518,34 +547,49 @@ class PostingSpec:
 - `post_message(spec, result)` / `reverse_message(spec, result)` → 统一提示文案
 - `PostingError(message, status)` → 带 HTTP 状态码的业务异常，蓝图直接转 JSON
 
-⭐ **A2 事务边界**：`_tx_conn()` 把 `conn.isolation_level = None`（Python sqlite3 默认会隐式管事务，
-跟显式 `BEGIN IMMEDIATE` 打架），然后 `BEGIN IMMEDIATE` → 四表共用一个连接 → `COMMIT` / `ROLLBACK`。
+⭐ **A2 事务边界**：`_tx_conn()` 把 `conn.isolation_level = None`（Python sqlite3 默认会隐式管事务，  
+跟显式 `BEGIN IMMEDIATE` 打架），然后 `BEGIN IMMEDIATE` → 四表共用一个连接 → `COMMIT` / `ROLLBACK`。  
 模型层方法一律传 `conn=conn`（传了就不 commit / 不 close）。
 
-⭐ **三道幂等防线**：① `uniq_key` 明细行级（`inbound:{record_id}`）② `BEGIN IMMEDIATE` 写锁串行化
+⭐ **三道幂等防线**：① `uniq_key` 明细行级（`inbound:{record_id}`）② `BEGIN IMMEDIATE` 写锁串行化  
 ③ `UNIQUE(uniq_key)` 兜底（IntegrityError → 转成「已过账」跳过，不是 500）。
 
-⭐ **A3 幂等写入契约**：`stock_ledger` 一律**普通 INSERT**；幂等靠**先查后写**
+⭐ **A3 幂等写入契约**：`stock_ledger` 一律**普通 INSERT**；幂等靠**先查后写**  
 （`StockLedger.get_by_uniq_key()` 查到就跳过），**禁用** `OR REPLACE` / `OR IGNORE` / `ON CONFLICT`。
 
 ⭐ **A1 / A4 写入契约**：每条流水写 `occurred_at`（**取订单头 `date`**，不是系统时间）
-+ `balance_after`（本笔记账后该 (仓, SKU) 的余额快照）。
 
-⭐ **过账不改变启用状态**：`is_tracking=0` 的商品 —— 流水照记、内部累计照加、**对外显示仍是 0**，
-结果里单列 `not_tracking` 清单。
-⚠️ `not_tracking` **不进** `stock_posting_skips`（那是「没入账」的待处理清单），
+- `balance_after`（本笔记账后该 (仓, SKU) 的余额快照）。
+
+⭐ **过账不改变启用状态**：`is_tracking=0` 的商品 —— 流水照记、内部累计照加、**对外显示仍是 0**，  
+结果里单列 `not_tracking` 清单。  
+⚠️ `not_tracking` **不进** `stock_posting_skips`（那是「没入账」的待处理清单），  
 它是「已入账但未启用」的提示清单 —— 两者语义完全不同。
+
+⭐ **2026-11-28 · skips 业务隔离（零 DDL）**：三类订单表 id 各自独立自增
+（出货单 #58 与装柜单 #58 是两张完全不同的单），而 `stock_posting_skips` **没有 `biz_type`**。
+所有按 `order_pk` 的查询 / 回写**必须** `JOIN stock_postings p ON p.id = s.posting_id
+WHERE p.biz_type = ?` 过滤，否则串单：装柜页凭空多报「N 行未扣减」、补过账还会把
+同 id 出货单的待办误销（`resolved=1`，真实数据污染）。
+落点：`get_stock_status` / `get_stock_status_bulk` / `StockPostingSkip.list_by_order` /
+`mark_resolved_by_record`（**biz_type 必传，缺失抛 ValueError，不接受隐式回退**）；
+`list_unresolved` 用 LEFT JOIN 带出 `p.biz_type`（批次万一被删也不隐身）。
+**不要给 skips 加 `biz_type` 冗余列** —— 批次表已是唯一真相，表结构保持 12 列不变。
+回归测试 `tests/test_stock_skips_biz_isolation.py`，副本演练
+`tools/_diag_skips_collision_20261128.py`（跑完删副本、生产库零写入）。
 
 ### `blueprints/stock_count.py` — 盘点单（bp + bp_api 两个 Blueprint，11 个端点，2026-11-18 新增）★
 
-阶段 5。盘点是**一项作业**（拿清单去数 → 分几批录 → 最后统一提交），所以做成**单据**
+阶段 5。盘点是**一项作业**（拿清单去数 → 分几批录 → 最后统一提交），所以做成**单据**  
 （`stock_counts` + `stock_count_items`），不是弹框。
 
 `bp`（页面路由）：
+
 - `GET /stock-count` 盘点单列表（状态徽章 / 新建弹框 / 4 种范围）
 - `GET /stock-count/<int:count_id>` 盘点单详情（明细表 / 失焦即存 / 粘贴 / 提交确认）
 
 `bp_api`（REST 前缀 `/api/v1`）：
+
 - `GET /stock/counts` 盘点单列表
 - `POST /stock/counts` 建单（`scope` = `all` / `category` / `search` / `selected`）
 - `GET /stock/counts/<int:count_id>` 详情（含明细）
@@ -558,7 +602,7 @@ class PostingSpec:
 - `POST /stock/counts/<int:count_id>/submit/preview` 提交预览（⭐ A5 四个数，**只读**）
 - `POST /stock/counts/<int:count_id>/submit` 提交（写 `adjust` 流水 + 启用 + 关单）
 
-⚠️ 本文件只做 HTTP 层；**业务与事务全在 `blueprints/stock_counting.py`（服务层）**。
+⚠️ 本文件只做 HTTP 层；**业务与事务全在 `blueprints/stock_counting.py`（服务层）**。  
 ⚠️ 提交是**不可撤销**的改账动作 → 走 `_require_operator()`（A7 留痕）。
 
 ### `blueprints/stock_counting.py` — 盘点服务层（2026-11-18 新增）★
@@ -573,21 +617,23 @@ class PostingSpec:
 - `CountError(message, status)` —— 带 HTTP 状态码的业务异常
 
 ⭐ **A5 时点口径（本阶段最核心的一条）**：
+
 ```
 差额 = 实盘 − 基准余额 − 期间变动
 ```
-「基准余额 + 期间变动」恒等于「当前余额」→ **两种入库顺序提交后余额都 = 实盘数**；
-区别在于弹框给用户看的**四个数**和**期间变动逐笔明细**是否讲得清。
+
+「基准余额 + 期间变动」恒等于「当前余额」→ **两种入库顺序提交后余额都 = 实盘数**；  
+区别在于弹框给用户看的**四个数**和**期间变动逐笔明细**是否讲得清。  
 切分口径的坑见 `models/inventory.py::StockLedger.split_by_as_of()` 的 docstring。
 
-⭐ **A1 / A2 / A4 写入契约**：
-`balance_after` = 本笔之后的余额；`occurred_at` = **盘点基准日**（`as_of[:10]`，不是今天）；
+⭐ **A1 / A2 / A4 写入契约**：  
+`balance_after` = 本笔之后的余额；`occurred_at` = **盘点基准日**（`as_of[:10]`，不是今天）；  
 整个提交 = 一个 `BEGIN IMMEDIATE` 事务 + 一个连接。
 
-⭐ **A8 启用只走盘点 / 归零**：提交时对**已录数**的行置 `is_tracking=1`；
+⭐ **A8 启用只走盘点 / 归零**：提交时对**已录数**的行置 `is_tracking=1`；  
 **未录的行不参与提交、也不启用**。
 
-⭐ **批量粘贴从右往左取最后一个 token 当实盘数** —— 否则「白磅布 A1 20」这种
+⭐ **批量粘贴从右往左取最后一个 token 当实盘数** —— 否则「白磅布 A1 20」这种  
 「品名 + 规格」写法解析不出来。
 
 ⚠️ **已提交的盘点单不可改 / 不可删 / 不可重复提交**（重复提交 → 409）。
@@ -597,38 +643,40 @@ class PostingSpec:
 阶段 6。站在货堆前用手机逐个数/拍，录进**同一张盘点单**。
 
 **页面**（`bp`，全在 `/m/` 前缀 → 已在 `app.py._AUTH_PUBLIC_PREFIXES` 白名单里，**免登录**）：
+
 - `GET /m/stock-count` 盘点单列表（仓库 / 状态过滤）+ **建单弹框** + **操作人条**
 - `GET /m/stock-count/<int:count_id>` 移动端详情（**按分类分组**（可折叠）/ 搜索 / 只看待录 / 大按钮录数 / 拍照预填 / A5 提交确认）
 
 **辅助端点**：
+
 - `POST /m/stock-count/identity` 选身份（写 `session.operator_id`）—— 免登录但改账要留痕（A7）
 - `POST /m/stock-count/ocr-prefill` 拍照 → OCR 抽数字 → **只预填**（候选数字点一下填进输入框），**绝不过账**
 
-⭐⭐ **本阶段最重要的一条：移动端不新增写路径** ——
-录数 / 建单 / 预览 / 提交 **全部调用阶段 5 的同一套 REST 端点**
-（`/api/v1/stock/counts*`），连**服务层**都是同一个 `blueprints/stock_counting.py`。
-**复制一条写路径 = 两套逻辑 = 两套 bug；A5 的差额算法绝不能有两个实现。**
-移动端只负责「把同一套 API 用起来」：大按钮 + 失焦即存 + 分组 + 搜索。
-`tests/test_stock_count_mobile.py` 有**静态扫描**断言守着这条：移动端模板里出现的必须是
+⭐⭐ **本阶段最重要的一条：移动端不新增写路径** ——  
+录数 / 建单 / 预览 / 提交 **全部调用阶段 5 的同一套 REST 端点**  
+（`/api/v1/stock/counts*`），连**服务层**都是同一个 `blueprints/stock_counting.py`。  
+**复制一条写路径 = 两套逻辑 = 两套 bug；A5 的差额算法绝不能有两个实现。**  
+移动端只负责「把同一套 API 用起来」：大按钮 + 失焦即存 + 分组 + 搜索。  
+`tests/test_stock_count_mobile.py` 有**静态扫描**断言守着这条：移动端模板里出现的必须是  
 `/api/v1/stock/counts`；`stock_count_mobile.py` 里**不许**出现 `/submit` 或 `/items/<pid>` 路由。
 
-⭐ **并发写同单（6.6）**：「最后写入生效」+ 冲突提示。
-客户端带上**上一次看到的** `counted_at`（`client_counted_at`），服务端发现已被别人改过 →
-**仍然照我的值写入**，但响应带 `conflict=True` + `conflict_at` → 前端顶部黄条提示。
-⚠️ `counted_at` 是**秒级**精度 → 同一秒内的并发改动检测不到（已知边界）。
+⭐ **并发写同单（6.6）**：「最后写入生效」+ 冲突提示。  
+客户端带上**上一次看到的** `counted_at`（`client_counted_at`），服务端发现已被别人改过 →  
+**仍然照我的值写入**，但响应带 `conflict=True` + `conflict_at` → 前端顶部黄条提示。  
+⚠️ `counted_at` 是**秒级**精度 → 同一秒内的并发改动检测不到（已知边界）。  
 ⚠️ 向后兼容：PC 端不传 `client_counted_at` → 响应里**没有** conflict 字段，行为不变。
 
-⭐ **OCR 预填的两个坑**（写进代码注释，别改）：
-① **规格数字不是数量** ——「A1.5米 200g」里的 `1.5` 是幅宽、`200` 是克重；
-   候选抽取**先挖规格噪声**再取数，且「米」**不进量词表**（本行货的「米」永远是幅宽）。
-② **PaddleOCR 首次调用要加载模型**（~200 MB，实测 18.1 秒；热缓存 1.6 秒）→ 页面显示等待提示；
-   识别失败**不阻塞流程**（手输即可）。
+⭐ **OCR 预填的两个坑**（写进代码注释，别改）：  
+① **规格数字不是数量** ——「A1.5米 200g」里的 `1.5` 是幅宽、`200` 是克重；  
+候选抽取**先挖规格噪声**再取数，且「米」**不进量词表**（本行货的「米」永远是幅宽）。  
+② **PaddleOCR 首次调用要加载模型**（~200 MB，实测 18.1 秒；热缓存 1.6 秒）→ 页面显示等待提示；  
+识别失败**不阻塞流程**（手输即可）。
 
 ### `blueprints/upload.py` — 静态文件
 
 - `/upload/<path>` 访问 upload 目录下的文件
 
-### 主 `app.py` — 应用入口（220 行，2026-11-20 盘点）
+### 主 `app.py` — 应用入口（**249 行**，2026-11-26 实测）
 
 - `create_app()` 工厂函数，**注册 26 个 Blueprint 实例**（22 个蓝图文件；`point_count.py` / `stock.py` / `stock_count.py` / `stock_zero.py` 各含 `bp` + `bp_api` 两个，含 audit / voice / category_prompts_manage / mobile_shipping / **stock_count_mobile** / **stock_zero**）
 - `inject_notices` 全局上下文（注入 all_notices 到所有模板）
@@ -640,31 +688,31 @@ class PostingSpec:
 - `init_db()` 数据库初始化（38 张业务表 DDL + 48 条 try/except ALTER 增量迁移）
 - 上传超限 413 友好返回（API 走 JSON，页面走纯文本）
 
-## 数据库（47 张业务表，2026-11-21 实测）
+## 数据库（47 张业务表，2026-11-26 实测）
 
-> 库内共 **48 张表**（`sqlite_master` 实测，不含 `sqlite_sequence`）= 47 张业务表 + `_cleanup_safety_2026_07_30`（2026-07-30 数据清洗临时表，非业务表，可清理）。
+> 库内共 **48 张表**（`sqlite_master` 实测，不含 `sqlite_sequence`）= 47 张业务表 + `_cleanup_safety_2026_07_30`（2026-07-30 数据清洗临时表，非业务表，可清理）；**64 个索引 / 0 个视图**（与 2026-11-21 快照一致，未变）。
 >
 > 早期存在的 `product_units_new`（迁移残留）与 `copy_paper_images`（2026-09-09 废弃）**均已删除**。
 >
 > 另有 64 个索引（含 `sqlite_autoindex` 隐式）、0 个视图。
 >
-> ⚠️ **表行数是活库快照，会随使用漂移** —— 以 `python tools/_audit_claude_md.py` 的实测为准（2026-11-21 刷新）。
+> ⚠️ **表行数是活库快照，会随使用漂移** —— 以 `python tools/_audit_claude_md.py` 的实测为准（**2026-11-26 已刷新**；逐表数字见文末「§39 2026-11-26 全面体检」）。  
 > 阶段 7（归零 + 启停）**未新增任何表**。
 
 ### 核心业务表
 
-| 表                           | 用途          | 行数     |
-| --------------------------- | ----------- | ------ |
-| `work_logs`                 | 工作经验        | 25     |
-| `error_logs`                | 错误经验        | 9      |
-| `todo_items`                | 待办事项        | 3      |
-| `notices` + `notice_images` | 公司通知        | 26 + 5 |
-| `vehicle_maintenance`       | 车辆维护        | 8      |
-| `vehicle_maintenance_images` | 车辆维护图片（2026-11-02 新增） | 4 |
-| `fire_checks` | 消防检查记录（2026-11-06 新增） | 2 |
-| `fire_check_images` | 消防检查图片（2026-11-08 新增） | 5 |
-| `stock_out_items`           | 缺货登记        | 3      |
-| `voice_phrase_mapping`      | 语音短语映射（自学习） | 0      |
+| 表                            | 用途                    | 行数     |
+| ---------------------------- | --------------------- | ------ |
+| `work_logs`                  | 工作经验                  | 25     |
+| `error_logs`                 | 错误经验                  | 9      |
+| `todo_items`                 | 待办事项                  | 3      |
+| `notices` + `notice_images`  | 公司通知                  | 26 + 5 |
+| `vehicle_maintenance`        | 车辆维护                  | 9      |
+| `vehicle_maintenance_images` | 车辆维护图片（2026-11-02 新增） | 4      |
+| `fire_checks`                | 消防检查记录（2026-11-06 新增） | 2      |
+| `fire_check_images`          | 消防检查图片（2026-11-08 新增） | 5      |
+| `stock_out_items`            | 缺货登记                  | 3      |
+| `voice_phrase_mapping`       | 语音短语映射（自学习）           | 0      |
 
 ### 订单三表结构
 
@@ -672,11 +720,11 @@ class PostingSpec:
 
 **出货** (`shipping_orders` / `shipping_records` / `shipping_images`)
 
-- 1,306 个订单 / 3,637 条记录 / 8,435 张图片
+- 1,338 个订单 / 3,741 条记录 / 8,746 张图片
 
 **入库** (`inbound_orders` / `inbound_records` / `inbound_images`)
 
-- 383 个订单 / 1,203 条记录 / 1,105 张图片
+- 392 个订单 / 1,226 条记录 / 1,124 张图片
 
 **装柜** (`loading_orders` / `loading_order_records` / `loading_order_images`)
 
@@ -699,7 +747,7 @@ class PostingSpec:
 
 | 表                         | 归属        | 行数               | 同库摆放图总数                                         |
 | ------------------------- | --------- | ---------------- | ----------------------------------------------- |
-| `placement_marks`         | 出货摆放图点击标记 | 9,445（覆盖 831 张图） | `shipping_images(source='placement')` 2,613 张  |
+| `placement_marks`         | 出货摆放图点击标记 | 9,445（覆盖 831 张图） | `shipping_images(source='placement')` 2,613 张   |
 | `inbound_placement_marks` | 入库摆放图点击标记 | 45（覆盖 5 张图）      | `inbound_images(source='placement')` 27 张       |
 | `loading_placement_marks` | 装柜摆放图点击标记 | 0                | `loading_order_images(source='placement')` 39 张 |
 
@@ -718,14 +766,14 @@ class PostingSpec:
 
 ### 任务流表
 
-| 表             | 用途                                     | 行数                                                                                     |
-| ------------- | -------------------------------------- | -------------------------------------------------------------------------------------- |
+| 表             | 用途                                     | 行数                                                                                                                                    |
+| ------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | `staff`       | 人员档案（姓名/角色/电话/绑定车辆）                    | 54 = 5 真实员工（阿海/阿祥/刘会/阿荒/调试员，id 2471-2475，2026-11-07 从 7/18 备份恢复）+ 49 测试残留（test/verify/smoke-tester/portal-tester/veh-tester，id 6220+） |
-| `vehicles`    | 车辆档案（车牌/吨位/长宽高/年检日期）                   | 1                                                                                      |
-| `tasks`       | 任务（task_no/状态/客户/地址/司机/车辆/打码状态）        | 0                                                                                      |
-| `task_items`  | 任务明细行（品名/规格/数量/单位/备注）                  | 0                                                                                      |
-| `task_images` | 任务证据照（stage 白名单 + image_path）          | 0                                                                                      |
-| `task_events` | 任务事件历史（advance/assign/return_create 等） | 0                                                                                      |
+| `vehicles`    | 车辆档案（车牌/吨位/长宽高/年检日期）                   | 1                                                                                                                                     |
+| `tasks`       | 任务（task_no/状态/客户/地址/司机/车辆/打码状态）        | 0                                                                                                                                     |
+| `task_items`  | 任务明细行（品名/规格/数量/单位/备注）                  | 0                                                                                                                                     |
+| `task_images` | 任务证据照（stage 白名单 + image_path）          | 0                                                                                                                                     |
+| `task_events` | 任务事件历史（advance/assign/return_create 等） | 0                                                                                                                                     |
 
 ### 独立点数表（2026-08-17 新增）
 
@@ -745,40 +793,42 @@ class PostingSpec:
 
 ### 库存（多仓 + 入库过账）★ 2026-11-16 阶段 1 新建
 
-| 表                    | 用途                                             | 行数 |
-| --------------------- | ------------------------------------------------ | ---- |
-| `warehouses`          | 仓库（当前只有 'FR' 芙蓉仓，架构已支持多仓）      | 1    |
-| `product_stock`       | 当前库存（仓库 × SKU），`UNIQUE(warehouse_id, product_id)` | 0 |
-| `stock_ledger`        | **库存流水，一切的唯一来源**，`UNIQUE(uniq_key)` 幂等全靠它<br>⭐ 阶段 1.5 加：`occurred_at`(业务日期) / `balance_after`(余额快照) / `unit_cost` / `amount`(成本预留,可空) | 0 |
-| `stock_postings`      | 过账批次（一次点「过账」= 一个批次，status: posted/reversed） | 0 |
-| `stock_posting_skips` | 过账跳过明细（待处理清单，5 种 reason_code） | 0    |
-| `stock_counts`        | 盘点单（status: open/closed；⭐ 阶段 1.5 加 `as_of` 基准时点；⭐ 阶段 5 已接前端 `/stock-count`；⭐ 阶段 6 已接移动端 `/m/stock-count`） | 0    |
-| `stock_count_items`   | 盘点明细，`UNIQUE(count_id, product_id)`；⭐ 阶段 5 用 `book_quantity`(建单快照) + `actual_quantity`(实盘)；⭐ 阶段 6 用 `counted_at` 当**并发冲突令牌**（秒级精度） | 0    |
+| 表                     | 用途                                                                                                                                      | 行数  |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | --- |
+| `warehouses`          | 仓库（当前只有 'FR' 芙蓉仓，架构已支持多仓）                                                                                                               | 1   |
+| `product_stock`       | 当前库存（仓库 × SKU），`UNIQUE(warehouse_id, product_id)`                                                                                       | 102 |
+| `stock_ledger`        | **库存流水，一切的唯一来源**，`UNIQUE(uniq_key)` 幂等全靠它<br />⭐ 阶段 1.5 加：`occurred_at`(业务日期) / `balance_after`(余额快照) / `unit_cost` / `amount`(成本预留,可空) | 135 |
+| `stock_postings`      | 过账批次（一次点「过账」= 一个批次，status: posted/reversed）                                                                                             | 14  |
+| `stock_posting_skips` | 过账跳过明细（待处理清单，5 种 reason_code）                                                                                                           | 0   |
+| `stock_counts`        | 盘点单（status: open/closed；⭐ 阶段 1.5 加 `as_of` 基准时点；⭐ 阶段 5 已接前端 `/stock-count`；⭐ 阶段 6 已接移动端 `/m/stock-count`）                               | 27  |
+| `stock_count_items`   | 盘点明细，`UNIQUE(count_id, product_id)`；⭐ 阶段 5 用 `book_quantity`(建单快照) + `actual_quantity`(实盘)；⭐ 阶段 6 用 `counted_at` 当**并发冲突令牌**（秒级精度）      | 30  |
 
-⚠️ **阶段 6 没有改任何表结构**（无 DDL / 无迁移 / 无新增列）——
+⚠️ **阶段 6 没有改任何表结构**（无 DDL / 无迁移 / 无新增列）——  
 移动端只是多一个入口，数据结构与阶段 5 完全一致。
 
-**⭐A3 只追加：3 个守卫触发器**（`stock_ledger`）：
-`trg_stock_ledger_no_update`（BEFORE UPDATE）· `trg_stock_ledger_no_delete`（BEFORE DELETE）·
-`trg_stock_ledger_no_reuse`（BEFORE INSERT + `WHEN EXISTS(uniq_key=NEW.uniq_key)`）
-→ 全部只 `SELECT` + `RAISE(ABORT)`，**禁止承载业务计算**（体检脚本扫 `sqlite_master.sql` 自动判）。
-⚠️ **第 3 条不能省**：SQLite 默认 `recursive_triggers=0` 时 `INSERT OR REPLACE` **不触发** DELETE 触发器
+**⭐A3 只追加：3 个守卫触发器**（`stock_ledger`）：  
+`trg_stock_ledger_no_update`（BEFORE UPDATE）· `trg_stock_ledger_no_delete`（BEFORE DELETE）·  
+`trg_stock_ledger_no_reuse`（BEFORE INSERT + `WHEN EXISTS(uniq_key=NEW.uniq_key)`）  
+→ 全部只 `SELECT` + `RAISE(ABORT)`，**禁止承载业务计算**（体检脚本扫 `sqlite_master.sql` 自动判）。  
+⚠️ **第 3 条不能省**：SQLite 默认 `recursive_triggers=0` 时 `INSERT OR REPLACE` **不触发** DELETE 触发器  
 → 能无声把流水数量从 10 改成 999。代价是**幂等必须「先查后写」**（`StockLedger.create_if_absent()`）。
 
-**三张订单表加了 `warehouse_id`**（`INTEGER NOT NULL DEFAULT 1` = 芙蓉仓）：
+**三张订单表加了 `warehouse_id`**（`INTEGER NOT NULL DEFAULT 1` = 芙蓉仓）：  
 `inbound_orders` / `shipping_orders` / `loading_orders`。
 
-⭐ **阶段 3 过账落地后，这 7 张表在生产库仍是 0 行** —— 过账 API 已就绪但**前端按钮在阶段 4**，
-目前还没有任何真实单据被过账。`product_stock` / `stock_ledger` 等从空表起步，库存靠「盘点」起算
-（期初数不导入；`product.stock_quantity` 是建档时抄的目录图数字，不是实时库存）。
+⭐ **2026-11-26 更新：库存已从「空表」转为「真实投产」** —— 阶段 4 前端按钮上线后已有实际单据过账：  
+`stock_ledger` **135** 行 / `product_stock` **102** 行 / `stock_postings` **14** 行 / `stock_counts` **27** 张盘点单  
+（`stock_count_items` 30 行）/ `stock_posting_skips` 仍 **0** 行（说明没有遗留的「没入账」待处理行）。  
+⚠️ **两条口径不变**：① 期初数仍**不导入**（`product.stock_quantity` 是建档时抄的目录图数字，不是实时库存）；  
+② `is_tracking=0` 的商品**对外显示仍是 0**，与「内部累计」是两回事。
 
 **`ocr_match_event` 关键字段**：`event_type`（record_ocr / ai_match / human_verify）、`ocr_text`（PaddleOCR 原文）、`prompt_payload`（完整比对 prompt）、`ai_match_status/score/reason`、`ai_raw_response`（DeepSeek 原始返回）、`ai_engine`、`prompt_version`（按提示词版本聚合用）、`human_status/reason/verified_by`（人工裁决）。
 
 ### 日终盘点表（2026-10-26 新增）
 
-| 表                  | 用途                                              | 行数 |
-| ------------------ | ------------------------------------------------- | ---- |
-| `daily_order_check` | 用户手填的「当日单据总量」（日终盘点对账用）             | 3    |
+| 表                   | 用途                     | 行数 |
+| ------------------- | ---------------------- | -- |
+| `daily_order_check` | 用户手填的「当日单据总量」（日终盘点对账用） | 33 |
 
 **`daily_order_check` 关键字段**：`scope`（`shipping` / `inbound` / `loading`，预留扩展）、`date`（业务日期 `YYYY-MM-DD`）、`manual_total`（手填的当日单据总量）、`remark`（差异原因备注）、`user_id`、`created_at` / `updated_at`。**`UNIQUE(scope, date)`** —— 一天一条，重复填是 upsert 不是追加。
 
@@ -855,7 +905,9 @@ class PostingSpec:
 
 **明细行标签 OCR 匹配**（`/api/v1/shipping-orders/<oid>/ai-match`）：
 
-- PaddleOCR 提取标签文字 → DeepSeek COMPARE_PROMPT 比对已录入明细行
+- PaddleOCR 提取标签文字 → DeepSeek COMPARE_PROMPT 比对已录入明细行  
+  |  |  |  |  
+  | --- | --- | --- |
 - 逐行返回 `{record_id, match_status: green|yellow|red, reason}`
 - 前端渲染 ✓/⚠/✗ 徽标 + 图例说明
 - **行级图片上传**：上传即自动跑 OCR 匹配，返回 status/score，落库到 `shipping_images.match_status` 等字段
@@ -1196,21 +1248,23 @@ DELETE /api/v1/<page>-orders/placement-images/<id>/marks/last
 
 **判定口径**（`_helpers.compute_daily_check_status()`，纯函数，三页可共用）
 
-| 条件 | status | label |
-|---|---|---|
-| 没填 | `unfilled` | 未盘点 |
-| 系统单数 == 手填 | `ok` | ✓ 对上 |
-| 系统单数 < 手填 | `short` | ⚠️ 还差 N 单没录 |
-| 系统单数 > 手填 | `extra` | ⚠️ 比手填多 N 单 |
+| 条件         | status     | label       |
+| ---------- | ---------- | ----------- |
+| 没填         | `unfilled` | 未盘点         |
+| 系统单数 == 手填 | `ok`       | ✓ 对上        |
+| 系统单数 < 手填  | `short`    | ⚠️ 还差 N 单没录 |
+| 系统单数 > 手填  | `extra`    | ⚠️ 比手填多 N 单 |
 
 **副提示**（`flags`，不影响主状态）：`empty_records`（录了单没填明细的空壳单）+ `unlocked`（录了但没锁定）。**不做「单号序号断档」检测** —— 实测单号本身不连续，噪音太大。
 
 **系统侧三项指标**（`models/orders.py` → `ShippingOrder.daily_stock_stats(start, end)`）：
+
 - `total` = `COUNT(shipping_orders WHERE date = D)` —— 一张纸质出货单对应一行，可直接和手填的纸面单数比
 - `empty_records` = 其中 0 条明细的单数
 - `unlocked` = 其中 `is_locked = 0` 的单数
 
 **页面上有两处入口**（同一天的数据必须同步）：
+
 1. **顶部卡片** `#eodCard`「📋 日终盘点」—— 列出所选日期范围内每一天的 手填/系统/状态/提示，底部汇总「范围内 N 天 · 已盘点 M 天 · 对上 X 天」。日期骨架复用已有的 `ShippingOrder.count_by_date_range()`（已把 0 单日期补齐）
 2. **日期级 band** `.day-band` —— 挂在订单列表里、该日期第一张单的上方，就地填写
 
@@ -1218,16 +1272,16 @@ DELETE /api/v1/<page>-orders/placement-images/<id>/marks/last
 
 > ⚠️ **同一天在页面上有两个输入框**（顶部表格行 + 日期 band）。保存时必须取**按钮所在那一处**的输入框 —— 按 document 顺序全局查会拿到另一个位置的旧值（这个坑踩过一次：点 band 的保存，读到的是顶部表格的值）。见 `findEodInput(dateStr, btn)`。
 
-> ⚠️ **`.date-group` 其实是订单级**（一个 `.date-group` = 一张出货单），同一天会有好几块。日期级 band 只能渲染一次 —— 后端给每个日期**首次出现**的那一单打 `is_day_head` 标记。
+> ⚠️ **`.date-group` 其实是订单级**（一个 `.date-group` = 一张出货单），同一天会有好几块。日期级 band 只能渲染一次 —— 后端给每个日期**首次出现**的那一单打 `is_day_head` 标记。  
 > ⚠️ **`get_groups()` 是 `ORDER BY created_at DESC`，日期会交错**（补录 / 跨日下单的单会被排到中间，实测 9 个日期出现 12 次日期切换）。所以必须按「首次出现」判定，不能按相邻两单日期是否相同来判定。
 
 **三个 REST 端点**（`blueprints/shipping.py`）
 
-| 端点 | 行为 |
-|---|---|
-| `GET /api/v1/shipping-orders/daily-check?start_date=&end_date=` | 返回区间内每天的合并对象 `days:[...]` |
-| `POST /api/v1/shipping-orders/daily-check` | `{date, manual_total, remark?}` → upsert → 返回重算后的该日对象；落 `AuditLog.log('set_daily_check', ...)` |
-| `DELETE /api/v1/shipping-orders/daily-check/<date>` | 清除手填值 → 回到「未盘点」 |
+| 端点                                                              | 行为                                                                                             |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `GET /api/v1/shipping-orders/daily-check?start_date=&end_date=` | 返回区间内每天的合并对象 `days:[...]`                                                                      |
+| `POST /api/v1/shipping-orders/daily-check`                      | `{date, manual_total, remark?}` → upsert → 返回重算后的该日对象；落 `AuditLog.log('set_daily_check', ...)` |
+| `DELETE /api/v1/shipping-orders/daily-check/<date>`             | 清除手填值 → 回到「未盘点」                                                                                |
 
 **扩展性**：表有 `scope` 列（`shipping` / `inbound` / `loading`），后续入库 / 装柜页要接时**零改表**，只需加端点 + 前端（模型层 `DailyOrderCheck` 已按 scope 隔离）。
 
@@ -1247,13 +1301,13 @@ DELETE /api/v1/<page>-orders/placement-images/<id>/marks/last
 
 **添加图片弹框（支持直接粘贴）**
 
-| 能力 | 实现 |
-|---|---|
+| 能力   | 实现                                                                                                                                               |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 粘贴截图 | `document` 上的 `paste` 监听（函数名 `vmHandlePaste`，单独命名便于单测）→ 从 `clipboardData.items` 取 `kind=='file'` 且 `type` 以 `image/` 开头的项 → `getAsFile()` 进待上传队列 |
-| 粘贴兜底 | `clipboardData.items` 为空时读 `clipboardData.files` |
-| 选文件 | 隐藏 `<input type=file multiple>`，队列去重按「同名 + 同大小」 |
-| 队列 | 每项渲染缩略图 + 文件名 + `×` 移除；队列空时「上传」按钮禁用 |
-| 上传 | 「上传」按钮 → `POST /api/v1/vehicle-maintenance/<id>/images`（multipart，字段名 `image`）→ 成功后缩略图就地追加（不整页刷新） |
+| 粘贴兜底 | `clipboardData.items` 为空时读 `clipboardData.files`                                                                                                 |
+| 选文件  | 隐藏 `<input type=file multiple>`，队列去重按「同名 + 同大小」                                                                                                  |
+| 队列   | 每项渲染缩略图 + 文件名 + `×` 移除；队列空时「上传」按钮禁用                                                                                                              |
+| 上传   | 「上传」按钮 → `POST /api/v1/vehicle-maintenance/<id>/images`（multipart，字段名 `image`）→ 成功后缩略图就地追加（不整页刷新）                                                |
 
 > 粘贴监听挂在 `document` 上（不是粘贴区上），所以用户不必先点一下粘贴区也能粘；弹框关闭时不处理粘贴。
 >
@@ -1261,12 +1315,12 @@ DELETE /api/v1/<page>-orders/placement-images/<id>/marks/last
 
 **存储设计**
 
-| 项 | 取值 | 理由 |
-|---|---|---|
-| 文件落点 | `upload/<YYYY-MM>/<uuid>.ext` | 项目统一图片目录；被 `tools/backup_upload_dir.py`（每日快照到 `E:\BAK_upload`）+ `backup_to_ebak()` 覆盖备份 |
-| DB 存路径 | **相对路径**（`month_dir` + `file_name` 两列） | 规避**踩坑点 9**（`*_images.file_path` 存绝对盘符路径 → 换盘要跑迁移脚本改写全库）。`notice_images` 同款做法 |
-| URL | `/upload/<month_dir>/<file_name>` | `blueprints/upload.py` 提供；`/upload/` 在免登录白名单内 |
-| 索引 | `idx_vehicle_maint_images_record_pk` | 沿用 `idx_<table>_<fkcol>` 惯例（`notice_images` 当年漏建，这次补上） |
+| 项      | 取值                                     | 理由                                                                                      |
+| ------ | -------------------------------------- | --------------------------------------------------------------------------------------- |
+| 文件落点   | `upload/<YYYY-MM>/<uuid>.ext`          | 项目统一图片目录；被 `tools/backup_upload_dir.py`（每日快照到 `E:\BAK_upload`）+ `backup_to_ebak()` 覆盖备份 |
+| DB 存路径 | **相对路径**（`month_dir` + `file_name` 两列） | 规避**踩坑点 9**（`*_images.file_path` 存绝对盘符路径 → 换盘要跑迁移脚本改写全库）。`notice_images` 同款做法           |
+| URL    | `/upload/<month_dir>/<file_name>`      | `blueprints/upload.py` 提供；`/upload/` 在免登录白名单内                                           |
+| 索引     | `idx_vehicle_maint_images_record_pk`   | 沿用 `idx_<table>_<fkcol>` 惯例（`notice_images` 当年漏建，这次补上）                                  |
 
 **校验链**（比 `notice.py` 的通知图片端点严，与订单行级图一致）：扩展名白名单 + 10MB 上限 + magic bytes → 落盘后 Pillow 真实解码。**任一张不合法 → 整体 400**，并把本次已落盘的半成品文件回滚清理。
 
@@ -1293,26 +1347,27 @@ DELETE /api/v1/<page>-orders/placement-images/<id>/marks/last
 
 **前端**：`templates/fire-checks.html` 内 `fc-*` 前缀的一套（`fc-img-grid` / `fc-img-item` / `fc-img-del` / `fc-img-add` / `fcPasteZone` / `fcHandlePaste` / `fcOpenUpload`），与车辆维护页 `vm-*` 同构但**不复用同一套类名**（两页各自内联 CSS/JS，互不耦合）。
 
-| 能力 | 实现 |
-|---|---|
+| 能力   | 实现                                                                                                                                  |
+| ---- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | 粘贴截图 | `document` 上的 `paste` 监听（`fcHandlePaste`）→ 从 `clipboardData.items` 取 `kind=='file'` 且 `type` 以 `image/` 开头的项 → `getAsFile()` 进待上传队列 |
-| 选文件 | 隐藏 `<input type=file multiple>`，队列去重按「同名 + 同大小」 |
-| 上传 | `POST /api/v1/fire-checks/<id>/images`（multipart，字段名 `image`）→ 成功后缩略图就地追加（不整页刷新） |
-| 放大 | 点缩略图 → 全局 `showImgPreview(src)`（`static/js/common.js` + `base.html` 的 `#imgPreviewModal`，带旋转按钮） |
-| 删图 | 缩略图右上角 `×` → `DELETE /api/v1/fire-checks/images/<image_id>` → 移除 DOM + 刷新「N 张」计数 |
+| 选文件  | 隐藏 `<input type=file multiple>`，队列去重按「同名 + 同大小」                                                                                     |
+| 上传   | `POST /api/v1/fire-checks/<id>/images`（multipart，字段名 `image`）→ 成功后缩略图就地追加（不整页刷新）                                                    |
+| 放大   | 点缩略图 → 全局 `showImgPreview(src)`（`static/js/common.js` + `base.html` 的 `#imgPreviewModal`，带旋转按钮）                                     |
+| 删图   | 缩略图右上角 `×` → `DELETE /api/v1/fire-checks/images/<image_id>` → 移除 DOM + 刷新「N 张」计数                                                    |
 
 ⚠️ 两个坑（与车辆维护页同款，别重复踩）：
+
 > 1. 原生 `confirm()` 会阻塞页面，连点会误删「下一张图」→ 用 `fcDeleteBusy` 全局锁挡住。
 > 2. 「只看待整改」筛选按 `#fcTable tbody tr` 隐藏行 —— 图片子行也是 `tr`，会被一起藏掉 → 选择器改成 `tr[data-status]`，且子行也带上 `data-status`。
 
 **存储设计**
 
-| 项 | 取值 | 理由 |
-|---|---|---|
-| 文件落点 | `upload/<YYYY-MM>/<uuid>.ext` | 项目统一图片目录；被 `tools/backup_upload_dir.py` + `backup_to_ebak()` 覆盖备份 |
-| DB 存路径 | **相对路径**（`month_dir` + `file_name` 两列） | 规避**踩坑点 9**；`vehicle_maintenance_images` / `notice_images` 同款做法 |
-| 表 | `fire_check_images`（`record_pk` / `file_name` / `month_dir` / `original_name` / `created_at`） | 与 `vehicle_maintenance_images` 同构 |
-| 索引 | `idx_fire_check_images_record_pk` | 沿用 `idx_<table>_<fkcol>` 惯例 |
+| 项      | 取值                                                                                            | 理由                                                                |
+| ------ | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| 文件落点   | `upload/<YYYY-MM>/<uuid>.ext`                                                                 | 项目统一图片目录；被 `tools/backup_upload_dir.py` + `backup_to_ebak()` 覆盖备份 |
+| DB 存路径 | **相对路径**（`month_dir` + `file_name` 两列）                                                        | 规避**踩坑点 9**；`vehicle_maintenance_images` / `notice_images` 同款做法   |
+| 表      | `fire_check_images`（`record_pk` / `file_name` / `month_dir` / `original_name` / `created_at`） | 与 `vehicle_maintenance_images` 同构                                 |
+| 索引     | `idx_fire_check_images_record_pk`                                                             | 沿用 `idx_<table>_<fkcol>` 惯例                                       |
 
 **校验链**：与 §26 一致 —— 扩展名白名单 + 10MB 上限 + magic bytes → 落盘后 Pillow 真实解码。**任一张不合法 → 整体 400**，并把本次已落盘的半成品文件回滚清理。
 
@@ -1340,19 +1395,19 @@ DELETE /api/v1/<page>-orders/placement-images/<id>/marks/last
 
 **列序（改动后，任何按索引取 td 的 JS 都以此为准）**
 
-| 索引 | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 列 | 序号 | 重点 | 商品编号 | 商品名称 | 规格 | 数量 | 单位 | 备注 | 辅助单位提示 | 操作 |
+| 索引 | 0  | 1  | 2    | 3    | 4  | 5  | 6  | 7  | 8      | 9  |
+| -- | -- | -- | ---- | ---- | -- | -- | -- | -- | ------ | -- |
+| 列  | 序号 | 重点 | 商品编号 | 商品名称 | 规格 | 数量 | 单位 | 备注 | 辅助单位提示 | 操作 |
 
 行内编辑的可编辑列从 `tds[3]` 起（旧版 `tds[2]`）；保存后用 API 回传的 `r.product_code` 刷新只读的 `tds[2]`。`addRowWarning` 的 colspan 走 `targetTr.children.length` 动态计算，无需改。
 
-| 位置 | 作用 |
-|---|---|
-| `models/products.py` | `Product.get_code_lookup()`（批量载入映射）+ `Product.match_code()`（按品名+规格取编号） |
-| `blueprints/inbound.py` | 列表渲染回填 `record['product_code']`；新增 / 批量新增 / 修改明细的 API 回传 `product_code` |
-| `templates/inbound-records.html` | 表头 + 服务端行 + `buildInboundRecordRow` 三处渲染编号列；CSS `.product-code-badge`；两处行内编辑按新列序取值、保存后刷新 `tds[2]`；搜索改按 class 取品名/规格/编号（原 `nth-child(1)/(2)` 实际读的是序号/重点列） |
-| `templates/_smart_add_modal.html` | `doBatchAdd` → `buildShippingRecordRow` 三页共用，按目标表头 `th.product-code-col` 决定要不要补编号 td（出货/装柜不受影响） |
-| `templates/_record_image_script.html` | `_ensureMatchColumn` 表头定位改为「优先 `th.spec-cell`，再 fallback `th:nth-child(4)`」—— 逗号选择器按 DOM 顺序返回首个匹配，入库规格变第 5 列后会插错位置 |
+| 位置                                    | 作用                                                                                                                                                       |
+| ------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `models/products.py`                  | `Product.get_code_lookup()`（批量载入映射）+ `Product.match_code()`（按品名+规格取编号）                                                                                   |
+| `blueprints/inbound.py`               | 列表渲染回填 `record['product_code']`；新增 / 批量新增 / 修改明细的 API 回传 `product_code`                                                                                  |
+| `templates/inbound-records.html`      | 表头 + 服务端行 + `buildInboundRecordRow` 三处渲染编号列；CSS `.product-code-badge`；两处行内编辑按新列序取值、保存后刷新 `tds[2]`；搜索改按 class 取品名/规格/编号（原 `nth-child(1)/(2)` 实际读的是序号/重点列） |
+| `templates/_smart_add_modal.html`     | `doBatchAdd` → `buildShippingRecordRow` 三页共用，按目标表头 `th.product-code-col` 决定要不要补编号 td（出货/装柜不受影响）                                                          |
+| `templates/_record_image_script.html` | `_ensureMatchColumn` 表头定位改为「优先 `th.spec-cell`，再 fallback `th:nth-child(4)`」—— 逗号选择器按 DOM 顺序返回首个匹配，入库规格变第 5 列后会插错位置                                       |
 
 **测试**：`tests/test_inbound_product_code.py`（11 用例：页面渲染命中/未命中、spec 文本不被污染、三个 API 回传编号、`match_code` 四种匹配口径）。
 
@@ -1382,82 +1437,91 @@ COMMIT / ROLLBACK(任何异常 → 四表全回滚)
 
 **A1~A8 在本阶段的落点**
 
-| 条 | 本阶段怎么落地 |
-|---|---|
-| **A1** | 每条流水记 `balance_after`；`tools/verify_stock_balance.py` 对账 0 差异；余额比较一律容差 `1e-6`，**禁止 `== 0`** |
-| **A2** | `models/inventory.py` 全部写方法加 `conn=None`（传了就不 commit / 不 close）；过账服务持唯一 `BEGIN IMMEDIATE` 事务 |
-| **A3** | `stock_ledger` 一律**普通 INSERT**；幂等走**先查后写**；禁用 `OR REPLACE` / `OR IGNORE` / `ON CONFLICT`（第 3 条触发器会 RAISE） |
-| **A4** | `occurred_at` = **订单头 `date`**（补录上周的单归上周）；`created_at` 是记账时刻，只用于「同日先后」判定 |
+| 条      | 本阶段怎么落地                                                                                                           |
+| ------ | ----------------------------------------------------------------------------------------------------------------- |
+| **A1** | 每条流水记 `balance_after`；`tools/verify_stock_balance.py` 对账 0 差异；余额比较一律容差 `1e-6`，**禁止 `== 0`**                       |
+| **A2** | `models/inventory.py` 全部写方法加 `conn=None`（传了就不 commit / 不 close）；过账服务持唯一 `BEGIN IMMEDIATE` 事务                      |
+| **A3** | `stock_ledger` 一律**普通 INSERT**；幂等走**先查后写**；禁用 `OR REPLACE` / `OR IGNORE` / `ON CONFLICT`（第 3 条触发器会 RAISE）         |
+| **A4** | `occurred_at` = **订单头 `date`**（补录上周的单归上周）；`created_at` 是记账时刻，只用于「同日先后」判定                                          |
 | **A6** | `blueprints/inbound.py` 的 `is_locked=False` 分支先查 `stock_postings`（status='posted'）→ 有则 **403「该订单已过账,请先红字冲销后再解锁」** |
-| **A7** | `models/audit.py` 的 `AuditLog.log()` **自动从 session 注入 `operator_id`**；改账端点走 `_require_operator()`，没登录 401 |
+| **A7** | `models/audit.py` 的 `AuditLog.log()` **自动从 session 注入 `operator_id`**；改账端点走 `_require_operator()`，没登录 401         |
 
 **过账不改变启用状态**（关键约定）
 
-`is_tracking=0` 的商品 → 流水照记、内部累计照加、**对外显示仍是 0** → 结果里单列 `not_tracking` 清单提示「去盘点 / 归零后生效」。
+`is_tracking=0` 的商品 → 流水照记、内部累计照加、**对外显示仍是 0** → 结果里单列 `not_tracking` 清单提示「去盘点 / 归零后生效」。  
 ⚠️ `not_tracking` **不进** `stock_posting_skips`（那是「没入账」的待处理清单）。
+
+⭐ **「灰度期已出货但未启用的 SKU 账面不显形」= 设计，不是 bug**（用户 2026-11-28 确认）：
+库存只对**已盘点 / 已归零**的 SKU 负责（逐个上线的灰度口径，见 §A8）。
+未启用的 SKU 出了货 → 流水**照记**（审计链完整、内部累计照加），但**账面恒显 0**
+（不假装这批货在管），**不会出现「负库存」红字**。
+实测口径（2026-11-27）：18 个未启用 SKU 累计出货 −6,753.3 码，其中**已启用且累计为负的 = 0 个**。
+⚠️ **别再把「未启用 SKU 有出货流水 / 内部累计为负」当成缺陷提出来** —— 那正是灰度设计。
+（若将来想在库存页看未启用 SKU 的历史出库量，可加一列**只读汇总**，
+不改启用状态、不写库；不做也可以。）
 
 **跳过行分两类**（处置完全不同）
 
-| reason_code | 修好数据后能否补过账 |
-|---|---|
+| reason_code                                                  | 修好数据后能否补过账                       |
+| ------------------------------------------------------------ | -------------------------------- |
 | `no_product` / `no_conversion` / `bad_base_unit` / `bad_qty` | ✅ **能** —— 再点一次过账，只补这些行，已入账的幂等跳过 |
-| `not_tracking`（未启用） | ❌ **不能** —— 盘点的实际库存已含这批货，补了重复计算 |
+| `not_tracking`（未启用）                                          | ❌ **不能** —— 盘点的实际库存已含这批货，补了重复计算  |
 
 **红字冲销**（`POST /api/v1/inbound-orders/<id>/reverse`）
 
-写一条 `quantity` 取负、`is_reversal=1`、`uniq_key` 加 `:rev` 的流水；原流水**永不删改**；批次 `status='reversed'`。
+写一条 `quantity` 取负、`is_reversal=1`、`uniq_key` 加 `:rev` 的流水；原流水**永不删改**；批次 `status='reversed'`。  
 ⚠️ 冲销过的行**不能再正向过账**（正向 uniq_key 仍被原流水占着）—— 要改单据请改源头再重新建单。
 
 **测试**：`tests/test_stock_posting.py`（24 条，覆盖开发计划 §阶段 3 的 11 条完成判据 + 2 条 `init_db` 事务边界回归）。
 
 ### 30. ⚠️ 生产库 `product` 表的悬空外键（2026-11-17 阶段 3 发现，待修）
 
-生产库 `product` 表带一条外键 `weight_category_id → product_weight_categories(id)`，
-而 `product_weight_categories` **在整个代码库里根本不存在**（grep 全库零命中，当前 `models/_init.py` 的 DDL 里也没有）。
-→ `PRAGMA foreign_keys=ON` 下 `INSERT INTO product` 直接报 `no such table: main.product_weight_categories`
+生产库 `product` 表带一条外键 `weight_category_id → product_weight_categories(id)`，  
+而 `product_weight_categories` **在整个代码库里根本不存在**（grep 全库零命中，当前 `models/_init.py` 的 DDL 里也没有）。  
+→ `PRAGMA foreign_keys=ON` 下 `INSERT INTO product` 直接报 `no such table: main.product_weight_categories`  
 → **「产品管理」页新增商品这条路径当前是坏的**。
 
-**根因与阶段 1.6 那三个 bug 同一类**：存量库结构与当前 DDL 漂移。阶段 1.6 是「全新库缺列」，
-这次反过来 —— 老库**多**了一条指向空表的 FK。`CREATE TABLE IF NOT EXISTS` 对已存在的表**不会重建**，
+**根因与阶段 1.6 那三个 bug 同一类**：存量库结构与当前 DDL 漂移。阶段 1.6 是「全新库缺列」，  
+这次反过来 —— 老库**多**了一条指向空表的 FK。`CREATE TABLE IF NOT EXISTS` 对已存在的表**不会重建**，  
 所以这条 FK 一直躺着，只有真往 `product` 插行才会炸。
 
-**修法**：`tools/fix_product_dangling_fk.py`（默认**演练**，`--apply` 才落库）
-—— 重建 `product` 表，逐列逐行原样搬运，只把「父表不存在」的 FK 子句摘掉；
-索引 / 触发器 / 行数 / AUTOINCREMENT 计数全部复原，**列本身保留**（`weight_category_id` 全代码库零引用，
+**修法**：`tools/fix_product_dangling_fk.py`（默认**演练**，`--apply` 才落库）  
+—— 重建 `product` 表，逐列逐行原样搬运，只把「父表不存在」的 FK 子句摘掉；  
+索引 / 触发器 / 行数 / AUTOINCREMENT 计数全部复原，**列本身保留**（`weight_category_id` 全代码库零引用，  
 但删列是另一件事，不在本次范围）。
 
 ⚠️ 落库前先备份：`python D:\BAK\_backup_now.py pre_fix_product_dangling_fk`
 
 ### 31. ⚠️ `init_db()` 的写事务边界（2026-11-17 阶段 3 引入，已修）
 
-**规矩**：往 `models/_init.py` 的 `init_db()` 里加**任何一条 DML**，
-**必须紧跟一个 `conn.commit()`**；否则这条 DML 打开的隐式写事务会一路带到函数最后一行，
-让**整个启动过程**占着 SQLite 写锁 → 并发写库时 `busy_timeout` 等满 30s 后报
+**规矩**：往 `models/_init.py` 的 `init_db()` 里加**任何一条 DML**，  
+**必须紧跟一个 `conn.commit()`**；否则这条 DML 打开的隐式写事务会一路带到函数最后一行，  
+让**整个启动过程**占着 SQLite 写锁 → 并发写库时 `busy_timeout` 等满 30s 后报  
 `database is locked`。
 
 **为什么会有这条规矩**（阶段 3 踩出来的）：
 
-- 阶段 3 加了 `INSERT OR IGNORE INTO warehouses (code='FR')` ——
-  这是**稳定库上 `init_db()` 的第一条 DML**（此前只有 `CREATE TABLE IF NOT EXISTS` 全是 no-op，
+- 阶段 3 加了 `INSERT OR IGNORE INTO warehouses (code='FR')` ——  
+  这是**稳定库上 `init_db()` 的第一条 DML**（此前只有 `CREATE TABLE IF NOT EXISTS` 全是 no-op，  
   一次性迁移都有 `if 'xxx' not in cols` 守卫，稳态不跑 → **一次写都没做过**）。
-- Python `sqlite3` 默认 `isolation_level=''` → DML 自动开事务且**到显式 commit 才结束**。
+- Python `sqlite3` 默认 `isolation_level=''` → DML 自动开事务且**到显式 commit 才结束**。  
   → 那条种子 INSERT 的写事务带着剩下几百行 DDL 一起跑 → **启动全程占着写锁**。
-- 原来的 `conn.close()` 写在函数**最后一行**、**不在 try/finally 里** →
+- 原来的 `conn.close()` 写在函数**最后一行**、**不在 try/finally 里** →  
   `init_db()` 中途抛异常时连接连同未提交事务一起泄漏 → **写锁被永久持有**。
 
-**已修**：`init_db()` 拆成**薄壳 + `_init_db_impl(conn)`**（壳里 `try/except/finally`
-保证异常也 rollback + close）；种子 INSERT 后**立刻 commit**；种子 INSERT 包
-`try/except sqlite3.OperationalError`（被占锁时不让整个应用起不来 ——
+**已修**：`init_db()` 拆成**薄壳 + `_init_db_impl(conn)`**（壳里 `try/except/finally`  
+保证异常也 rollback + close）；种子 INSERT 后**立刻 commit**；种子 INSERT 包  
+`try/except sqlite3.OperationalError`（被占锁时不让整个应用起不来 ——  
 `OR IGNORE` + 行本来就存在，失败无害）。
 
-**回归测试**：`tests/test_stock_posting.py` 的
-`test_init_db_closes_connection_when_it_raises` +
+**回归测试**：`tests/test_stock_posting.py` 的  
+`test_init_db_closes_connection_when_it_raises` +  
 `test_init_db_does_not_hold_write_lock_after_return`。
 
-> 📌 这类「只在全量套件上下文里炸、单跑必过」的失败，第一反应应该是
-> **「谁在抢同一个 `worklog_test.db`」**，而不是「我改的代码坏了」。
-> `tests/test_voice_api.py` 的 autouse fixture 里那句 `except sqlite3.OperationalError: pass`
-> 就是锁竞争的旧痕迹 —— 它把错误吞了，所以竞争一直存在、一直没变成 ERROR，
+> 📌 这类「只在全量套件上下文里炸、单跑必过」的失败，第一反应应该是  
+> **「谁在抢同一个 `worklog_test.db`」**，而不是「我改的代码坏了」。  
+> `tests/test_voice_api.py` 的 autouse fixture 里那句 `except sqlite3.OperationalError: pass`  
+> 就是锁竞争的旧痕迹 —— 它把错误吞了，所以竞争一直存在、一直没变成 ERROR，  
 > 直到 `init_db()` 也变成受害者才炸出来。
 
 ### 32. 入库过账前端（阶段 4 · 2026-11-18）
@@ -1466,31 +1530,34 @@ COMMIT / ROLLBACK(任何异常 → 四表全回滚)
 
 **徽章**（服务端渲染，首屏就有；过账/冲销后 JS 局部刷新）：
 
-| 徽章 | 含义 | 出现条件 |
-|---|---|---|
-| `✓ 已过账` | 有入账流水 | `counts.posted > 0` 且**未冲销** |
-| `⚠ N 行未入账` | 有跳过行（点「过账」看原因） | `counts.skipped > 0` |
-| `↩ 已冲销` | 已红字冲销，余额回到过账前 | `is_reversed` |
+| 徽章         | 含义             | 出现条件                         |
+| ---------- | -------------- | ---------------------------- |
+| `✓ 已过账`    | 有入账流水          | `counts.posted > 0` 且**未冲销** |
+| `⚠ N 行未入账` | 有跳过行（点「过账」看原因） | `counts.skipped > 0`         |
+| `↩ 已冲销`    | 已红字冲销，余额回到过账前  | `is_reversed`                |
 
 > ⚠️ **冲销后不显示「✓ 已过账」** —— 余额已回过账前，再挂着会让人以为货还在账上。
 
 **按钮状态**：
-- 「📥 过账」：未锁定 → **disabled**（title「请先锁定订单」）；锁定后按 `can_post` 启用。
+
+- 「📥 过账」：未锁定 → **disabled**（title「请先锁定订单」）；锁定后按 `can_post` 启用。  
   `toggleInboundLock()` 改完锁定状态会调 `refreshStockBadges()` 刷新可用性，**不用刷新页面**。
 - 「↩ 冲销」：`can_reverse` 为真才显示（还有没被冲销的入账流水）。
 
 **过账弹框**（`_stock_posting_modal.html`）：
+
 - 过账前：仓库名（`warehouse.name` + `code`）+ 汇总四格（总行数 / 已入账 / 未入账 / 待过账）
 - 过账后**原地转结果视图**（不关窗）：`✅ 结果摘要` + `⚠ 跳过行明细表`（品名/规格/数量/单位/**原因**）
-  + `🔒 未启用提示块`（已入账但 `is_tracking=0`，对外显示 0）→ 按钮变「完成」
-- ⚠️ 为什么要有结果视图：跳过是**过账动作的结果**，事前无法预判哪行匹配不上 `product`
+  - `🔒 未启用提示块`（已入账但 `is_tracking=0`，对外显示 0）→ 按钮变「完成」
+- ⚠️ 为什么要有结果视图：跳过是**过账动作的结果**，事前无法预判哪行匹配不上 `product`  
   → 直接弹 toast 关窗的话，用户得再点一次过账才看得到「哪行没入账、为什么」
 
-**冲销二次确认**：写明「本单已过账 N 行 / X（折算后）」+「冲销后会写入负数流水，余额回到过账前」
+**冲销二次确认**：写明「本单已过账 N 行 / X（折算后）」+「冲销后会写入负数流水，余额回到过账前」  
 +「⚠ 原记录永久保留；冲销过的行不能再重新过账」。
 
 **后端增量**（阶段 3 之上）：
-- `stock_posting.get_stock_status_bulk(order_ids)` —— 列表页一次连接查完所有单的过账状态
+
+- `stock_posting.get_stock_status_bulk(order_ids)` —— 列表页一次连接查完所有单的过账状态  
   （一个日期区间可能几十张单，前端逐单 GET `/stock-status` 会打出同样多个请求）
 - `get_stock_status()` 补 `warehouse`（仓库名）+ 每行 `resolvable`（这条跳过行补齐资料后能否再补过账）
 
@@ -1498,36 +1565,41 @@ COMMIT / ROLLBACK(任何异常 → 四表全回滚)
 
 ### 33. 盘点单（阶段 5 · 2026-11-18）
 
-盘点是**一项作业**（拿清单去数 → 分几批录 → 最后统一提交），所以做成**单据**
+盘点是**一项作业**（拿清单去数 → 分几批录 → 最后统一提交），所以做成**单据**  
 （`stock_counts` + `stock_count_items`），**不是弹框**。
 
 **三层结构**：
-| 层 | 文件 | 职责 |
-|---|---|---|
-| 模型 | `models/inventory.py` | `StockCount` / `StockCountItem` + ⭐`StockLedger.split_by_as_of()` |
-| 服务 | `blueprints/stock_counting.py`（440 行） | 建单范围解析 / 批量粘贴 / 导出 / **A5 差额计算** / 提交（事务） |
-| HTTP | `blueprints/stock_count.py`（469 行） | 页面 `/stock-count` + `/stock-count/<id>` + 11 个 REST 端点 |
+
+| 层    | 文件                                    | 职责                                                                |
+| ---- | ------------------------------------- | ----------------------------------------------------------------- |
+| 模型   | `models/inventory.py`                 | `StockCount` / `StockCountItem` + ⭐`StockLedger.split_by_as_of()` |
+| 服务   | `blueprints/stock_counting.py`（440 行） | 建单范围解析 / 批量粘贴 / 导出 / **A5 差额计算** / 提交（事务）                         |
+| HTTP | `blueprints/stock_count.py`（469 行）    | 页面 `/stock-count` + `/stock-count/<id>` + 11 个 REST 端点            |
 
 ⭐ **A5 时点口径（本阶段最核心的一条）**：
+
 ```
 差额 = 实盘 − 基准余额 − 期间变动
 ```
-「基准余额 + 期间变动」**恒等于**「当前余额」→
-**「先数货后入库」和「先入库后数货」两种顺序，提交后余额都 = 实盘数**；
-区别只在于弹框给用户看的**四个数**（实际 / 基准 / 期间 / 调整）和
+
+「基准余额 + 期间变动」**恒等于**「当前余额」→  
+**「先数货后入库」和「先入库后数货」两种顺序，提交后余额都 = 实盘数**；  
+区别只在于弹框给用户看的**四个数**（实际 / 基准 / 期间 / 调整）和  
 **期间变动逐笔明细**是否讲得清。
 
 ⚠️ **切分口径的坑**（`occurred_at` 是日期、`as_of` 是时刻，**不能直接比大小**）：
+
 - `occurred_at > date(as_of)` → 期间变动
 - `occurred_at == date(as_of)` 且 `created_at > as_of` → 期间变动（先数货后入库）
 - 其余 → 基准内（含「先入库后数货」）
 - **冲销流水（负数）也要算进去** —— 不算的话「冲销后余额」和「基准余额」对不上
 
-⭐ **A5 选 5.10 完整实现**，不选 5.11「`open` 期间禁过账」简案 ——
-完成判据 4 / 6 **都要求「盘点期间发生过出入库」这个前提**，
+⭐ **A5 选 5.10 完整实现**，不选 5.11「`open` 期间禁过账」简案 ——  
+完成判据 4 / 6 **都要求「盘点期间发生过出入库」这个前提**，  
 5.11 简案下这个前提根本不成立 → 判据变成无法验证的空条。
 
 **其他契约**：
+
 - **A1**：`balance_after` = 本笔之后的余额；**A4**：`occurred_at` = **盘点基准日**（`as_of[:10]`，不是今天）
 - **A2**：整个提交 = 一个 `BEGIN IMMEDIATE` 事务 + 一个连接
 - **A8**：启用**只**走盘点 / 归零 —— 提交时对**已录数**的行置 `is_tracking=1`；**未录的行不参与提交、也不启用**
@@ -1536,243 +1608,257 @@ COMMIT / ROLLBACK(任何异常 → 四表全回滚)
 - `adjust` 流水的 `uniq_key` = `adjust:count:{count_id}:{product_id}`（比上游的 `adjust:{seq}` 更能防重复）
 
 **批量粘贴的两个关键口径**：
+
 1. **从右往左取最后一个 token 当实盘数** —— 否则「白磅布 A1 20」这种「品名 + 规格」写法解析不出来
-2. **编号容错**：product_id / 商品编号（**容忍漏前导 0**）/ 品名 + 规格；
+2. **编号容错**：product_id / 商品编号（**容忍漏前导 0**）/ 品名 + 规格；  
    只给品名命中多行 → **明确报错让人补规格**（不猜）
 
 **页面**：
+
 - `templates/stock-count.html`（355 行）—— 列表（状态徽章）+ 新建弹框（4 种范围：全仓 / 按分类 / 按搜索结果 / 勾选商品）
 - `templates/stock-count-session.html`（499 行）—— 详情：明细表 + **失焦即存** + 批量粘贴 + ⭐A5 提交确认弹框
 
-⚠️ **提交确认弹框不用原生 `confirm()`** —— 原生弹框会**卡住渲染进程**
-（嵌入式浏览器里点下去直接超时），且与阶段 4 过账 / 冲销弹框口径不一致。
+⚠️ **提交确认弹框不用原生 `confirm()`** —— 原生弹框会**卡住渲染进程**  
+（嵌入式浏览器里点下去直接超时），且与阶段 4 过账 / 冲销弹框口径不一致。  
 改成**页内二次确认**：第一次点 → 红色警告条 + 按钮变「⚠ 确定提交」；第二次点才真提交。
 
 **测试**：`tests/test_stock_count.py`（**20 条** = 8 条完成判据逐条 + 附加 12 条）
-+ 库存全套 **209 条全绿** + 浏览器实测（5051 副本实例全链路）
+
+- 库存全套 **209 条全绿** + 浏览器实测（5051 副本实例全链路）
 
 **性能实测**（全仓 1696 个 SKU，2026-11-18）：
-| 操作 | 耗时 | 体积 |
-|---|---|---|
-| 建单（全仓快照账面数） | **0.12 秒** | — |
-| 详情页渲染（服务端全量 1696 行） | **0.46 秒** | **1.5 MB HTML** |
-| 详情 API（JSON） | 0.04 秒 | 354 KB |
 
-> 建单之所以快：`bulk_create_with_snapshot` 已从「逐行 SELECT + 逐行 INSERT」改成
-> **一次 IN 查询 + `executemany` 批量插入**（1600 SKU 的查询次数从 3200 降到 1）。
-> ⚠️ 详情页是**服务端全量渲染**（不做分页）—— 盘点要能一屏看到全部行才好用，
+| 操作                  | 耗时         | 体积              |
+| ------------------- | ---------- | --------------- |
+| 建单（全仓快照账面数）         | **0.12 秒** | —               |
+| 详情页渲染（服务端全量 1696 行） | **0.46 秒** | **1.5 MB HTML** |
+| 详情 API（JSON）        | 0.04 秒     | 354 KB          |
+
+> 建单之所以快：`bulk_create_with_snapshot` 已从「逐行 SELECT + 逐行 INSERT」改成  
+> **一次 IN 查询 + `executemany` 批量插入**（1600 SKU 的查询次数从 3200 降到 1）。  
+> ⚠️ 详情页是**服务端全量渲染**（不做分页）—— 盘点要能一屏看到全部行才好用，  
 > 1.5 MB 在 localhost 下可接受；**将来若要分页**，客户端筛选就废了，得改成「服务端筛选 + 分页」。
 
-**阶段 5 踩到的 1 个坑（写测试夹具前必读）**：
-⚠️⚠️ **手写测试数据会污染「别的测试文件」** ——
-`tests/test_stock_posting.py::_assert_a1_consistent()` 扫的是**整张 `stock_ledger` 表**，
-校验 `balance_after` **逐笔链连续**。
-本轮新写的 `tests/test_stock_count.py` 夹具 `_insert_ledger()` 把 `balance_after`
-默认取成「**本行数量**」—— 这只在「该 (仓,SKU) 的**第一行**」成立，
-同一商品的第二行起链就断了（`prev=10` + `qty=5` vs `ba=5`），
-于是**阶段 3 的老测试 `test_criterion9` 挂了**（本轮一行没碰它，排查方向完全被带偏）。
-**修法**：夹具的 `balance_after` 默认改成「该 (仓, SKU) 到本行为止的 `SUM(quantity)` + 本行数量」，
-链永远连续。修完全量回归 `failed` 回到基线 33。
-→ **教训**：新增测试文件后**一定要再跑一遍全量**，核对 `failed` / `errors` 计数是否与基线**逐项一致**；
+**阶段 5 踩到的 1 个坑（写测试夹具前必读）**：  
+⚠️⚠️ **手写测试数据会污染「别的测试文件」** ——  
+`tests/test_stock_posting.py::_assert_a1_consistent()` 扫的是**整张 `stock_ledger` 表**，  
+校验 `balance_after` **逐笔链连续**。  
+本轮新写的 `tests/test_stock_count.py` 夹具 `_insert_ledger()` 把 `balance_after`  
+默认取成「**本行数量**」—— 这只在「该 (仓,SKU) 的**第一行**」成立，  
+同一商品的第二行起链就断了（`prev=10` + `qty=5` vs `ba=5`），  
+于是**阶段 3 的老测试 `test_criterion9` 挂了**（本轮一行没碰它，排查方向完全被带偏）。  
+**修法**：夹具的 `balance_after` 默认改成「该 (仓, SKU) 到本行为止的 `SUM(quantity)` + 本行数量」，  
+链永远连续。修完全量回归 `failed` 回到基线 33。  
+→ **教训**：新增测试文件后**一定要再跑一遍全量**，核对 `failed` / `errors` 计数是否与基线**逐项一致**；  
 数字对不上，先怀疑**自己新加的夹具**，别急着怀疑生产代码。
 
 ### 34. ⭐ 测试用**当天日期**建单，别硬编码（2026-11-21 · 阶段 7 收尾回归时踩中）
 
-**现象**：阶段 7 全量回归跑出 **36 failed**（基线 33），多出的 3 条全在
-`tests/test_stock_posting_ui.py`（过账按钮 / 已过账徽章 / 已冲销徽章）——
+**现象**：阶段 7 全量回归跑出 **36 failed**（基线 33），多出的 3 条全在  
+`tests/test_stock_posting_ui.py`（过账按钮 / 已过账徽章 / 已冲销徽章）——  
 **阶段 7 一行没碰入库页**，乍看像被自己改崩了。
 
-**真因**：入库页默认日期窗口是「**今天往前 2 天**」
-（`blueprints/inbound.py`：`end = today; start = end - timedelta(days=2)`），
+**真因**：入库页默认日期窗口是「**今天往前 2 天**」  
+（`blueprints/inbound.py`：`end = today; start = end - timedelta(days=2)`），  
 而测试把订单日期**写死**成 `'2026-11-18'`：
-| 日期 | 默认窗口 | 订单 11-18 在不在 |
-|---|---|---|
-| 2026-11-18（写测试当天） | 11-16 ~ 11-18 | ✅ 在 |
-| 2026-11-20 | 11-18 ~ 11-20 | ✅ 在（边界） |
-| **2026-11-21** | **11-19 ~ 11-21** | ❌ **掉出窗口** |
 
-订单不渲染 → `_order_block()` 的 `html.split('data-order-id="…", 1)[-1][:6000]`
-**切不到分隔符就返回整页** → 前 6000 字符（`<head>` + CSS）被当成订单区块 →
+| 日期                | 默认窗口              | 订单 11-18 在不在 |
+| ----------------- | ----------------- | ------------ |
+| 2026-11-18（写测试当天） | 11-16 ~ 11-18     | ✅ 在          |
+| 2026-11-20        | 11-18 ~ 11-20     | ✅ 在（边界）      |
+| **2026-11-21**    | **11-19 ~ 11-21** | ❌ **掉出窗口**   |
+
+订单不渲染 → `_order_block()` 的 `html.split('data-order-id="…", 1)[-1][:6000]`  
+**切不到分隔符就返回整页** → 前 6000 字符（`<head>` + CSS）被当成订单区块 →  
 断言「里面没有 `stock-post-btn`」→ **3 条一起误报失败**。
 
-⚠️ **这类失败最容易被误判成「生产代码被改崩了」** ——
+⚠️ **这类失败最容易被误判成「生产代码被改崩了」** ——  
 报错信息里那 6000 字符的 HTML 看着完全正常，肉眼很难看出是「区块根本没渲染」。
 
-**修法**（已落地）：`_make_order()` 里的日期改成 `date_cls.today().isoformat()`，
+**修法**（已落地）：`_make_order()` 里的日期改成 `date_cls.today().isoformat()`，  
 并在文件头写清「日期必须用当天」的来龙去脉。
 
 **教训**：
+
 - **任何走「带日期过滤的列表页」的测试**，造数日期都要用**当天**（或显式传 `?start_date=&end_date=`）。
-- **`html.split(sep, 1)[-1][:N]` 这种「取区块」的写法要能区分「没找到」** ——
-  没找到时 `split` 返回**整页**，不会报错，只会静默给出错误区块。
+- **`html.split(sep, 1)[-1][:N]` 这种「取区块」的写法要能区分「没找到」** ——  
+  没找到时 `split` 返回**整页**，不会报错，只会静默给出错误区块。  
   更稳的写法是 `html.split(sep, 1)[1][:N]`（越界会 IndexError）或先 `assert sep in html`。
 
 ### 35. ⚠️ 原生 `alert()` / `confirm()` 会**卡死渲染进程**（2026-11-21 · 阶段 8 浏览器实测踩中）
 
-**现象**：在嵌入式（Electron）浏览器里点「添加产品」按钮 → **直接超时 275 秒**，
-页面彻底没反应；连 `reload` 都超时，只能靠 `press_key Enter` 把原生弹框关掉才活过来。
+**现象**：在嵌入式（Electron）浏览器里点「添加产品」按钮 → **直接超时 275 秒**，  
+页面彻底没反应；连 `reload` 都超时，只能靠 `press_key Enter` 把原生弹框关掉才活过来。  
 点「删除」按钮同样超时。
 
-**真因**：`templates/products.html` 的
-`openProductModal()` 里有 `alert('请先在左侧选择要归属的分类…')`，
-`deleteProduct()` 里有 `confirm('确定删除该产品吗？')`。
-**原生弹框是同步阻塞的** —— JS 停在那一行不动，整个渲染进程就没法响应任何输入。
+**真因**：`templates/products.html` 的  
+`openProductModal()` 里有 `alert('请先在左侧选择要归属的分类…')`，  
+`deleteProduct()` 里有 `confirm('确定删除该产品吗？')`。  
+**原生弹框是同步阻塞的** —— JS 停在那一行不动，整个渲染进程就没法响应任何输入。  
 （服务端完全正常：API 一直 200，日志也干净。）
 
-⚠️ 这也解释了项目为什么早就定下「**不要用原生 confirm()**」这条规矩：
+⚠️ 这也解释了项目为什么早就定下「**不要用原生 confirm()**」这条规矩：  
 原生弹框不只是"不好看"，它会**卡住渲染进程**，自动化测试直接没法跑。
 
 **修法**（阶段 8 已落地）：
+
 - 7 处 `alert()` → 页内 `showToast()`（页面本来就有这个组件）。
-- 1 处 `confirm()` → **粘性武装式页内二次确认**：第一次点删除按钮 → 按钮变红 + 文案变
-  「⚠ 确定」，第二次点才真删；武装态**不靠计时器撤销**（同 `stock.html` 停用 /
+- 1 处 `confirm()` → **粘性武装式页内二次确认**：第一次点删除按钮 → 按钮变红 + 文案变  
+  「⚠ 确定」，第二次点才真删；武装态**不靠计时器撤销**（同 `stock.html` 停用 /  
   `stock-zero.html` 归零的口径）。失败时 `_resetDeleteArm()` 复位允许重试。
-- 加静态断言防复发：`tests/test_stock_product_retire.py::test_products_page_has_no_native_dialog`
+- 加静态断言防复发：`tests/test_stock_product_retire.py::test_products_page_has_no_native_dialog`  
   （扫 `alert(` / `confirm(` / `prompt(`，注释行除外）。
 
-**教训**：写前端交互时，**任何原生弹框都是定时炸弹** ——
-用户能忍，但**自动化测试会直接卡死**，而且现象是"页面没反应"，
-很容易被误判成后端挂了或模板写崩了。
+**教训**：写前端交互时，**任何原生弹框都是定时炸弹** ——  
+用户能忍，但**自动化测试会直接卡死**，而且现象是"页面没反应"，  
+很容易被误判成后端挂了或模板写崩了。  
 → 统一用页内 toast + 页内二次确认。
 
 ### 36. ⚠️ 批量改造器的**校验器**会自己把自己判死（2026-11-21 · 阶段 8 改造 64 个建档脚本时踩中）
 
-**现象**：`tools/_retire_product_qty_fields_stage8.py --apply` 跑完，
-**64 个文件全报 FAIL「改后找不到 INSERT」**。但逐个 `git diff` 看，
+**现象**：`tools/_retire_product_qty_fields_stage8.py --apply` 跑完，  
+**64 个文件全报 FAIL「改后找不到 INSERT」**。但逐个 `git diff` 看，  
 **文件其实全改对了**（14 列 → 12 列、? 数量同步、元组同步）。
 
-**真因**：改造器用同一个 `_find_insert_block()` 做两件事 ——
-① 改造前定位「列清单**含**目标列」的块；② 改完后校验「这个块还对不对」。
-但 ① 的筛选条件是 `{'stock_quantity','aux_quantity'} & set(cols)`，
-**改完之后列里已经没有目标列了** → ② 必然找不到块 → 必然 FAIL。
+**真因**：改造器用同一个 `_find_insert_block()` 做两件事 ——  
+① 改造前定位「列清单**含**目标列」的块；② 改完后校验「这个块还对不对」。  
+但 ① 的筛选条件是 `{'stock_quantity','aux_quantity'} & set(cols)`，  
+**改完之后列里已经没有目标列了** → ② 必然找不到块 → 必然 FAIL。  
 **校验器复用了带前置条件的查找器**，于是自己把自己判死。
 
-**修法**：给查找器加参数 `require_targets=True/False`，
-**校验路径传 `False`**（只认「这是个 `INSERT INTO product` 块」，不关心列里有没有目标列）。
+**修法**：给查找器加参数 `require_targets=True/False`，  
+**校验路径传 `False`**（只认「这是个 `INSERT INTO product` 块」，不关心列里有没有目标列）。  
 同时收紧表名正则 `INSERT\s+INTO\s+product\b`（原来会误匹配 `product_categories`）。
 
 **教训**：
-- **「定位用的筛选条件」不能拿来当「校验用的判据」** —— 校验要问的是
+
+- **「定位用的筛选条件」不能拿来当「校验用的判据」** —— 校验要问的是  
   「改完之后结构还自洽吗」，不是「改完之后还能按老条件找到吗」。
-- 批量改造器**必须先在副本上演练**（本轮：`--verify-only` 逐个文件校验
+- 批量改造器**必须先在副本上演练**（本轮：`--verify-only` 逐个文件校验  
   列数 == ? 数 == 元组长度 + `py_compile` + 临时库试插，64/64 通过才算数）。
 - 改造器的**自检失败 ≠ 改造失败**：报 FAIL 时先看 diff 再下结论。
 
 ### 37. ⚠️⚠️ 内联 `<script>` 里的**字面量 `</script>`** 会腰斩整个脚本块（2026-11-22 · 阶段 9 浏览器实测踩中）
 
-**现象**：出货页点「📤 扣减」→ **弹框打不开、按钮像没绑事件**；
+**现象**：出货页点「📤 扣减」→ **弹框打不开、按钮像没绑事件**；  
 但页面其余部分完全正常，后端 API 手工调也正常 —— 第一反应是「前端没绑 onclick」。
 
-**真因**：`templates/_stock_posting_modal.html` 的 JS **注释**里写了
-`<script>window.STOCK_BIZ = ...;</script>` 当示例。
-HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 script 元素** →
-弹框的脚本块被腰成两半 → **SyntaxError** → 弹框的
-`openStockPostModal` / `confirmStockPost` 全部没定义 → **功能静默失效**。
+**真因**：`templates/_stock_posting_modal.html` 的 JS **注释**里写了  
+`<script>window.STOCK_BIZ = ...;</script>` 当示例。  
+HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 script 元素** →  
+弹框的脚本块被腰成两半 → **SyntaxError** → 弹框的  
+`openStockPostModal` / `confirmStockPost` 全部没定义 → **功能静默失效**。  
 （**入库页、入库过账弹框也一起中招** —— 一个共享模板污染三个页面。）
 
 **修法**：
+
 - 注释里只写 JS 那一行，**绝不带 HTML 标签**；并加一条警示注释说明原因。
-- ⭐ 新增 `tools/check_inline_script_tags.py`：**全站 54 个页面渲染 → 逐个内联块 `node --check`**
+- ⭐ 新增 `tools/check_inline_script_tags.py`：**全站 54 个页面渲染 → 逐个内联块 `node --check`**  
   → 当前 **0 问题**。这是**长期守门**，以后任何人往内联块里贴 HTML 标签都会被体检抓出来。
 - `tests/test_stock_outbound.py` 第 10 组加静态断言（全仓模板内联块无字面量 `</script>`）。
 
 **教训**：
-- **内联脚本里出现 `</script>` = 静默的功能失效** —— 不报错、不 500，只是那个功能不工作了。
+
+- **内联脚本里出现 `</script>` = 静默的功能失效** —— 不报错、不 500，只是那个功能不工作了。  
   这种 bug 极难靠「读代码」发现（注释看起来完全正常），只能靠**渲染后跑语法检查**。
 - 共享模板的**一个字符**能同时废掉三个页面 —— 改共享模板后要**逐页实测**，别只测一个。
 - 页面里"按钮点了没反应"时，**先查浏览器 Console 有没有 SyntaxError**，别急着查后端。
 
 ### 38. ⚠️ 护栏会**随数据自愈** —— 文档口径必须跟着数据走（2026-11-23 · 唯一索引恢复后踩中）
 
-**现象**：用户 2026-11-21 拍板「全库允许重复」→ 我把 `init_db()` 改成
-「**有重复键就跳过建索引**」→ 文档也照着写成「全库允许重复」。
-用户 2026-11-23 把那组重复（海绵 / `10mm中密`）改掉了 →
-**库里重复清零 → 下一次服务重载，`init_db()` 自动把唯一索引建了回来**。
+**现象**：用户 2026-11-21 拍板「全库允许重复」→ 我把 `init_db()` 改成  
+「**有重复键就跳过建索引**」→ 文档也照着写成「全库允许重复」。  
+用户 2026-11-23 把那组重复（海绵 / `10mm中密`）改掉了 →  
+**库里重复清零 → 下一次服务重载，`init_db()` 自动把唯一索引建了回来**。  
 于是「20:06 的拍板」被**数据推翻了**，而文档还写着旧口径。
 
-**根因**：`init_db()` 是**每次服务启动都跑**的 → 索引状态不是「一次性决定」，
-而是**「当前库里有没有重复键」的函数**。文档把它写成了「一条固定政策」。
+**根因**：`init_db()` 是**每次服务启动都跑**的 → 索引状态不是「一次性决定」，  
+而&#x662F;**「当前库里有没有重复键」的函数**。文档把它写成了「一条固定政策」。
 
 **修法**：
-- 文档口径改成**规则**而不是**快照**：
+
+- 文档口径改成**规则**而不是**快照**：  
   「0 组重复 → 建索引；≥1 组 → 跳过 + 留日志，绝不抛异常」。
-- 每次有人改过 `product` 的品名/规格后，**索引状态要重新核**（`sqlite_master` 一查即可），
+- 每次有人改过 `product` 的品名/规格后，**索引状态要重新核**（`sqlite_master` 一查即可），  
   别拿几小时前的结论当现状。
-- ⭐ **`CLAUDE.md` 里凡是「当前库里是什么状态」这类描述，都当成会腐烂的** ——
+- ⭐ **`CLAUDE.md` 里凡是「当前库里是什么状态」这类描述，都当成会腐烂的** ——  
   跟「测试用当天日期建单，别硬编码」是同一类问题（踩坑点 34）。
 
-**顺带清掉的隐患**：`tools/_insert_324_from_image.py` 里还留着 20:06 决定的
-`DROP INDEX uk_product_name_spec` —— 那条语句**只删不建**。
-万一有人重跑它，护栏会被删掉且再也长不回来。
-（好消息：它的演练断言依赖旧重复对，重复清零后会在**演练阶段**中止 → 写不进生产库；
+**顺带清掉的隐患**：`tools/_insert_324_from_image.py` 里还留着 20:06 决定的  
+`DROP INDEX uk_product_name_spec` —— 那条语句**只删不建**。  
+万一有人重跑它，护栏会被删掉且再也长不回来。  
+（好消息：它的演练断言依赖旧重复对，重复清零后会在**演练阶段**中止 → 写不进生产库；  
 查证方式见 `tools/_check_buildscript_key_collisions.py` —— 81 行全部早已入库，重跑必撞 `uk_product_code`。）
 
 **教训**：
-- **「政策」和「状态」要分清**：政策是用户拍的、状态是数据算出来的。
+
+- **「政策」和「状态」要分清**：政策是用户拍的、状态是数据算出来的。  
   代码实现的是**规则**，文档却写成了**政策** → 数据一变就自相矛盾。
-- 任何**幂等重建**的机制（建索引 / 建表 / 建视图）都会在下次启动时
+- 任何**幂等重建**的机制（建索引 / 建表 / 建视图）都会在下次启动时  
   按**当前数据**重新裁决一遍 —— 评估它时要把「重启」算进去。
-- ⭐ **长期守门脚本别起 `_` 开头的名字**：`.gitignore` 里 `_check_*.py` 被归为
-  「用一次就丢的临时脚本」→ 直接吞掉，提交时 `git status` 都看不见。
-  项目惯例是 **`check_*` / `verify_*`** 入库（`check_inline_script_tags.py` /
-  `check_fresh_db_schema.py` / `verify_stock_balance.py` / `stock_schema_check.py`），
+- ⭐ **长期守门脚本别起 `_` 开头的名字**：`.gitignore` 里 `_check_*.py` 被归为  
+  「用一次就丢的临时脚本」→ 直接吞掉，提交时 `git status` 都看不见。  
+  项目惯例是 **`check_*` / `verify_*`** 入库（`check_inline_script_tags.py` /  
+  `check_fresh_db_schema.py` / `verify_stock_balance.py` / `stock_schema_check.py`），  
   **`_` 前缀留在本地不提交**。
 
 ## §34 盘点单（移动端 · 阶段 6）★ 2026-11-19
 
 站在货堆前用手机逐个数/拍，录进**同一张盘点单**（PC 和手机写同一单）。
 
-| 层 | 文件 | 内容 |
-|---|---|---|
-| 蓝图 | `blueprints/stock_count_mobile.py`（348 行） | 页面 `/m/stock-count` + `/m/stock-count/<id>` + 2 个辅助端点（`/identity`、`/ocr-prefill`） |
-| 模板 | `templates/mobile/stock-count.html`（212） / `stock-count-detail.html`（411） | 列表 + 建单弹框 / 详情 + 分组 + 大按钮 + 拍照 + A5 提交确认 |
-| 样式 | `static/css/mobile.css`（259 → 416） | 追加 `.m-count*` 段 + 底部 sheet |
-| 模型 | `models/inventory.py` | `StockCountItem.list_by_count()` 加 `category_id` / `category_name` / `category_sort_order`（分组用；**ORDER BY 不变**，不改已交付的 PC 页排序） |
-| HTTP | `blueprints/stock_count.py` | 录数端点加**可选** `client_counted_at` → 并发冲突提示（**向后兼容**：PC 不传 → 行为完全不变） |
-| 测试 | `tests/test_stock_count_mobile.py`（**28 条**） | 3 条完成判据逐条 + 6 条任务 + 静态扫描 + 分支 |
+| 层    | 文件                                                                        | 内容                                                                                                                            |
+| ---- | ------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| 蓝图   | `blueprints/stock_count_mobile.py`（348 行）                                 | 页面 `/m/stock-count` + `/m/stock-count/<id>` + 2 个辅助端点（`/identity`、`/ocr-prefill`）                                             |
+| 模板   | `templates/mobile/stock-count.html`（212） / `stock-count-detail.html`（411） | 列表 + 建单弹框 / 详情 + 分组 + 大按钮 + 拍照 + A5 提交确认                                                                                      |
+| 样式   | `static/css/mobile.css`（259 → 416）                                        | 追加 `.m-count*` 段 + 底部 sheet                                                                                                   |
+| 模型   | `models/inventory.py`                                                     | `StockCountItem.list_by_count()` 加 `category_id` / `category_name` / `category_sort_order`（分组用；**ORDER BY 不变**，不改已交付的 PC 页排序） |
+| HTTP | `blueprints/stock_count.py`                                               | 录数端点加**可选** `client_counted_at` → 并发冲突提示（**向后兼容**：PC 不传 → 行为完全不变）                                                             |
+| 测试   | `tests/test_stock_count_mobile.py`（**28 条**）                              | 3 条完成判据逐条 + 6 条任务 + 静态扫描 + 分支                                                                                                 |
 
-⭐⭐ **本阶段最重要的一条：移动端不新增写路径** ——
-录数 / 建单 / 预览 / 提交 **全部调用阶段 5 的同一套 REST 端点**（`/api/v1/stock/counts*`），
-连**服务层**都是同一个 `blueprints/stock_counting.py`。
-**复制一条写路径 = 两套逻辑 = 两套 bug；A5 的差额算法绝不能有两个实现。**
-`tests/test_stock_count_mobile.py` 有**静态扫描**断言守着这条（移动端模板里必须是
+⭐⭐ **本阶段最重要的一条：移动端不新增写路径** ——  
+录数 / 建单 / 预览 / 提交 **全部调用阶段 5 的同一套 REST 端点**（`/api/v1/stock/counts*`），  
+连**服务层**都是同一个 `blueprints/stock_counting.py`。  
+**复制一条写路径 = 两套逻辑 = 两套 bug；A5 的差额算法绝不能有两个实现。**  
+`tests/test_stock_count_mobile.py` 有**静态扫描**断言守着这条（移动端模板里必须是  
 `/api/v1/stock/counts`；`stock_count_mobile.py` 里**不许**出现 `/submit` 或 `/items/<pid>` 路由）。
 
-⭐ **免登录 ≠ 无痕（A7）**：`/m/*` 在白名单里 → 页面能免登录直接打开；
-但盘点是**改账** → 移动端顶部有**操作人条**，写操作前必须选一次身份
-（`POST /m/stock-count/identity`，复用「选人即登录」+ `StaffDB`）→ 之后所有
+⭐ **免登录 ≠ 无痕（A7）**：`/m/*` 在白名单里 → 页面能免登录直接打开；  
+但盘点是**改账** → 移动端顶部有**操作人条**，写操作前必须选一次身份  
+（`POST /m/stock-count/identity`，复用「选人即登录」+ `StaffDB`）→ 之后所有  
 `/api/v1/stock/counts/*` 调用都自带操作员，`audit_log.user_id` 自动非空。
 
-⭐ **并发写同单（6.6）**：「**最后写入生效**」+ 冲突提示。
-客户端带上**上一次看到的** `counted_at`（`client_counted_at`）→ 服务端发现已被别人改过 →
-**仍然照我的值写入**，但响应带 `conflict=True` + `conflict_at` → 前端顶部黄条提示
-「这一行在你之前已被别人改过(时间)，已按你填的数保存」。
+⭐ **并发写同单（6.6）**：「**最后写入生效**」+ 冲突提示。  
+客户端带上**上一次看到的** `counted_at`（`client_counted_at`）→ 服务端发现已被别人改过 →  
+**仍然照我的值写入**，但响应带 `conflict=True` + `conflict_at` → 前端顶部黄条提示  
+「这一行在你之前已被别人改过(时间)，已按你填的数保存」。  
 ⚠️ `counted_at` 是**秒级**精度 → 同一秒内的并发改动检测不到（已知边界）。
 
-⭐ **拍照预填（6.4）**：拍标签 → **本地 PaddleOCR** 抽文字 → 抽出**候选数字** → 点一下填进输入框。
-⚠️ **只预填，绝不过账**（OCR 认错了也只是填错一个数，人还能改；自动过账则一个错字就是一笔假账）。
-⚠️ **规格数字不是数量**：「A1.5米 200g」里的 `1.5` 是幅宽、`200` 是克重 →
-候选抽取**先挖规格噪声**再取数，且「米」**不进量词表**。
+⭐ **拍照预填（6.4）**：拍标签 → **本地 PaddleOCR** 抽文字 → 抽出**候选数字** → 点一下填进输入框。  
+⚠️ **只预填，绝不过账**（OCR 认错了也只是填错一个数，人还能改；自动过账则一个错字就是一笔假账）。  
+⚠️ **规格数字不是数量**：「A1.5米 200g」里的 `1.5` 是幅宽、`200` 是克重 →  
+候选抽取**先挖规格噪声**再取数，且「米」**不进量词表**。  
 ⚠️ PaddleOCR 首次调用要加载模型（~200 MB，实测 **18.1 秒**；热缓存 **1.6 秒**）。
 
 **浏览器实测**（5051 副本实例，2026-11-19）：
-| 环节 | 结果 |
-|---|---|
-| 手机建单（按搜索结果「白磅布」） | 18 个 SKU，`as_of` 写死 |
-| 点「+5」 | 该行变「实 5 · 多 5」 |
-| 手输 `12.5` + 失焦 | 顶部进度**不刷新页面**变「已录 2 / 18 · 差异 2 项」 |
-| **PC 刷新同一张单** `/stock-count/1` | 应盘 18 / 已录 2 / 待录 16 / 差异 2 —— **对得上** |
-| 手机提交（预览 → 页内二次确认） | 预览弹框 `实际 5 / 基准 0 / 期间 +0 / 调整 +5`（**与 PC 同格式**）→ 关单 + 2 条 `adjust` + 只启用已录 2 行 + `audit_log.user_id` 非空 → **对账 0 差异** |
-| 二次提交 | **409** |
-| 并发：对方先改再点 +5 | 黄条「⚠ 这一行在你之前已被别人改过(17:02:42)，已按你填的数保存」；库里最终是**我填的 5.0**（最后写入生效） |
-| 拍照预填 | 候选「120（数量：120）」「88」→ 选 120 → 填入该行；**`product_stock` / `stock_ledger` 未变**（只预填不过账） |
+
+| 环节                             | 结果                                                                                                                     |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| 手机建单（按搜索结果「白磅布」）               | 18 个 SKU，`as_of` 写死                                                                                                    |
+| 点「+5」                          | 该行变「实 5 · 多 5」                                                                                                         |
+| 手输 `12.5` + 失焦                 | 顶部进度**不刷新页面**变「已录 2 / 18 · 差异 2 项」                                                                                     |
+| **PC 刷新同一张单** `/stock-count/1` | 应盘 18 / 已录 2 / 待录 16 / 差异 2 —— **对得上**                                                                                 |
+| 手机提交（预览 → 页内二次确认）              | 预览弹框 `实际 5 / 基准 0 / 期间 +0 / 调整 +5`（**与 PC 同格式**）→ 关单 + 2 条 `adjust` + 只启用已录 2 行 + `audit_log.user_id` 非空 → **对账 0 差异** |
+| 二次提交                           | **409**                                                                                                                |
+| 并发：对方先改再点 +5                   | 黄条「⚠ 这一行在你之前已被别人改过(17:02:42)，已按你填的数保存」；库里最终是**我填的 5.0**（最后写入生效）                                                        |
+| 拍照预填                           | 候选「120（数量：120）」「88」→ 选 120 → 填入该行；**`product_stock` / `stock_ledger` 未变**（只预填不过账）                                      |
 
 **阶段 6 踩到的 3 个坑（写进代码注释，别改）**：
-1. ⚠️ **`[hidden]` 会被作者样式盖掉** —— `<label class="m-field" hidden>` 里的分类 / 搜索词字段
-   **照样显示**（UA 样式表的 `[hidden]{display:none}` 优先级**低于**作者样式的 `.m-field{display:block}`）。
+
+1. ⚠️ **`[hidden]` 会被作者样式盖掉** —— `<label class="m-field" hidden>` 里的分类 / 搜索词字段  
+   **照样显示**（UA 样式表的 `[hidden]{display:none}` 优先级**低于**作者样式的 `.m-field{display:block}`）。  
    → 每个可能带 `hidden` 的块都要补一条 `.xxx[hidden]{display:none}`。
 2. ⚠️ **HTML 里 `**粗体**` 不渲染** —— 建单弹框的提示文字里 `**写死盘点基准时点**` 原样显示成星号 → 改用 `<b>`。
-3. ⚠️ **OCR 认不准「哪个才是数量」** —— 不能只做「抽所有数字」，
+3. ⚠️ **OCR 认不准「哪个才是数量」** —— 不能只做「抽所有数字」，  
    必须先按单位 / 关键词分强弱候选，再把规格噪声挖掉，否则预填一个 `1.5`（幅宽）进去比不填更糟。
 
 ## §35 归零 + 启用/停用（阶段 7）★ 2026-11-20
@@ -1781,327 +1867,333 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 
 ⭐ **本阶段最重要的一条：三个动作的口径必须分开** ——
 
-| 动作 | 余额变不变 | 写不写流水 | `is_tracking` | 入口 |
-|---|---|---|---|---|
-| **归零** | 变成 **0** | ✅ 写 `adjust`（quantity = −原余额，`balance_after=0`） | 强制 `1`（真 0，不是「没启用」） | `/stock-zero` 页 + 盘点单「一键归零」 |
-| **停用** | **不变**（内部累计保留） | ❌ **不写流水** | `1 → 0` | 库存页行级「停用」 |
-| **重新启用** | 校准成**实盘数** | ✅ 写 `adjust` | `0 → 1` | **只能走盘点单 / 归零** |
+| 动作       | 余额变不变          | 写不写流水                                           | `is_tracking`       | 入口                          |
+| -------- | -------------- | ----------------------------------------------- | ------------------- | --------------------------- |
+| **归零**   | 变成 **0**       | ✅ 写 `adjust`（quantity = −原余额，`balance_after=0`） | 强制 `1`（真 0，不是「没启用」） | `/stock-zero` 页 + 盘点单「一键归零」 |
+| **停用**   | **不变**（内部累计保留） | ❌ **不写流水**                                      | `1 → 0`             | 库存页行级「停用」                   |
+| **重新启用** | 校准成**实盘数**     | ✅ 写 `adjust`                                    | `0 → 1`             | **只能走盘点单 / 归零**             |
 
-⚠️ **停用不写流水** —— 数量根本没变，流水是「数量变化」的唯一来源；
-写了等于把「没变」记成「变了」，对账和审计都讲不通。
-「停用期间入库 40 → 内部累计 40、对外显示 0」是**故意**的：停用只是不再对外展示/参与盘点，
+⚠️ **停用不写流水** —— 数量根本没变，流水是「数量变化」的唯一来源；  
+写了等于把「没变」记成「变了」，对账和审计都讲不通。  
+「停用期间入库 40 → 内部累计 40、对外显示 0」是**故意**的：停用只是不再对外展示/参与盘点，  
 账上的历史一分不少。
 
-| 层 | 文件 | 内容 |
-|---|---|---|
-| 蓝图 | `blueprints/stock_zero.py`（270 行） | 页面 `/stock-zero` + 3 个 REST 端点（bp + bp_api 两个 Blueprint） |
-| 服务层 | `blueprints/stock_zeroing.py`（372 行） | `zero_products` / `set_tracking` / `zero_all_in_count` / `parse_ids` / `ZeroError`；**自管 `BEGIN IMMEDIATE` 单一事务**（业务逻辑全在这层，蓝图只做 HTTP） |
-| 模板 | `templates/stock-zero.html`（506 行） | 勾选 / 全选 / 分类树 / 原因必填 / 受影响 SKU 列表 / 页内**粘性**二次确认 |
-| 模板 | `templates/stock.html`（497 行） | 加勾选列 + 「📋 加入盘点单」+「⭕ 归零所选」+ 行级「停用」 |
-| 模板 | `templates/stock-count-session.html`（575 行） | 加「⭕ 一键归零」按钮（粘性武装） |
-| 模型 | `models/inventory.py`（1,350 行） | `list_stock_view` / `count_stock_view` 加**可选** `product_ids` 过滤 |
-| 蓝图 | `blueprints/stock.py`（570 行） | `_parse_stock_query(only_tracking=_UNSET, product_ids=None)` 覆盖参数 |
-| 测试 | `tests/test_stock_zero.py`（**38 条**） | 判据 1~6 逐条 + 任务 7.1/7.2/7.3 + A2 回滚 + 静态扫描 |
+| 层   | 文件                                          | 内容                                                                                                                                   |
+| --- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| 蓝图  | `blueprints/stock_zero.py`（270 行）           | 页面 `/stock-zero` + 3 个 REST 端点（bp + bp_api 两个 Blueprint）                                                                             |
+| 服务层 | `blueprints/stock_zeroing.py`（372 行）        | `zero_products` / `set_tracking` / `zero_all_in_count` / `parse_ids` / `ZeroError`；**自管 `BEGIN IMMEDIATE` 单一事务**（业务逻辑全在这层，蓝图只做 HTTP） |
+| 模板  | `templates/stock-zero.html`（506 行）          | 勾选 / 全选 / 分类树 / 原因必填 / 受影响 SKU 列表 / 页内**粘性**二次确认                                                                                     |
+| 模板  | `templates/stock.html`（497 行）               | 加勾选列 + 「📋 加入盘点单」+「⭕ 归零所选」+ 行级「停用」                                                                                                   |
+| 模板  | `templates/stock-count-session.html`（575 行） | 加「⭕ 一键归零」按钮（粘性武装）                                                                                                                    |
+| 模型  | `models/inventory.py`（1,350 行）              | `list_stock_view` / `count_stock_view` 加**可选** `product_ids` 过滤                                                                      |
+| 蓝图  | `blueprints/stock.py`（570 行）                | `_parse_stock_query(only_tracking=_UNSET, product_ids=None)` 覆盖参数                                                                    |
+| 测试  | `tests/test_stock_zero.py`（**38 条**）        | 判据 1~6 逐条 + 任务 7.1/7.2/7.3 + A2 回滚 + 静态扫描                                                                                            |
 
-⭐ **A8「重新启用」只有一个入口**：UI 里**没有**「直接重新启用」按钮。
-重新启用必须走**盘点单**（录实盘数 → 提交）或**归零**（余额直接归 0）。
-`POST /api/v1/stock/<pid>/tracking` 的 `enable=true` 降级成**纠错入口**：
+⭐ **A8「重新启用」只有一个入口**：UI 里**没有**「直接重新启用」按钮。  
+重新启用必须走**盘点单**（录实盘数 → 提交）或**归零**（余额直接归 0）。  
+`POST /api/v1/stock/<pid>/tracking` 的 `enable=true` 降级成**纠错入口**：  
 必须同时带 `actual_quantity`，否则 **400**「重新启用必须走盘点单或归零」。
 
-⭐ **归零 vs 盘点提交：数学等价，口径不同** ——
-盘点差额 = 实盘 − 基准余额 − 期间变动；基准余额 + 期间变动 **≡** 当前内部累计，
-所以归零和「实盘填 0 的盘点提交」算出来的余额一样（都是 0）。
-区别在**有没有单据**：盘点留下单据和逐行痕迹，归零只留一条汇总 `adjust` + `audit_log`。
+⭐ **归零 vs 盘点提交：数学等价，口径不同** ——  
+盘点差额 = 实盘 − 基准余额 − 期间变动；基准余额 + 期间变动 **≡** 当前内部累计，  
+所以归零和「实盘填 0 的盘点提交」算出来的余额一样（都是 0）。  
+区别在**有没有单据**：盘点留下单据和逐行痕迹，归零只留一条汇总 `adjust` + `audit_log`。  
 行业惯例 = 快捷调整 vs 单据调整，二者都合法，不能互相顶替。
 
-⭐ **幂等**：归零靠「已启用 + 余额 0 → 跳过」判定，重复点**不会**写第二条流水。
+⭐ **幂等**：归零靠「已启用 + 余额 0 → 跳过」判定，重复点**不会**写第二条流水。  
 流水幂等键 `adjust:zero:{batch}:{pid}`，批次号一次操作内固定。
 
-⚠️ **归零写流水用 `set_quantity(0.0)` 而不是 `add_quantity(−原余额)`** ——
+⚠️ **归零写流水用 `set_quantity(0.0)` 而不是 `add_quantity(−原余额)`** ——  
 后者会留下浮点残差（0.30000000000000004），对账时是「差 1e-16」的灵异事件。
 
 **浏览器实测**（5051 副本实例 + 临时库 `worklog_stage7_tmp.db`，2026-11-20）：
-| 环节 | 结果 |
-|---|---|
-| 归零 3 个 SKU | `quantity=0.0` / `is_tracking=1` / 3 条 `adjust:zero:4:{pid}` / `audit_log` action=`stock_zero` |
-| 停用 | `is_tracking` 1→0、**quantity 保留**、**无新流水**、`audit_log` action=`stock_disable` |
-| ⭐ A8：停用期间入库 40 → 盘点录实盘 25 → 提交 | 预览「实际 25 / 基准 40 / 期间 0 / 调整 −15」→ 提交后 `quantity=25`（**实盘数，不是内部累计 40**） |
-| 库存页「归零所选」→ 归零页 | 锁定列表 + 横幅 + 「已选 1 个」 |
-| 盘点单「一键归零」→ 实盘填 0 → 提交 | 余额 0，流水 `adjust:count:2:3` quantity=−50 `balance_after=0` |
-| 对账 `tools/verify_stock_balance.py --detail` | **对账通过：0 差异**（流水 10 条 / 缓存行 3 条 / 链连续 / `occurred_at` 全非空） |
+
+| 环节                                          | 结果                                                                                             |
+| ------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| 归零 3 个 SKU                                  | `quantity=0.0` / `is_tracking=1` / 3 条 `adjust:zero:4:{pid}` / `audit_log` action=`stock_zero` |
+| 停用                                          | `is_tracking` 1→0、**quantity 保留**、**无新流水**、`audit_log` action=`stock_disable`                  |
+| ⭐ A8：停用期间入库 40 → 盘点录实盘 25 → 提交              | 预览「实际 25 / 基准 40 / 期间 0 / 调整 −15」→ 提交后 `quantity=25`（**实盘数，不是内部累计 40**）                        |
+| 库存页「归零所选」→ 归零页                              | 锁定列表 + 横幅 + 「已选 1 个」                                                                           |
+| 盘点单「一键归零」→ 实盘填 0 → 提交                       | 余额 0，流水 `adjust:count:2:3` quantity=−50 `balance_after=0`                                      |
+| 对账 `tools/verify_stock_balance.py --detail` | **对账通过：0 差异**（流水 10 条 / 缓存行 3 条 / 链连续 / `occurred_at` 全非空）                                     |
 
 **阶段 7 踩到的 4 个坑（写进代码注释，别改）**：
-1. ⚠️ **`?ids=123` 是字符串** —— `parse_ids` 逐字符迭代会把 pid `123` 拆成 `[1,2,3]`
+
+1. ⚠️ **`?ids=123` 是字符串** —— `parse_ids` 逐字符迭代会把 pid `123` 拆成 `[1,2,3]`  
    → 带过来的商品找不到、页面显示「已选 0 个」。必须先按分隔符切再转 int。
-2. ⚠️ **`bool(only_tracking)` 把「全部」(None) 压成「仅看未启用」(False)** ——
+2. ⚠️ **`bool(only_tracking)` 把「全部」(None) 压成「仅看未启用」(False)** ——  
    覆盖参数要**三值原样保留**（None=全部 / True=仅已启用 / False=仅未启用），不能事后 `bool()` 强转。
-3. ⚠️ **带 id 跳过来的 SKU 不在当前分页**（1771 个 SKU / 一页 50 条）——
+3. ⚠️ **带 id 跳过来的 SKU 不在当前分页**（1771 个 SKU / 一页 50 条）——  
    归零页改用 `product_ids` **锁定**列表 + 横幅，保证带过来的 SKU **看得见、勾得上**。
-4. ⚠️ **二次确认靠 6 秒计时器自动撤销** —— 慢用户点到一半就被撤销了。
+4. ⚠️ **二次确认靠 6 秒计时器自动撤销** —— 慢用户点到一半就被撤销了。  
    改成**粘性武装**（点了「确认」就锁定，必须再点「取消」才复位），页内二次确认，不依赖计时器。
 
 **收尾回归核对（2026-11-21）** —— 全量 vs 对照（排除 `test_stock_zero.py`）：
 
-| | failed | passed | skipped | errors |
-|---|---|---|---|---|
-| 全量（含 38 条新测试） | 36 | **1178** | 4 | 8 |
-| 对照（排除新文件） | 36 | **1140** | 4 | 8 |
-| **差值** | **0** | **+38** | 0 | 0 |
+|               | failed | passed   | skipped | errors |
+| ------------- | ------ | -------- | ------- | ------ |
+| 全量（含 38 条新测试） | 36     | **1178** | 4       | 8      |
+| 对照（排除新文件）     | 36     | **1140** | 4       | 8      |
+| **差值**        | **0**  | **+38**  | 0       | 0      |
 
-⭐ **失败清单逐项比对：两次 44 条（36 failed + 8 errors）完全一致，没有一条新增** ——
-阶段 7 的 38 条新测试**全过**且**零回归**。
-⚠️ 核对时抓到 3 条「**日期腐烂**」的老失败（`tests/test_stock_posting_ui.py` 写死了 `'2026-11-18'`，
-而入库页默认窗口是「今天往前 2 天」→ 11-21 起订单掉出窗口 → 区块切不到 → 3 条误报）。
+⭐ **失败清单逐项比对：两次 44 条（36 failed + 8 errors）完全一致，没有一条新增** ——  
+阶段 7 的 38 条新测试**全过**且**零回归**。  
+⚠️ 核对时抓到 3 条「**日期腐烂**」的老失败（`tests/test_stock_posting_ui.py` 写死了 `'2026-11-18'`，  
+而入库页默认窗口是「今天往前 2 天」→ 11-21 起订单掉出窗口 → 区块切不到 → 3 条误报）。  
 已修（改用 `date_cls.today()`）→ 详见**踩坑点 34**。
 
 ## §36 产品页改造 + 两个「数量」字段退役（阶段 8）★ 2026-11-21
 
-先说结论：**两列没删**（用户 2026-11-21 拍板：不 DROP COLUMN，留作回滚退路），
-但**业务层一律不读不写** —— 模型 / API / 建档脚本 / 页面全部退役。
+先说结论：**两列没删**（用户 2026-11-21 拍板：不 DROP COLUMN，留作回滚退路），  
+但**业务层一律不读不写** —— 模型 / API / 建档脚本 / 页面全部退役。  
 「数量」的唯一真来源 = `product_stock`（当前余额）+ `stock_ledger`（流水）。
 
-| 层 | 文件 | 内容 |
-|---|---|---|
-| 模型 | `models/products.py` | `Product.create()` 签名去掉 `stock_quantity`/`aux_quantity`；`Product.update()` 白名单摘掉两列（传了也不写） |
-| 模型 | `models/inventory.py` | ⭐`ProductStock.stock_map(warehouse_id, product_ids)` → `{pid: {quantity, is_tracking}}` |
-| 蓝图 | `blueprints/products.py` | ⭐`_attach_stock()`：list/create/update 三个响应补 `stock`+`is_tracking`，并 **pop 掉两个退役字段** |
-| 模板 | `templates/products.html` | 9 列；「库存」列走 `p.stock`，未启用 → 灰色「未启用」角标；删「辅数量」列 + `fStockQty`/`fAuxQty` 两个输入框；仓库静态标签 🏭 |
-| 模板 | `templates/base.html` | 「📦 库存 ▾」下拉：库存查询 / 盘点 / 归零 / 🏭 仓库布局（从「运营信息」**移入**，不是复制） |
-| 工具 | `tools/_retire_product_qty_fields_stage8.py` | 64 个建档脚本的机械改造器（演练/落库双模）+ `--verify-only` 自检 |
-| 测试 | `tests/test_stock_product_retire.py`（**20 条**） | 模型 / API / 口径 / 页面 / 导航 / 静态扫描 / DDL 七组 |
+| 层  | 文件                                             | 内容                                                                                        |
+| -- | ---------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| 模型 | `models/products.py`                           | `Product.create()` 签名去掉 `stock_quantity`/`aux_quantity`；`Product.update()` 白名单摘掉两列（传了也不写） |
+| 模型 | `models/inventory.py`                          | ⭐`ProductStock.stock_map(warehouse_id, product_ids)` → `{pid: {quantity, is_tracking}}`   |
+| 蓝图 | `blueprints/products.py`                       | ⭐`_attach_stock()`：list/create/update 三个响应补 `stock`+`is_tracking`，并 **pop 掉两个退役字段**       |
+| 模板 | `templates/products.html`                      | 9 列；「库存」列走 `p.stock`，未启用 → 灰色「未启用」角标；删「辅数量」列 + `fStockQty`/`fAuxQty` 两个输入框；仓库静态标签 🏭      |
+| 模板 | `templates/base.html`                          | 「📦 库存 ▾」下拉：库存查询 / 盘点 / 归零 / 🏭 仓库布局（从「运营信息」**移入**，不是复制）                                  |
+| 工具 | `tools/_retire_product_qty_fields_stage8.py`   | 64 个建档脚本的机械改造器（演练/落库双模）+ `--verify-only` 自检                                               |
+| 测试 | `tests/test_stock_product_retire.py`（**20 条**） | 模型 / API / 口径 / 页面 / 导航 / 静态扫描 / DDL 七组                                                   |
 
 ⭐ **三个口径，缺一不可**：
 
-1. **「库存」列 = 库存页的对外显示值** —— `is_tracking=0`（未启用）时**恒为 0**，
+1. **「库存」列 = 库存页的对外显示值** —— `is_tracking=0`（未启用）时**恒为 0**，  
    并显示灰色「未启用」角标。**未启用 ≠ 真 0**（内部累计照样留着，只是不对外显示）。
-2. **API 响应要 `pop` 掉两个退役字段** —— 库里保留不用 ≠ API 还给。
+2. **API 响应要 `pop` 掉两个退役字段** —— 库里保留不用 ≠ API 还给。  
    `SELECT p.*` 会把它们带出来；留着就等于「还在对外提供」，前端/第三方随时可能又用错。
-3. **DDL 保留两列** —— `models/_init.py:811-812` 原样不动 →
+3. **DDL 保留两列** —— `models/_init.py:811-812` 原样不动 →  
    全新库与生产库结构一致 → 阶段 1.6 的「全新库 vs 生产库逐列对比」仍然通过。
 
-⚠️ **修掉的显示 bug**：阶段 8 之前产品页拿 `stock_quantity / 100` 当库存显示，
-但表头写的是「×100」而库里存的是**原值** → `15971.777` 显示成 `159.72`。
+⚠️ **修掉的显示 bug**：阶段 8 之前产品页拿 `stock_quantity / 100` 当库存显示，  
+但表头写的是「×100」而库里存的是**原值** → `15971.777` 显示成 `159.72`。  
 换成 API 的 `stock` 字段后这个 bug 自然消失。
 
-⚠️ **建档脚本是 64 个不是 49 个**（计划低估）—— 实测 `_insert_*_from_image.py` 37 个 +
-`_apply_*` / `_backup_drill_*` 28 个，共 65 个 INSERT 块 / 64 个文件。
+⚠️ **建档脚本是 64 个不是 49 个**（计划低估）—— 实测 `_insert_*_from_image.py` 37 个 +  
+`_apply_*` / `_backup_drill_*` 28 个，共 65 个 INSERT 块 / 64 个文件。  
 少改一个 → 建档直接报 `no such column` → 建档闭环断掉。
 
-**建档脚本改造器**（`tools/_retire_product_qty_fields_stage8.py`）——
-不手改 64 个文件，用**机械改造器 + 强校验**：
-逐个找「列清单含目标列」的 `INSERT INTO product` 块 → 删列名 → 同步删 `?` →
-同步删值元组元素 → 清理读回校验；然后强校验
-**列数 == ? 数 == 值元组长度** 三方一致 + `py_compile` + 临时库试插。
-`--verify-only` 只校验不改文件（收尾回归用）。
+**建档脚本改造器**（`tools/_retire_product_qty_fields_stage8.py`）——  
+不手改 64 个文件，用**机械改造器 + 强校验**：  
+逐个找「列清单含目标列」的 `INSERT INTO product` 块 → 删列名 → 同步删 `?` →  
+同步删值元组元素 → 清理读回校验；然后强校验  
+**列数 == ? 数 == 值元组长度** 三方一致 + `py_compile` + 临时库试插。  
+`--verify-only` 只校验不改文件（收尾回归用）。  
 `_update_tanlijiao14.py` 的 `UPDATE_SQL`（同时写两列）**通用改造器不覆盖**，手工改。
 
 **浏览器实测**（5050 正式实例，2026-11-21）：
-| 环节 | 结果 |
-|---|---|
-| 产品页 | 9 列全可见；「库存」列灰「未启用」角标完整（横向溢出清零） |
-| 仓库标签 | 🏭 芙蓉仓（单仓阶段用静态标签，不做只有一项的下拉） |
-| 指标卡 | 当前视图 1828 / 已启用 0 / 未启用 1828 |
-| 导航 | 「📦 库存 ▾」下拉 4 项：库存查询 / 盘点 / 归零 / 仓库布局 |
+
+| 环节   | 结果                                                             |
+| ---- | -------------------------------------------------------------- |
+| 产品页  | 9 列全可见；「库存」列灰「未启用」角标完整（横向溢出清零）                                 |
+| 仓库标签 | 🏭 芙蓉仓（单仓阶段用静态标签，不做只有一项的下拉）                                    |
+| 指标卡  | 当前视图 1828 / 已启用 0 / 未启用 1828                                   |
+| 导航   | 「📦 库存 ▾」下拉 4 项：库存查询 / 盘点 / 归零 / 仓库布局                          |
 | 新增商品 | 不 500；落库 `stock_quantity=NULL` / `aux_quantity=NULL`；新行「未启用」角标 |
-| 删除商品 | 页内二次确认（按钮变红「⚠ 确定」）→ 删除生效 |
+| 删除商品 | 页内二次确认（按钮变红「⚠ 确定」）→ 删除生效                                       |
 
 **阶段 8 踩到的 3 个坑（写进代码注释，别改）**：
-1. ⚠️ **改造器自己的校验器会误报** —— `_find_insert_block()` 原本只认
-   「列清单含目标列」的块，**改完后列里已经没有目标列** → 改完必然「找不到 INSERT」→
+
+1. ⚠️ **改造器自己的校验器会误报** —— `_find_insert_block()` 原本只认  
+   「列清单含目标列」的块，**改完后列里已经没有目标列** → 改完必然「找不到 INSERT」→  
    64 个文件全报 FAIL，但**文件其实改对了**。校验器必须传 `require_targets=False`。
-2. ⚠️ **原生 `alert()` / `confirm()` 会卡死渲染进程** —— 嵌入式浏览器里点一下
-   「添加产品」/「删除」直接超时 275 秒，页面彻底没反应。全部改成
+2. ⚠️ **原生 `alert()` / `confirm()` 会卡死渲染进程** —— 嵌入式浏览器里点一下  
+   「添加产品」/「删除」直接超时 275 秒，页面彻底没反应。全部改成  
    页内 `showToast()` / 粘性武装二次确认（口径同 `stock.html` 停用 / `stock-zero.html` 归零）。
-3. ⚠️ **粘性「操作」列会盖住「库存」列** —— 大字模式下操作列 `min-width:176px`
-   把表格撑出容器 54px，右列 sticky 盖在库存角标上（只露出「未」）。
+3. ⚠️ **粘性「操作」列会盖住「库存」列** —— 大字模式下操作列 `min-width:176px`  
+   把表格撑出容器 54px，右列 sticky 盖在库存角标上（只露出「未」）。  
    收到 132px + 横向内边距 15→13px → 溢出归零。
 
 ## §37 出货 / 装柜扣减库存（阶段 9 · V2 上线）★ 2026-11-22
 
-先说结论：**出货和装柜都能扣库存了** —— 两页订单头各多一个「📤 扣减」按钮，
-和入库的「📥 过账」完全对称；「↩ 冲销」写反向流水把余额退回去。
+先说结论：**出货和装柜都能扣库存了** —— 两页订单头各多一个「📤 扣减」按钮，  
+和入库的「📥 过账」完全对称；「↩ 冲销」写反向流水把余额退回去。  
 **零表结构变更**（不做预留/占用 → `available = on_hand` 仍成立）。
 
-| 层 | 文件 | 内容 |
-|---|---|---|
-| 服务层 | `blueprints/stock_posting.py`（797 → **1,036 行**） | ⭐`PostingSpec` + `SPECS` 白名单；`post_order` / `reverse_order` / `get_stock_status` / `has_live_posting` —— **三业务共用一条写路径** |
-| HTTP 层 | `blueprints/stock.py`（570 → **701 行**） | 6 个新端点（出货 3 + 装柜 3）；入库端点降级为**薄包装**，行为零变化 |
-| 蓝图 | `blueprints/shipping.py`（2,552 行）/ `blueprints/loading.py`（1,763 行） | ⭐**A6 解锁守卫** + 页面注入 `group['stock_post']`（出货主键 `id`，装柜主键 `order_pk`） |
-| 前端 | `templates/_stock_posting_modal.html`（546 → **665 行**） | ⭐**参数化**：入库 / 出货 / 装柜**三页共用一份弹框**（`window.STOCK_BIZ` + `_spApi` + `_spFindGroup`） |
-| 前端 | `templates/shipping-records.html`（2,696 行）/ `loading-orders.html`（1,898 行） | 徽章区 + 「📤 扣减」+「↩ 冲销」（**独立容器**，不受 `lock-hide`/`lock-show` 控制 → 锁定前也看得见禁用态） |
-| 前端 | `templates/stock.html`（500 行）/ `stock-zero.html`（509 行） | 负数标红（`.stk-card td.qty.neg`） |
-| 模型 | `models/_init.py` | ⭐`init_db()` 建 `uk_product_name_spec` 唯一索引前**先探重复键** —— 有重复就跳过并留日志，**绝不抛异常**（见下方「init_db 崩溃根因」） |
-| 测试 | `tests/test_stock_outbound.py`（**24 条 / 十组**，794 行） | 服务层 / 出货 / 装柜 / 冲销 / A6 / 负数 / 盘点兼容 / 余额可见 / 静态扫描 / 内联脚本 |
-| 守门 | `tools/check_inline_script_tags.py`（137 行） | ⭐全站 54 页内联 JS 语法体检（逐块 `node --check`）—— 长期守门，防「静默失效」 |
-| 守门 | `tools/check_product_integrity.py`（**新增**，2026-11-23） | ⭐商品档案完整性体检（**只读 · 可重复运行 · 退出码可当闸门**）：精确重复键 / 隐形重复键 / **索引状态与重复组数是否一致** / 重复组品名的单据引用连带 / 建档脚本待导入行撞键扫描。命名用 `check_*`（**不是 `_check_*`** —— 后者被 `.gitignore` 忽略） |
+| 层      | 文件                                                                         | 内容                                                                                                                                                           |
+| ------ | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 服务层    | `blueprints/stock_posting.py`（797 → **1,036 行**）                           | ⭐`PostingSpec` + `SPECS` 白名单；`post_order` / `reverse_order` / `get_stock_status` / `has_live_posting` —— **三业务共用一条写路径**                                      |
+| HTTP 层 | `blueprints/stock.py`（570 → **701 行**）                                     | 6 个新端点（出货 3 + 装柜 3）；入库端点降级为**薄包装**，行为零变化                                                                                                                     |
+| 蓝图     | `blueprints/shipping.py`（2,552 行）/ `blueprints/loading.py`（1,763 行）        | ⭐**A6 解锁守卫** + 页面注入 `group['stock_post']`（出货主键 `id`，装柜主键 `order_pk`）                                                                                         |
+| 前端     | `templates/_stock_posting_modal.html`（546 → **665 行**）                     | ⭐**参数化**：入库 / 出货 / 装柜**三页共用一份弹框**（`window.STOCK_BIZ` + `_spApi` + `_spFindGroup`）                                                                            |
+| 前端     | `templates/shipping-records.html`（2,696 行）/ `loading-orders.html`（1,898 行） | 徽章区 + 「📤 扣减」+「↩ 冲销」（**独立容器**，不受 `lock-hide`/`lock-show` 控制 → 锁定前也看得见禁用态）                                                                                    |
+| 前端     | `templates/stock.html`（500 行）/ `stock-zero.html`（509 行）                    | 负数标红（`.stk-card td.qty.neg`）                                                                                                                                 |
+| 模型     | `models/_init.py`                                                          | ⭐`init_db()` 建 `uk_product_name_spec` 唯一索引前**先探重复键** —— 有重复就跳过并留日志，**绝不抛异常**（见下方「init_db 崩溃根因」）                                                              |
+| 测试     | `tests/test_stock_outbound.py`（**24 条 / 十组**，794 行）                        | 服务层 / 出货 / 装柜 / 冲销 / A6 / 负数 / 盘点兼容 / 余额可见 / 静态扫描 / 内联脚本                                                                                                     |
+| 守门     | `tools/check_inline_script_tags.py`（137 行）                                 | ⭐全站 54 页内联 JS 语法体检（逐块 `node --check`）—— 长期守门，防「静默失效」                                                                                                         |
+| 守门     | `tools/check_product_integrity.py`（**新增**，2026-11-23）                      | ⭐商品档案完整性体检（**只读 · 可重复运行 · 退出码可当闸门**）：精确重复键 / 隐形重复键 / **索引状态与重复组数是否一致** / 重复组品名的单据引用连带 / 建档脚本待导入行撞键扫描。命名用 `check_*`（**不是 `_check_*`** —— 后者被 `.gitignore` 忽略） |
 
-⭐ **`init_db()` 崩溃根因（阶段 9 顺手修的）**：
-用户 2026-11-21 20:06 拍板「全库允许重复 (品名,规格)」（建档时图上有两行同名同规格，按图原样硬导入）
-→ 生产库**有 1 组重复键** → 旧代码裸建唯一索引 → `IntegrityError` → **`init_db()` 失败**
-→ ① 生产服务重启即崩（Flask 启动就炸）② **整个 pytest 套件全挂**（测试库是生产库的副本 → 同样炸）。
-修法：**先探有没有重复键 —— 没有才建**（新鲜库仍带这道护栏）；有就跳过 + 留日志，**绝不抛异常**。
-⚠️ 应用层老口径**不变**（`Product.create` 遇重复仍抛 `ProductConflictError`）；
+⭐ **`init_db()` 崩溃根因（阶段 9 顺手修的）**：  
+用户 2026-11-21 20:06 拍板「全库允许重复 (品名,规格)」（建档时图上有两行同名同规格，按图原样硬导入）  
+→ 生产库**有 1 组重复键** → 旧代码裸建唯一索引 → `IntegrityError` → **`init_db()` 失败**  
+→ ① 生产服务重启即崩（Flask 启动就炸）② **整个 pytest 套件全挂**（测试库是生产库的副本 → 同样炸）。  
+修法：**先探有没有重复键 —— 没有才建**（新鲜库仍带这道护栏）；有就跳过 + 留日志，**绝不抛异常**。  
+⚠️ 应用层老口径**不变**（`Product.create` 遇重复仍抛 `ProductConflictError`）；  
 引擎侧兜底**不变**（重复键一律作废 → 落「待人工」）。
 
-⭐⭐ **2026-11-23 索引已自动恢复 —— 口径改成「随数据自愈」**：
-用户 2026-11-23 15:47~15:48 修掉了那组重复（`2237` 规格 → `10mm中密-47y`；
-`2239` 规格 → `10mm中密-17y` + 型号 → `10mm*17y中密`；辅助单位 `1支=17码` 不动）
-→ 库内重复 **0 组** → 15:50 之后那次服务重载里 `init_db()`
+⭐⭐ **2026-11-23 索引已自动恢复 —— 口径改成「随数据自愈」**：  
+用户 2026-11-23 15:47~15:48 修掉了那组重复（`2237` 规格 → `10mm中密-47y`；  
+`2239` 规格 → `10mm中密-17y` + 型号 → `10mm*17y中密`；辅助单位 `1支=17码` 不动）  
+→ 库内重复 **0 组** → 15:50 之后那次服务重载里 `init_db()`  
 **把 `uk_product_name_spec` 建回了生产库**（实测 `sqlite_master` 确认存在；prod `worklog.db` mtime 15:54 对得上）。
 
 **现行口径（不再是「全库允许重复」）**：
 
-| 库里 (品名,规格) 重复组数 | `init_db()` 行为 | 效果 |
-|---|---|---|
-| **0 组** | **建**唯一索引 | 护栏在位 —— 直接写 SQL 也插不进重复键 |
-| ≥1 组 | 跳过 + 留日志，**不抛异常** | 服务照常起；重复键交给引擎作废 → 落「待人工」 |
+| 库里 (品名,规格) 重复组数 | `init_db()` 行为    | 效果                       |
+| --------------- | ----------------- | ------------------------ |
+| **0 组**         | **建**唯一索引         | 护栏在位 —— 直接写 SQL 也插不进重复键  |
+| ≥1 组            | 跳过 + 留日志，**不抛异常** | 服务照常起；重复键交给引擎作废 → 落「待人工」 |
 
-⚠️ **已知副作用**：直接写 SQL 的建档脚本导入重复键会撞 `IntegrityError`
-（应用层 `Product.create` 仍先抛中文 400 + `ProductConflictError`）。
-历史一次性建档脚本（`tools/_insert_324` / `_insert_330` / `_insert_haimian329` / `_insert_tegui`）
-**81 行全部早已入库**（逐行核过 `product_code` 与 `(品名,规格)`，全部已存在）→ 重跑必撞 `uk_product_code`
-—— **它们是审计凭证，不是可重放脚本**。
-（`_insert_324_from_image.py` 里还留着 20:06 决定的 `DROP INDEX uk_product_name_spec`：
+⚠️ **已知副作用**：直接写 SQL 的建档脚本导入重复键会撞 `IntegrityError`  
+（应用层 `Product.create` 仍先抛中文 400 + `ProductConflictError`）。  
+历史一次性建档脚本（`tools/_insert_324` / `_insert_330` / `_insert_haimian329` / `_insert_tegui`）  
+**81 行全部早已入库**（逐行核过 `product_code` 与 `(品名,规格)`，全部已存在）→ 重跑必撞 `uk_product_code`  
+—— **它们是审计凭证，不是可重放脚本**。  
+（`_insert_324_from_image.py` 里还留着 20:06 决定的 `DROP INDEX uk_product_name_spec`：  
 重跑前必须先确认它的演练断言会中止，否则会把护栏删掉且**不重建**。）
 
-⭐ **服务层是泛化，不是复制**：`PostingSpec` 的 `sign` 是**唯一**的新增维度
-（入库 `+1` 加库存 / 出货 · 装柜 `-1` 减库存），`biz_type` 决定幂等键前缀与流水分区。
+⭐ **服务层是泛化，不是复制**：`PostingSpec` 的 `sign` 是**唯一**的新增维度  
+（入库 `+1` 加库存 / 出货 · 装柜 `-1` 减库存），`biz_type` 决定幂等键前缀与流水分区。  
 **绝不复制第二份写路径** —— 复制写路径 = 两套逻辑 = 两套 bug。
 
 ### ⭐ 阶段 9 的关键口径（拍板后写进代码注释，别改）
 
-| # | 口径 | 结论 |
-|---|---|---|
-| 1 | 扣减时点 | 订单**锁定后**点独立的「📤 扣减」按钮（与入库对称；锁定 = 核查完成） |
-| 2 | 自动还是手动 | **手动**（独立按钮 + 徽章 + 冲销）—— 主流进销存都是"出库单审核时扣减" |
-| 3 | 装柜扣不扣 | ✅ **两个都扣**（用户 2026-11-21 拍板），**不做单据关联** |
-| 4 | 历史单补不补扣 | ✅ **不补**（896 张已锁定出货单不管）—— 库存从没入过账，补扣 = 大负数 |
-| 5 | 预留/占用 | ✅ **不做** → `available = on_hand` 仍成立 → **零表结构变更** |
-| 6 | 幂等键 | 出货 `outbound:{record_id}`、装柜 `loading:{record_id}`（行级）—— 前缀不同，两表 record_id 撞号也不冲突 |
-| 7 | 流水符号 | `quantity` 取负；`raw_quantity` 保留正数原值；`posted_qty` 存**绝对值**（符号由流水承载） |
-| 8 | 业务日期 | `occurred_at` = 出货/装柜单的 `date`（A4：补录上周的单，流水就归上周） |
-| 9 | 未启用商品 | 流水照记、对外显示 0、**不自动启用**（与入库对称；A8：启用只走盘点 / 归零） |
-| 10 | 库存变负 | **允许**（超卖/账实不符），库存页标红，**不阻断**扣减 |
-| 11 | 移动端 | ✅ **不做**扣减（口径 13） |
-| 12 | 冲销符号 | 冲销量 = `-原流水.quantity` → **符号无关**，正负单都能冲 |
+| #  | 口径      | 结论                                                                                |
+| -- | ------- | --------------------------------------------------------------------------------- |
+| 1  | 扣减时点    | 订单**锁定后**点独立的「📤 扣减」按钮（与入库对称；锁定 = 核查完成）                                           |
+| 2  | 自动还是手动  | **手动**（独立按钮 + 徽章 + 冲销）—— 主流进销存都是"出库单审核时扣减"                                        |
+| 3  | 装柜扣不扣   | ✅ **两个都扣**（用户 2026-11-21 拍板），**不做单据关联**                                           |
+| 4  | 历史单补不补扣 | ✅ **不补**（896 张已锁定出货单不管）—— 库存从没入过账，补扣 = 大负数                                        |
+| 5  | 预留/占用   | ✅ **不做** → `available = on_hand` 仍成立 → **零表结构变更**                                 |
+| 6  | 幂等键     | 出货 `outbound:{record_id}`、装柜 `loading:{record_id}`（行级）—— 前缀不同，两表 record_id 撞号也不冲突 |
+| 7  | 流水符号    | `quantity` 取负；`raw_quantity` 保留正数原值；`posted_qty` 存**绝对值**（符号由流水承载）                |
+| 8  | 业务日期    | `occurred_at` = 出货/装柜单的 `date`（A4：补录上周的单，流水就归上周）                                  |
+| 9  | 未启用商品   | 流水照记、对外显示 0、**不自动启用**（与入库对称；A8：启用只走盘点 / 归零）                                       |
+| 10 | 库存变负    | **允许**（超卖/账实不符），库存页标红，**不阻断**扣减                                                   |
+| 11 | 移动端     | ✅ **不做**扣减（口径 13）                                                                 |
+| 12 | 冲销符号    | 冲销量 = `-原流水.quantity` → **符号无关**，正负单都能冲                                           |
 
 ### ⭐ A6 解锁守卫补齐（阶段 9 前只有入库有）
 
-| 单据 | 阶段 9 前 | 阶段 9 后 |
-|---|---|---|
-| 入库 | ✅ `has_live_posting('inbound', order_id)` → 403 | 不变（`blueprints/inbound.py`） |
-| 出货 | ❌ **无守卫**，直接解锁 | ✅ `has_live_posting('outbound', order_id)` → 403 |
-| 装柜 | ❌ **无守卫**，直接解锁 | ✅ `has_live_posting('loading', order_id)` → 403 |
+| 单据 | 阶段 9 前                                          | 阶段 9 后                                           |
+| -- | ----------------------------------------------- | ------------------------------------------------ |
+| 入库 | ✅ `has_live_posting('inbound', order_id)` → 403 | 不变（`blueprints/inbound.py`）                      |
+| 出货 | ❌ **无守卫**，直接解锁                                  | ✅ `has_live_posting('outbound', order_id)` → 403 |
+| 装柜 | ❌ **无守卫**，直接解锁                                  | ✅ `has_live_posting('loading', order_id)` → 403  |
 
-403 文案：**「该订单已扣减库存,请先红字冲销后再解锁」** —— 必须**原样透出到界面**，
+403 文案：**「该订单已扣减库存,请先红字冲销后再解锁」** —— 必须**原样透出到界面**，  
 前端不能吞成笼统的「请求失败」（用户看不懂就不知道下一步该干什么）。
 
 ### ⚠️ 阶段 9 浏览器实测查出的 3 个真 bug（**写进代码注释，别改**）
 
-1. ⚠️⚠️ **内联 `<script>` 里出现字面量 `</script>` → 整个脚本块被腰斩**。
-   `_stock_posting_modal.html` 的 JS 注释里原本写了
-   `<script>window.STOCK_BIZ = ...;</script>` 作为示例 → HTML 解析器**提前截断 script 元素**
-   → 弹框脚本块 SyntaxError → **出货 / 装柜 / 入库三个页面的过账弹框全部静默失效**
-   （页面照常渲染、服务端 API 也正常，极易误判成"按钮没绑定"）。
-   → **内联块里绝不能出现字面量 `</script>`**；已加 `tools/check_inline_script_tags.py` 全站体检
+1. ⚠️⚠️ **内联 `<script>` 里出现字面量 `</script>` → 整个脚本块被腰斩**。  
+   `_stock_posting_modal.html` 的 JS 注释里原本写了  
+   `<script>window.STOCK_BIZ = ...;</script>` 作为示例 → HTML 解析器**提前截断 script 元素**  
+   → 弹框脚本块 SyntaxError → **出货 / 装柜 / 入库三个页面的过账弹框全部静默失效**  
+   （页面照常渲染、服务端 API 也正常，极易误判成"按钮没绑定"）。  
+   → **内联块里绝不能出现字面量 `</script>`**；已加 `tools/check_inline_script_tags.py` 全站体检  
    （54 页 → 当前 0 问题）+ `tests/test_stock_outbound.py` 静态断言。
-2. ⚠️⚠️ **A6 守卫走原生 `alert()` → 冻结整个渲染线程**。
-   阶段 9 让「已扣减后解锁 → 403」成为**日常可达路径**，而 `toggleLock` 失败分支用原生 `alert()`
-   → 嵌入式浏览器里点一下直接超时 275 秒、整页无响应，**而服务端 API 一直 200** → 极易误判成后端挂了。
-   → 已全部改成页内 toast（`_pageToast` → 共享弹框的 `_spToast`），装柜页 `handleApiError` 一并改。
+2. ⚠️⚠️ **A6 守卫走原生 `alert()` → 冻结整个渲染线程**。  
+   阶段 9 让「已扣减后解锁 → 403」成为**日常可达路径**，而 `toggleLock` 失败分支用原生 `alert()`  
+   → 嵌入式浏览器里点一下直接超时 275 秒、整页无响应，**而服务端 API 一直 200** → 极易误判成后端挂了。  
+   → 已全部改成页内 toast（`_pageToast` → 共享弹框的 `_spToast`），装柜页 `handleApiError` 一并改。  
    （与 §35 / §36 的告警同源：**页面里不要用原生 `alert()` / `confirm()` / `prompt()`**。）
-3. ⚠️ **余额对账表对「已扣减行」做幽灵预估**。
-   已扣减的行仍按"再扣一次"算扣后余额（实测：当前 -99、预估扣后 -199），
-   但幂等本来就会挡住重复扣减、实际余额纹丝不动 → **显示了一个不会发生的余额**。
-   → `get_stock_status` 对 `state == 'posted'` 的行 `planned_qty = None`、`balance_after = balance`；
+3. ⚠️ **余额对账表对「已扣减行」做幽灵预估**。  
+   已扣减的行仍按"再扣一次"算扣后余额（实测：当前 -99、预估扣后 -199），  
+   但幂等本来就会挡住重复扣减、实际余额纹丝不动 → **显示了一个不会发生的余额**。  
+   → `get_stock_status` 对 `state == 'posted'` 的行 `planned_qty = None`、`balance_after = balance`；  
    前端「本单扣减」列改显示 `posted_quantity`（已扣减量）。
 
 ### 浏览器实测结果（5051 副本实例 · 2026-11-22）
 
-| 环节 | 结果 |
-|---|---|
-| 出货扣减 | 弹框标题「📤 出货扣减」；余额对账表 50 码 → **-1162.5 码** + 负数预警；确认后徽章「✓ 已扣减」 |
-| 出货流水 | `outbound:4608` `quantity=-1212.5` / `raw_quantity=1212.5` / `balance_after=-1162.5` / `posted_qty=1212.5`（绝对值） |
-| A6 守卫（出货） | PATCH → **403**，toast「该订单已扣减库存,请先红字冲销后再解锁」，页面 **273ms** 返回（不冻结） |
-| 库存页负数 | `<td class="num qty neg">-1162.5 码</td>` —— 红色加粗 + 浅红底 |
-| 出货冲销 | `outbound:4608:rev` `+1212.5`（`is_reversal=1`，`balance_after=50`）；徽章「↩ 已冲销」 |
-| **冲销后解锁** | PATCH → **200**，`data-locked` 由 `1` → `0` ✅（A6 守卫放行） |
-| 装柜扣减 | 徽章「✓ 已扣减」+「⚠ 2 行未扣减」；弹框标题「📤 装柜扣减」；余额对账表 3 行；跳过原因（product 表匹配不到） |
-| **装柜 A6 → 冲销 → 解锁** | PATCH **403** → POST reverse **200**（toast「已冲销 3 行 / 180,余额回到扣减前」）→ PATCH **200** ✅ 全链路闭环 |
-| 余额勾稽 | 7 个 SKU 全 OK：`balance_after` 链连续 ✅、孤儿流水 ✅ 无 |
-| 幂等键 | `outbound:4608` vs `loading:1/2/4` —— **不撞** |
+| 环节                  | 结果                                                                                                              |
+| ------------------- | --------------------------------------------------------------------------------------------------------------- |
+| 出货扣减                | 弹框标题「📤 出货扣减」；余额对账表 50 码 → **-1162.5 码** + 负数预警；确认后徽章「✓ 已扣减」                                                    |
+| 出货流水                | `outbound:4608` `quantity=-1212.5` / `raw_quantity=1212.5` / `balance_after=-1162.5` / `posted_qty=1212.5`（绝对值） |
+| A6 守卫（出货）           | PATCH → **403**，toast「该订单已扣减库存,请先红字冲销后再解锁」，页面 **273ms** 返回（不冻结）                                                 |
+| 库存页负数               | `<td class="num qty neg">-1162.5 码</td>` —— 红色加粗 + 浅红底                                                          |
+| 出货冲销                | `outbound:4608:rev` `+1212.5`（`is_reversal=1`，`balance_after=50`）；徽章「↩ 已冲销」                                     |
+| **冲销后解锁**           | PATCH → **200**，`data-locked` 由 `1` → `0` ✅（A6 守卫放行）                                                            |
+| 装柜扣减                | 徽章「✓ 已扣减」+「⚠ 2 行未扣减」；弹框标题「📤 装柜扣减」；余额对账表 3 行；跳过原因（product 表匹配不到）                                                |
+| **装柜 A6 → 冲销 → 解锁** | PATCH **403** → POST reverse **200**（toast「已冲销 3 行 / 180,余额回到扣减前」）→ PATCH **200** ✅ 全链路闭环                       |
+| 余额勾稽                | 7 个 SKU 全 OK：`balance_after` 链连续 ✅、孤儿流水 ✅ 无                                                                     |
+| 幂等键                 | `outbound:4608` vs `loading:1/2/4` —— **不撞**                                                                    |
 
 ### 阶段 9 收尾回归核对（2026-11-22）
 
-| | failed | passed | skipped | errors |
-|---|---|---|---|---|
-| 全量（含 24 条新测试） | **33** | **1227** | 4 | **8** |
-| 对照（排除 `tests/test_stock_outbound.py`） | **33** | **1203** | 4 | **8** |
-| **阶段 8 基线** | **33** | **1201** | 4 | **8** |
-| **差值** | **0** | **+26**（+24 新测试 +2 索引测试拆分） | 0 | 0 |
+|                                       | failed | passed                     | skipped | errors |
+| ------------------------------------- | ------ | -------------------------- | ------- | ------ |
+| 全量（含 24 条新测试）                         | **33** | **1227**                   | 4       | **8**  |
+| 对照（排除 `tests/test_stock_outbound.py`） | **33** | **1203**                   | 4       | **8**  |
+| **阶段 8 基线**                           | **33** | **1201**                   | 4       | **8**  |
+| **差值**                                | **0**  | **+26**（+24 新测试 +2 索引测试拆分） | 0       | 0      |
 
-⭐ **41 条 FAILED/ERROR 条目与阶段 8 基线逐条 ID 比对一致 —— 零回归**。
-对照回归排除新测试后 passed 恰好少 24 条、failed/errors 一条不差
+⭐ **41 条 FAILED/ERROR 条目与阶段 8 基线逐条 ID 比对一致 —— 零回归**。  
+对照回归排除新测试后 passed 恰好少 24 条、failed/errors 一条不差  
 → 新测试文件**没有污染其他测试文件**。
 
-其余体检：`check_fresh_db_schema` **0 FAIL**（49 表一致，`init_db()` 幂等）·
-`stock_schema_check --idempotent` 通过 · `verify_stock_balance --detail` **0 差异** ·
+其余体检：`check_fresh_db_schema` **0 FAIL**（49 表一致，`init_db()` 幂等）·  
+`stock_schema_check --idempotent` 通过 · `verify_stock_balance --detail` **0 差异** ·  
 `check_inline_script_tags` **54 页 0 问题** · 渲染冒烟 **0 失败**。
 
 ### ⭐ 2026-11-23 · 索引自动恢复后的复查（零回归）
 
-用户 2026-11-23 15:47~15:48 修掉了那组重复（海绵 / `10mm中密`）→ 库内重复清零 →
-15:50 之后那次服务重载里 `init_db()` **把 `uk_product_name_spec` 建回了生产库**
+用户 2026-11-23 15:47~15:48 修掉了那组重复（海绵 / `10mm中密`）→ 库内重复清零 →  
+15:50 之后那次服务重载里 `init_db()` **把 `uk_product_name_spec` 建回了生产库**  
 （`sqlite_master` 实测存在，prod `worklog.db` mtime 15:54 对得上）。
 
 ⚠️ **阶段 9 的回归基线因此过时**（那会儿索引还不存在）→ **重跑全量**：
 
-| | failed | passed | skipped | errors |
-|---|---|---|---|---|
-| 阶段 9 基线（索引未恢复） | 33 | 1227 | 4 | 8 |
-| **2026-11-23 重跑（索引已恢复）** | **33** | **1227** | **4** | **8** |
+|                          | failed | passed   | skipped | errors |
+| ------------------------ | ------ | -------- | ------- | ------ |
+| 阶段 9 基线（索引未恢复）           | 33     | 1227     | 4       | 8      |
+| **2026-11-23 重跑（索引已恢复）** | **33** | **1227** | **4**   | **8**  |
 
-**逐条 ID 核对**：33 条 FAILED 全是 OCR/CLAHE/移动端渲染类既有失败
-（`test_clahe_preprocessing` 8 · `test_paddleocr_wrinkle_param` 6 · `test_product_row_alignment` 4 ·
-`test_inbound_placement_image_separation` 3 · `test_mobile_shipping_routes` 3 ·
-`test_redstamp_line_level_fixup` 2 · `test_inbound_wrinkle_routing` / `test_loading_wrinkle_routing` /
-`test_shipping_wrinkle_routing` / `test_compare_rows_wrinkle` 各 1 ·
-`test_inbound_verify_warning` / `test_mobile_placement_manual` / `test_mobile_shipping_render` /
-`test_ocr_match_event_triggers` 各 1）；
-8 条 ERROR = `tests/regression/test_compare_prompt_order575.py` 4 + `tests/test_validation_rules.py` 4。
+**逐条 ID 核对**：33 条 FAILED 全是 OCR/CLAHE/移动端渲染类既有失败  
+（`test_clahe_preprocessing` 8 · `test_paddleocr_wrinkle_param` 6 · `test_product_row_alignment` 4 ·  
+`test_inbound_placement_image_separation` 3 · `test_mobile_shipping_routes` 3 ·  
+`test_redstamp_line_level_fixup` 2 · `test_inbound_wrinkle_routing` / `test_loading_wrinkle_routing` /  
+`test_shipping_wrinkle_routing` / `test_compare_rows_wrinkle` 各 1 ·  
+`test_inbound_verify_warning` / `test_mobile_placement_manual` / `test_mobile_shipping_render` /  
+`test_ocr_match_event_triggers` 各 1）；  
+8 条 ERROR = `tests/regression/test_compare_prompt_order575.py` 4 + `tests/test_validation_rules.py` 4。  
 **没有一条与 product 唯一索引有关** → **索引恢复零回归**。
 
 顺带查清两件事：
-- **4 个历史建档脚本的 81 行早已全部入库**（逐行核 `product_code` 与 `(品名,规格)`，全部已存在）
-  → 重跑必撞 `uk_product_code` → 它们是**审计凭证，不可重放**。
-  `_insert_324_from_image.py` 里还留着 20:06 决定的 `DROP INDEX uk_product_name_spec`（**只删不建**）
+
+- **4 个历史建档脚本的 81 行早已全部入库**（逐行核 `product_code` 与 `(品名,规格)`，全部已存在）  
+  → 重跑必撞 `uk_product_code` → 它们是**审计凭证，不可重放**。  
+  `_insert_324_from_image.py` 里还留着 20:06 决定的 `DROP INDEX uk_product_name_spec`（**只删不建**）  
   —— 重跑前必须确认它的演练断言会中止，否则护栏会被删掉且再也长不回来。
-- ⭐ 新增长期守门 `tools/check_product_integrity.py`（只读 · 退出码可当闸门），
+- ⭐ 新增长期守门 `tools/check_product_integrity.py`（只读 · 退出码可当闸门），  
   把「重复键 / 隐形重复 / 索引状态一致性 / 单据连带 / 建档脚本撞键」合成一条命令。
 
 ### ⚠️ 收尾回归查出的 3 条新失败（**全是「口径变更的连带影响」，不是代码 bug**）
 
 阶段 9 第一轮全量回归：**36 failed**（基线 33）→ 多出 3 条，逐条查清后**全部处理**：
 
-| # | 失败条目 | 根因 | 处理 |
-|---|---|---|---|
-| 1 | `test_product_name_spec_unique.py::TestIndexShape::test_index_exists_with_coalesce_key` | 测试编码的是**旧口径**（「生产库必须有唯一索引」）—— 而用户 20:06 已拍板全库允许重复 → 索引**故意不建** | ⭐**重写该测试类**（1 条 → 3 条）：① 索引状态必须与「有没有重复键」一致 ② **新鲜库仍要建**（护栏没丢）③ ⭐**有重复键时 `init_db()` 不许抛异常**（那条崩溃的回归防线）。⭐ 2026-11-23 用户修掉重复后，护栏**已自动把索引建回生产库** —— 第①条断言就是为「有重复→无索引 / 无重复→有索引」这种**随数据自愈**准备的 |
-| 2 | `test_stock_product_retire.py::test_no_sql_writes_retired_fields` | 用户在阶段 8 改造器跑完之后（11-21 16:30）**新建**的 3 个建档脚本 `_insert_324` / `_insert_330` / `_insert_tegui`（18:52~20:07）**没经过改造器**，仍在写已退役的两列 | 用**阶段 8 的改造器** `--apply` 处理（列 / `?` / 元组 各减 2 → 12/12/12 一致）；备份在 `D:\BAK\stage9_pre_retire_buildscripts\` |
-| 3 | `test_stock_product_retire.py::test_build_scripts_insert_without_retired_columns` | 同上（同一个文件里的另一条静态扫描） | 同上 |
+| # | 失败条目                                                                                    | 根因                                                                                                                           | 处理                                                                                                                                                                                         |
+| - | --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1 | `test_product_name_spec_unique.py::TestIndexShape::test_index_exists_with_coalesce_key` | 测试编码的是**旧口径**（「生产库必须有唯一索引」）—— 而用户 20:06 已拍板全库允许重复 → 索引**故意不建**                                                               | ⭐**重写该测试类**（1 条 → 3 条）：① 索引状态必须与「有没有重复键」一致 ② **新鲜库仍要建**（护栏没丢）③ ⭐**有重复键时 `init_db()` 不许抛异常**（那条崩溃的回归防线）。⭐ 2026-11-23 用户修掉重复后，护栏**已自动把索引建回生产库** —— 第①条断言就是为「有重复→无索引 / 无重复→有索引」这种**随数据自愈**准备的 |
+| 2 | `test_stock_product_retire.py::test_no_sql_writes_retired_fields`                       | 用户在阶段 8 改造器跑完之后（11-21 16:30）**新建**的 3 个建档脚本 `_insert_324` / `_insert_330` / `_insert_tegui`（18:52~20:07）**没经过改造器**，仍在写已退役的两列 | 用**阶段 8 的改造器** `--apply` 处理（列 / `?` / 元组 各减 2 → 12/12/12 一致）；备份在 `D:\BAK\stage9_pre_retire_buildscripts\`                                                                                  |
+| 3 | `test_stock_product_retire.py::test_build_scripts_insert_without_retired_columns`       | 同上（同一个文件里的另一条静态扫描）                                                                                                           | 同上                                                                                                                                                                                         |
 
 ⭐ **教训**：
-- **改口径 → 改测试**。旧口径写进测试后，**口径一变测试就成了「假回归」** ——
+
+- **改口径 → 改测试**。旧口径写进测试后，**口径一变测试就成了「假回归」** ——  
   看到失败先问「这条测试编码的是哪一版口径」，别急着改生产代码。
-- **批量改造器有「时效」**：改完那 64 个脚本之后**新写的脚本不会自动被改造** ——
+- **批量改造器有「时效」**：改完那 64 个脚本之后**新写的脚本不会自动被改造** ——  
   只要仓库里还有「新建脚本写退役列」的可能，就得**定期重跑 `--apply`**（它是幂等的，只碰还含目标列的块）。
 - 静态扫描类测试是**仓库级**的：新增任何写 SQL 的脚本都可能触发它 → 这类测试失败往往**不是**你刚改的代码坏了。
 
 ### 阶段 9 的两处**已知遗留**（⚠️ 需用户拍板，不在阶段 9 范围）
 
-1. **两页还剩约 20+ 处原生 `alert()` / `confirm()`**（删除单据 / AI 匹配 / 备注等**历史路径**，
+1. **两页还剩约 20+ 处原生 `alert()` / `confirm()`**（删除单据 / AI 匹配 / 备注等**历史路径**，  
    **阶段 9 没有引入**）→ 与 §35 / §36 同源风险，嵌入式浏览器里会冻页。建议单独排一轮清理。
-2. **装柜 ↔ 出货有 58% 同名同规格重叠** → 两张单都扣时重叠部分会扣两次。
-   阶段 9 用 **D1 对冲**（弹框显示当前余额 / 本单扣减 / 扣后余额 + 负数标红）**暴露**给用户，
+2. **装柜 ↔ 出货有 58% 同名同规格重叠** → 两张单都扣时重叠部分会扣两次。  
+   阶段 9 用 **D1 对冲**（弹框显示当前余额 / 本单扣减 / 扣后余额 + 负数标红）**暴露**给用户，  
    但**没有做单据关联去重**（用户拍板"两个都扣、不做关联"）→ 重复扣减要靠用户看余额对账表自己发现。
 
 ## 出货页面功能流程
@@ -2152,7 +2244,9 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 
 ### 自适应提示词系统
 
-- `CategoryPrompt.compose_for_record()` 拼装 layer2(大类) + layer3(规格)
+- `CategoryPrompt.compose_for_record()` 拼装 layer2(大类) + layer3(规格)  
+  |  |  |  
+  | --- | --- |
 - 保存到 `category_prompts` 表（scope='category'|'spec'）
 - 生成弹窗显示已有提示词（第一条默认加载 + 高亮）
 - 支持编辑、删除（软删）
@@ -2244,16 +2338,16 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 - 共享 JS 工具函数在 `static/js/common.js`
 - 每个模板底部用 `<script>` 内联实现交互 + `<script src="...">` 引入专项 JS
 - 共享 include 关系（2026-10-28 实测 grep）：
-  | 组件                                                                          | 出货 | 入库 | 装柜       |
-  | --------------------------------------------------------------------------- | -- | -- | -------- |
-  | `_record_image_script.html`                                                 | ✅  | ✅  | ✅        |
-  | `_placement_count_modal.html`                                               | ✅  | ✅  | ✅        |
-  | `_voice_input_modal.html`                                                   | ✅  | —  | —        |
+  | 组件                                                                          | 出货 | 入库 | 装柜               |
+  | --------------------------------------------------------------------------- | -- | -- | ---------------- |
+  | `_record_image_script.html`                                                 | ✅  | ✅  | ✅                |
+  | `_placement_count_modal.html`                                               | ✅  | ✅  | ✅                |
+  | `_voice_input_modal.html`                                                   | ✅  | —  | —                |
   | `static/js/placement_count.js`                                              | ✅  | ✅  | —（装柜用 loading 版） |
-  | `static/js/loading_placement_count.js`                                      | —  | —  | ✅（经清点弹框） |
-  | `static/js/no_ai_label.js`                                                  | ✅  | —  | ✅        |
-  | `static/js/product_row_utils.js`                                            | —  | —  | ✅        |
-  | ⚠️ 最后一行是已知技术债：出货/入库页没有引 `product_row_utils.js`，而是各自内联复制了同名函数，改公共文件不会同步到这两页。 |    |    |          |
+  | `static/js/loading_placement_count.js`                                      | —  | —  | ✅（经清点弹框）         |
+  | `static/js/no_ai_label.js`                                                  | ✅  | —  | ✅                |
+  | `static/js/product_row_utils.js`                                            | —  | —  | ✅                |
+  | ⚠️ 最后一行是已知技术债：出货/入库页没有引 `product_row_utils.js`，而是各自内联复制了同名函数，改公共文件不会同步到这两页。 |    |    |                  |
 - 移动端页面在 `templates/mobile/` 子目录，由 `mobile_shipping.py` / `inbound.py` / `loading.py` 服务
 
 ## Windows 环境注意事项
@@ -2293,55 +2387,54 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 
 ### 应用入口
 
-- `app.py` — 220 行（`create_app()` 工厂 + 缓存控制 + 登录闸门 + 26 个 Blueprint 实例注册 + 操作员上下文 + 日志初始化 + log context 清理）
+- `app.py` — **249 行**（2026-11-26 实测；`create_app()` 工厂 + 缓存控制 + 登录闸门 + 26 个 Blueprint 实例注册 + 操作员上下文 + 日志初始化 + log context 清理）
 
+### 蓝图（22 个蓝图 .py 文件 → 26 个 Blueprint 实例，按行数排序；⚠️ 行数 2026-11-26 已重刷，路由数仍是 2026-11-20 快照）
 
-### 蓝图（22 个蓝图 .py 文件 → 26 个 Blueprint 实例，按行数排序，2026-11-20 实测）
-
-| 文件                                      | 行数    | 关键内容                                                                                                                                                                     |
-| --------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `blueprints/ocr_engine.py`              | 3,686 | 五引擎（Moonshot/PaddleOCR/DeepSeek/MiniMax/PaddleOCR+MiniMax）+ 后处理安全网 + COMPARE_PROMPT + \_wrinkle_ocr + KIND_FORM_NOLINES/KIND_GLARE/KIND_REDSTAMP 三档预处理 + `_to_grayscale` |
-| `blueprints/shipping.py`                | 2,250 | 出货 REST + AI 识别 + OCR 匹配 + 行级图片 + 加面 + 自适应提示词 + placement + copy-paper + `_is_no_ai_match_item` + `/re-ocr` + `/shipping-ypp-review` + YPP scan + 日终盘点 daily-check                          |
-| `blueprints/inbound.py`                 | 1,774 | 入库 REST + 行级图片 + placement（11 端点）+ 移动端 /m/* + 日本纸件数换算 + align 复制至出货 + ⭐A6 解锁守卫                                                 |
-| `blueprints/loading.py`                 | 1,551 | 装柜 REST + 行级图片 + placement + copy-paper（复用 shipping `_is_no_ai_match_item` 硬拦截）+ img_cols + 移动端 /m/*                                                                     |
-| `blueprints/_helpers.py`                | 1,269 | 共享：图片上传校验、YPP 匹配、支数换算、备注校验、导入即校验（annotate_import_validation / summarize_import_validation）、compute_placement_expected_zhi、compute_daily_check_status、apply_user_rotation                                                       |
-| `blueprints/task_flow.py`               | 516   | 任务流 REST + 状态机 + 证据闸门 + 建单/推进/退单/退货                                                                                                                                      |
+| 文件                                      | 行数    | 关键内容                                                                                                                                                                                                                              |
+| --------------------------------------- | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `blueprints/ocr_engine.py`              | 3,686 | 五引擎（Moonshot/PaddleOCR/DeepSeek/MiniMax/PaddleOCR+MiniMax）+ 后处理安全网 + COMPARE_PROMPT + \_wrinkle_ocr + KIND_FORM_NOLINES/KIND_GLARE/KIND_REDSTAMP 三档预处理 + `_to_grayscale`                                                          |
+| `blueprints/shipping.py`                | 2,250 | 出货 REST + AI 识别 + OCR 匹配 + 行级图片 + 加面 + 自适应提示词 + placement + copy-paper + `_is_no_ai_match_item` + `/re-ocr` + `/shipping-ypp-review` + YPP scan + 日终盘点 daily-check                                                                |
+| `blueprints/inbound.py`                 | 1,774 | 入库 REST + 行级图片 + placement（11 端点）+ 移动端 /m/* + 日本纸件数换算 + align 复制至出货 + ⭐A6 解锁守卫                                                                                                                                                    |
+| `blueprints/loading.py`                 | 1,551 | 装柜 REST + 行级图片 + placement + copy-paper（复用 shipping `_is_no_ai_match_item` 硬拦截）+ img_cols + 移动端 /m/*                                                                                                                              |
+| `blueprints/_helpers.py`                | 1,269 | 共享：图片上传校验、YPP 匹配、支数换算、备注校验、导入即校验（annotate_import_validation / summarize_import_validation）、compute_placement_expected_zhi、compute_daily_check_status、apply_user_rotation                                                          |
+| `blueprints/task_flow.py`               | 516   | 任务流 REST + 状态机 + 证据闸门 + 建单/推进/退单/退货                                                                                                                                                                                               |
 | `blueprints/stock_posting.py`           | 1,036 | ⭐**过账服务层**（阶段 3 入库 → 阶段 9 参数化）：`PostingSpec` + `SPECS` 白名单 + `post_order` / `reverse_order` / `get_stock_status` / `has_live_posting`；**入库/出货/装柜共用一条写路径**（`sign` 唯一差异点）；A2 单事务 BEGIN IMMEDIATE + A1/A4 写入契约 + 三道幂等防线 ★ 2026-11-22 |
-| `blueprints/stock_count.py`             | 622   | ⭐**盘点蓝图**（阶段 5，bp + bp_api 两个 Blueprint）：页面 `/stock-count` + `/stock-count/<id>` + 11 个 REST 端点（建单/详情/改/删/录数/删行/粘贴/导出/预览/提交）；录数端点加可选 `client_counted_at` → 并发冲突提示 ★ 2026-11-18 新增 / 2026-11-19 扩展 |
-| `blueprints/stock_count_mobile.py`     | 348   | ⭐**移动端盘点蓝图**（阶段 6）：页面 `/m/stock-count` + `/m/stock-count/<id>` + `/identity` + `/ocr-prefill`；**不含任何写路径**（写操作复用阶段 5 同一套 API）★ 2026-11-19 新增 |
-| `blueprints/stock_counting.py`          | 440   | ⭐**盘点服务层**（阶段 5）：`resolve_scope` / `create_count` / `bulk_input` / `export_csv` / `preview_submit` / `submit_count`；⭐A5 差额 = 实盘 − 基准余额 − 期间变动 ★ 2026-11-18 新增 |
-| `blueprints/stock_zero.py`              | 270   | ⭐**归零蓝图**（阶段 7，bp + bp_api 两个 Blueprint）：页面 `/stock-zero` + 3 个 REST 端点（批量归零 / 停用启用 / 单内全表归零）；**业务全在服务层** ★ 2026-11-20 新增 |
-| `blueprints/stock_zeroing.py`           | 372   | ⭐**归零 + 启停服务层**（阶段 7）：`zero_products` / `set_tracking` / `zero_all_in_count` / `parse_ids`；自管 `BEGIN IMMEDIATE` 单一事务，幂等键 `adjust:zero:{batch}:{pid}` ★ 2026-11-20 新增 |
-| `blueprints/stock.py`                   | 701   | 库存查询页 + 只读 API + ⭐入库过账/冲销/状态 3 个写端点（阶段 2+3）+ ⭐停用/启用端点（阶段 7）+ ⭐**出货/装柜扣减 + 冲销 + 状态 6 个写端点**（阶段 9）+ `_parse_stock_query` 覆盖参数 ★ |
-| `blueprints/ocr_pipeline.py`            | 389   | 行级图 OCR pipeline 共享层：RecordImageProcessor（三套订单共用）+ 糊图标记 + 模块级 \_OCR_LOCK/\_ASYNC_JOBS ★                                                                                  |
-| `blueprints/point_count.py`             | 353   | 独立点数（bp + bp_api 两个 Blueprint）★                                                                                                                                          |
-| `blueprints/inventory_engine.py`        | 259   | 库存折算/SKU 匹配引擎（纯函数，无 Flask/无 DB）：`resolve_product` L0~L5 级联 + `convert_to_base_unit` 三级优先级折算 + 重复键作废 ★ 2026-11-16 新增                                              |
-| `blueprints/basic_records.py`           | 298   | 基础记录 + 车辆维护记录改字段/图片上传删除 + 消防检查图片上传删除（2026-11-08 新增）★                                                                                                  |
-| `blueprints/products.py`                | 293   | 商品管理                                                                                                                                                                     |
-| `blueprints/ocr_log.py`                 | 242   | 业务日志上下文 set_log_context / clear_log_context（订单/记录/操作员）                                                                                                                   |
-| `blueprints/mobile_shipping.py`         | 231   | 移动端 /m/* 出货（today/order/placement）+ copy-paper 富化 ★                                                                                                                      |
-| `blueprints/notice.py`                  | 220   | 通知 CRUD                                                                                                                                                                  |
-| `blueprints/voice.py`                   | 217   | 语音录入端点（实现已拆到 voice\_*.py 四个辅助模块）★                                                                                                                                        |
-| `blueprints/staff.py`                   | 177   | 人员档案 CRUD                                                                                                                                                                |
-| `blueprints/voice_llm.py`               | 176   | 语音辅助：LLM 纠错/补全 ★                                                                                                                                                         |
-| `blueprints/voice_pipeline.py`          | 150   | 语音辅助：三档降级编排 ★                                                                                                                                                            |
-| `blueprints/vehicles.py`                | 140   | 车辆档案                                                                                                                                                                     |
-| `blueprints/voice_fuzzy.py`             | 135   | 语音辅助：本地 RapidFuzz 兜底 ★                                                                                                                                                   |
-| `blueprints/audit.py`                   | 132   | OCR 事件审计：聚合/钻取/CSV 导出 ★                                                                                                                                                  |
-| `blueprints/basic_records.py`           | 298   | 基础记录 + 车辆维护记录改字段/图片上传删除 + 消防检查图片上传删除（2026-11-08 新增）★                                                                                                  |
-| `blueprints/category_prompts_manage.py` | 117   | 分类提示词管理页 + REST ★                                                                                                                                                        |
-| `blueprints/voice_baidu.py`             | 90    | 语音辅助：百度语音 API ★                                                                                                                                                          |
-| `blueprints/info_pages.py`              | 87    | 信息展示页                                                                                                                                                                    |
-| `blueprints/search.py`                  | 80    | 综合查找                                                                                                                                                                     |
-| `blueprints/auth.py`                    | 67    | 登录/登出                                                                                                                                                                    |
-| `blueprints/upload.py`                  | 17    | 静态文件服务                                                                                                                                                                   |
-| `blueprints/__init__.py`                | 1     | 包标记                                                                                                                                                                      |
+| `blueprints/stock_count.py`             | 622   | ⭐**盘点蓝图**（阶段 5，bp + bp_api 两个 Blueprint）：页面 `/stock-count` + `/stock-count/<id>` + 11 个 REST 端点（建单/详情/改/删/录数/删行/粘贴/导出/预览/提交）；录数端点加可选 `client_counted_at` → 并发冲突提示 ★ 2026-11-18 新增 / 2026-11-19 扩展                                 |
+| `blueprints/stock_count_mobile.py`      | 348   | ⭐**移动端盘点蓝图**（阶段 6）：页面 `/m/stock-count` + `/m/stock-count/<id>` + `/identity` + `/ocr-prefill`；**不含任何写路径**（写操作复用阶段 5 同一套 API）★ 2026-11-19 新增                                                                                       |
+| `blueprints/stock_counting.py`          | 440   | ⭐**盘点服务层**（阶段 5）：`resolve_scope` / `create_count` / `bulk_input` / `export_csv` / `preview_submit` / `submit_count`；⭐A5 差额 = 实盘 − 基准余额 − 期间变动 ★ 2026-11-18 新增                                                                     |
+| `blueprints/stock_zero.py`              | 270   | ⭐**归零蓝图**（阶段 7，bp + bp_api 两个 Blueprint）：页面 `/stock-zero` + 3 个 REST 端点（批量归零 / 停用启用 / 单内全表归零）；**业务全在服务层** ★ 2026-11-20 新增                                                                                                         |
+| `blueprints/stock_zeroing.py`           | 372   | ⭐**归零 + 启停服务层**（阶段 7）：`zero_products` / `set_tracking` / `zero_all_in_count` / `parse_ids`；自管 `BEGIN IMMEDIATE` 单一事务，幂等键 `adjust:zero:{batch}:{pid}` ★ 2026-11-20 新增                                                              |
+| `blueprints/stock.py`                   | 701   | 库存查询页 + 只读 API + ⭐入库过账/冲销/状态 3 个写端点（阶段 2+3）+ ⭐停用/启用端点（阶段 7）+ ⭐**出货/装柜扣减 + 冲销 + 状态 6 个写端点**（阶段 9）+ `_parse_stock_query` 覆盖参数 ★                                                                                                     |
+| `blueprints/ocr_pipeline.py`            | 389   | 行级图 OCR pipeline 共享层：RecordImageProcessor（三套订单共用）+ 糊图标记 + 模块级 \_OCR_LOCK/\_ASYNC_JOBS ★                                                                                                                                           |
+| `blueprints/point_count.py`             | 353   | 独立点数（bp + bp_api 两个 Blueprint）★                                                                                                                                                                                                   |
+| `blueprints/inventory_engine.py`        | 259   | 库存折算/SKU 匹配引擎（纯函数，无 Flask/无 DB）：`resolve_product` L0~L5 级联 + `convert_to_base_unit` 三级优先级折算 + 重复键作废 ★ 2026-11-16 新增                                                                                                               |
+| `blueprints/basic_records.py`           | 298   | 基础记录 + 车辆维护记录改字段/图片上传删除 + 消防检查图片上传删除（2026-11-08 新增）★                                                                                                                                                                              |
+| `blueprints/products.py`                | 293   | 商品管理                                                                                                                                                                                                                              |
+| `blueprints/ocr_log.py`                 | 242   | 业务日志上下文 set_log_context / clear_log_context（订单/记录/操作员）                                                                                                                                                                            |
+| `blueprints/mobile_shipping.py`         | 231   | 移动端 /m/* 出货（today/order/placement）+ copy-paper 富化 ★                                                                                                                                                                               |
+| `blueprints/notice.py`                  | 220   | 通知 CRUD                                                                                                                                                                                                                           |
+| `blueprints/voice.py`                   | 217   | 语音录入端点（实现已拆到 voice\_*.py 四个辅助模块）★                                                                                                                                                                                                 |
+| `blueprints/staff.py`                   | 177   | 人员档案 CRUD                                                                                                                                                                                                                         |
+| `blueprints/voice_llm.py`               | 176   | 语音辅助：LLM 纠错/补全 ★                                                                                                                                                                                                                  |
+| `blueprints/voice_pipeline.py`          | 150   | 语音辅助：三档降级编排 ★                                                                                                                                                                                                                     |
+| `blueprints/vehicles.py`                | 140   | 车辆档案                                                                                                                                                                                                                              |
+| `blueprints/voice_fuzzy.py`             | 135   | 语音辅助：本地 RapidFuzz 兜底 ★                                                                                                                                                                                                            |
+| `blueprints/audit.py`                   | 132   | OCR 事件审计：聚合/钻取/CSV 导出 ★                                                                                                                                                                                                           |
+| `blueprints/basic_records.py`           | 298   | 基础记录 + 车辆维护记录改字段/图片上传删除 + 消防检查图片上传删除（2026-11-08 新增）★                                                                                                                                                                              |
+| `blueprints/category_prompts_manage.py` | 117   | 分类提示词管理页 + REST ★                                                                                                                                                                                                                 |
+| `blueprints/voice_baidu.py`             | 90    | 语音辅助：百度语音 API ★                                                                                                                                                                                                                   |
+| `blueprints/info_pages.py`              | 87    | 信息展示页                                                                                                                                                                                                                             |
+| `blueprints/search.py`                  | 80    | 综合查找                                                                                                                                                                                                                              |
+| `blueprints/auth.py`                    | 67    | 登录/登出                                                                                                                                                                                                                             |
+| `blueprints/upload.py`                  | 17    | 静态文件服务                                                                                                                                                                                                                            |
+| `blueprints/__init__.py`                | 1     | 包标记                                                                                                                                                                                                                               |
 
-### 数据库层（19 个模块，2026-11-20 实测）
+### 数据库层（**22 个模块**，2026-11-26 实测 —— 新增 `models/qty.py` 定点整数换算层 + `order_placements.py` / `_files.py`）
 
 | 文件                           | 行数    | 模型数 | 关键类                                                                                                                                                                                                                                                   |
 | ---------------------------- | ----- | --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `models/orders.py`           | 3,096 | 14  | ShippingOrder / ShippingRecord / InboundOrder / InboundRecord / InboundImage / ShippingImage / PlacementImage / LoadingPlacementImage / InboundPlacementImage / OcrMatchEvent / LoadingOrder / LoadingOrderRecord / LoadingOrderImage / UnifiedSearch |
+| `models/orders.py`           | 2,383 | 14  | ShippingOrder / ShippingRecord / InboundOrder / InboundRecord / InboundImage / ShippingImage / PlacementImage / LoadingPlacementImage / InboundPlacementImage / OcrMatchEvent / LoadingOrder / LoadingOrderRecord / LoadingOrderImage / UnifiedSearch |
 | `models/_init.py`            | 1,067 | —   | 38 张业务表 DDL（41 段 `CREATE TABLE` 含已废弃留档）+ 48 段 try/except ALTER 增量迁移                                                                                                                                                                                   |
 | `models/category_prompt.py`  | 647   | 1   | CategoryPrompt + compose_for_record + classify_record：自适应提示词★                                                                                                                                                                                         |
 | `models/tasks_flow.py`       | 492   | 11  | Staff/StaffDB/Task/TaskItem/TaskImage/TaskEvent 等                                                                                                                                                                                                     |
@@ -2350,72 +2443,73 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 | `models/audit_query.py`      | 273   | 1   | OcrEventAudit：OCR 事件只读查询（prompt_stats/record_pairs/export_rows）★                                                                                                                                                                                      |
 | `models/notice.py`           | 144   | 2   | Notice / NoticeImage                                                                                                                                                                                                                                  |
 | `models/voice_mapping.py`    | 139   | 1   | VoicePhraseMapping 语音短语自学习★                                                                                                                                                                                                                           |
-| `models/daily_check.py`      | 95    | 1   | DailyOrderCheck 日终盘点（手填当日单据总量）★                                                                                                                                                                                                            |
-| `models/basic.py`            | 277   | 5   | WorkLog / ErrorLog / TodoItem / VehicleMaintenance（+update）/ VehicleMaintenanceImage（车辆维护图片）★                                                                                                                                                 |
+| `models/daily_check.py`      | 95    | 1   | DailyOrderCheck 日终盘点（手填当日单据总量）★                                                                                                                                                                                                                       |
+| `models/basic.py`            | 277   | 5   | WorkLog / ErrorLog / TodoItem / VehicleMaintenance（+update）/ VehicleMaintenanceImage（车辆维护图片）★                                                                                                                                                         |
 | `models/piece_conversion.py` | 101   | 1   | PieceConversion                                                                                                                                                                                                                                       |
 | `models/_permissions.py`     | 100   | —   | Action 枚举 + can() 函数                                                                                                                                                                                                                                  |
 | `models/audit.py`            | 58    | 1   | AuditLog                                                                                                                                                                                                                                              |
 | `models/__init__.py`         | 44    | —   | re-export                                                                                                                                                                                                                                             |
-| `models/inventory.py`       | 1,350 | 7   | Warehouse / ProductStock / StockLedger / StockPosting / StockPostingSkip / StockCount / StockCountItem（⭐A5 `split_by_as_of()`；2026-11-20 `list_stock_view`/`count_stock_view` 加可选 product_ids 过滤）★                  |
+| `models/inventory.py`        | 1,350 | 7   | Warehouse / ProductStock / StockLedger / StockPosting / StockPostingSkip / StockCount / StockCountItem（⭐A5 `split_by_as_of()`；2026-11-20 `list_stock_view`/`count_stock_view` 加可选 product_ids 过滤）★                                                    |
 | `models/stock.py`            | 40    | 1   | StockOutItem                                                                                                                                                                                                                                          |
-| `models/fire_check.py`       | 197   | 2   | FireCheck 消防检查记录（状态按遗留事项自动推导）+ FireCheckImage 记录图片 ★ |
+| `models/fire_check.py`       | 197   | 2   | FireCheck 消防检查记录（状态按遗留事项自动推导）+ FireCheckImage 记录图片 ★                                                                                                                                                                                                  |
 | `models/_db.py`              | 22    | —   | get_db() + DB_PATH                                                                                                                                                                                                                                    |
 
-### 模板（59 个文件 = 49 主目录 + 10 mobile/，共 25,070 行，按行数排序，2026-11-20 实测）
+### 模板（**60 个文件 = 50 主目录 + 10 mobile/**，共 **26,470 行**，按行数排序，2026-11-26 实测）
 
-| 文件                             | 行数    | 说明                                                                         |
-| ------------------------------ | ----- | -------------------------------------------------------------------------- |
+| 文件                             | 行数    | 说明                                                                                                     |
+| ------------------------------ | ----- | ------------------------------------------------------------------------------------------------------ |
 | `shipping-records.html`        | 2,696 | 出货记录（行级图片 + 摆放图清点弹框 + YPP focus 跳转 + 标签图双按钮 + 日终盘点 + `is_no_ai_match` 守卫 + ⭐**📤 扣减 / ↩ 冲销 徽章区** 阶段 9） |
-| `inbound-records.html`         | 2,456 | 入库记录（行级图片 + **摆放图清点弹框** + 移动端入口）                                           |
-| `loading-orders.html`          | 1,898 | 装柜订单（行级图片 + 摆放图清点弹框 + 移动端入口 + **免 AI 比对标签图按钮** + ⭐**📤 扣减 / ↩ 冲销 徽章区** 阶段 9）                 |
-| `_smart_add_modal.html`        | 1,741 | 共享智能添加弹框（AI 图片识别，默认引擎 `paddleocr_minimax` + 文本批量）                          |
-| `_record_image_script.html`    | 1,185 | 共享行级图片 JS（三订单 include 复用，31 具名 function + 5 箭头函数）★                         |
-| `manage-category-prompts.html` | 817   | 分类提示词管理页                                                                   |
-| `count-tips.html`              | 741   | 点数要点                                                                       |
-| `huandan-guide.html`           | 642   | 换单要点                                                                       |
-| `billing-tips.html`            | 569   | 开单要点                                                                       |
-| `_stock_posting_modal.html`    | 665   | 共享过账弹框 + 冲销二次确认（**入库 / 出货 / 装柜三页共用**，阶段 9 参数化为 `window.STOCK_BIZ`）★ 2026-11-22 |
-| `stock-zero.html`              | 506   | ⭐**归零页**（阶段 7）：勾选 / 全选 / 分类树 / 原因必填 / 受影响 SKU 锁定列表 / 页内粘性二次确认 ★ 2026-11-20 |
-| `stock.html`                   | 497   | 库存查询页（分类树 + 导出 + 勾选列 + 「📋 加入盘点单」/「⭕ 归零所选」+ 行级停用）★ 2026-11-20 |
-| `stock-count-session.html`     | 575   | ⭐盘点详情（明细 + 失焦即存 + 批量粘贴 + **A5 提交确认弹框** + 「⭕ 一键归零」）★ 2026-11-18 阶段 5 / 2026-11-20 阶段 7 |
-| `stock-count-detail.html`      | 411   | ⭐**移动端盘点详情**（按分类分组 + 搜索 + 大按钮录数 + 拍照预填 + A5 提交确认）★ 2026-11-19 阶段 6 |
-| `priceboard.html`              | 523   | 码数报价                                                                       |
-| `products.html`                | 1,088 | 产品管理（9 列；库存列走 API `stock` + 未启用置灰）                                    |
-| `notice-color.html`            | 477   | 通知彩色版                                                                      |
-| `product-categories.html`      | 449   | 商品类型                                                                       |
-| `base.html`                    | 454   | 公共布局 + 导航（6 下拉 + 6 单链 + 顶栏头像 + 「📦 库存 ▾」子菜单）                          |
-| `stock-count.html`             | 385   | ⭐盘点单列表 + 新建弹框（4 种范围）★ 2026-11-18 阶段 5                                |
-| `_image_upload_modal.html`     | 432   | 共享图片上传弹框（旋转 90° 落盘）                                                        |
-| `notice.html`                  | 428   | 通知管理                                                                       |
-| `tasks-new.html`               | 346   | 新建任务（OCR）                                                                  |
-| `staff.html`                   | 309   | 人员档案                                                                       |
-| `task-detail.html`             | 301   | 任务详情                                                                       |
-| `vehicles.html`                | 255   | 车辆档案                                                                       |
-| `unified-search.html`          | 235   | 综合查找                                                                       |
-| `audit-ocr-events.html`        | 233   | OCR 事件审计页                                                                  |
-| `product-units.html`           | 273   | 商品单位                                                                       |
-| `stockout.html`                | 220   | 当前缺货                                                                       |
-| `tasks.html`                   | 220   | 任务列表                                                                       |
-| `vehicle-maintenance.html`     | 639   | 车辆维护（✏️ 改记录 + 记录下方挂多张图片 + 添加图片弹框可粘贴，2026-11-02 新增）★ |
-| `_ypp_review_include.html`     | 166   | 共享 YPP 核查逻辑 + 样式（三页共用）★                                                    |
-| `point-count.html`             | 157   | 独立点数会话列表 ★                                                                 |
-| `_voice_input_modal.html`      | 129   | 共享语音录入弹框（仅出货页引入）                                                           |
-| `piece-conversions.html`       | 125   | 件数换算                                                                       |
-| `point-count-session.html`     | 124   | 独立点数会话详情 ★                                                                 |
-| `index.html`                   | 118   | 首页                                                                         |
-| `_placement_count_modal.html`  | 102   | 共享摆放图清点弹框（三订单共用）★                                                          |
-| `coding-pool.html`             | 101   | 打码抢单池                                                                      |
-| `errorlog.html`                | 72    | 错误经验                                                                       |
-| `workflow.html`                | 71    | 业务流程                                                                       |
-| `login.html`                   | 70    | 登录选身份                                                                      |
-| `todolist.html`                | 50    | 待办事项                                                                       |
-| `experience.html`              | 48    | 工作经验                                                                       |
-| `warehouse.html`               | 46    | 仓库布局                                                                       |
-| `shipping_ypp_review.html`     | 17    | 出货 YPP 核查页（壳，逻辑全在 include）★                                                |
-| `inbound_ypp_review.html`      | 16    | 入库 YPP 核查页（壳）★                                                             |
-| `loading_ypp_review.html`      | 16    | 装柜 YPP 核查页（壳）★                                                             |
+| `inbound-records.html`         | 2,456 | 入库记录（行级图片 + **摆放图清点弹框** + 移动端入口）                                                                       |
+| `loading-orders.html`          | 1,898 | 装柜订单（行级图片 + 摆放图清点弹框 + 移动端入口 + **免 AI 比对标签图按钮** + ⭐**📤 扣减 / ↩ 冲销 徽章区** 阶段 9）                           |
+| `_smart_add_modal.html`        | 1,741 | 共享智能添加弹框（AI 图片识别，默认引擎 `paddleocr_minimax` + 文本批量）                                                      |
+| `_record_image_script.html`    | 1,185 | 共享行级图片 JS（三订单 include 复用，31 具名 function + 5 箭头函数）★                                                     |
+| `manage-category-prompts.html` | 817   | 分类提示词管理页                                                                                               |
+| `count-tips.html`              | 741   | 点数要点                                                                                                   |
+| `huandan-guide.html`           | 642   | 换单要点                                                                                                   |
+| `billing-tips.html`            | 569   | 开单要点                                                                                                   |
+| `_stock_posting_modal.html`    | 665   | 共享过账弹框 + 冲销二次确认（**入库 / 出货 / 装柜三页共用**，阶段 9 参数化为 `window.STOCK_BIZ`）★ 2026-11-22                         |
+| `stock-zero.html`              | 506   | ⭐**归零页**（阶段 7）：勾选 / 全选 / 分类树 / 原因必填 / 受影响 SKU 锁定列表 / 页内粘性二次确认 ★ 2026-11-20                             |
+| `stock.html`                   | 497   | 库存查询页（分类树 + 导出 + 勾选列 + 「📋 加入盘点单」/「⭕ 归零所选」+ 行级停用）★ 2026-11-20                                          |
+| `stock-count-session.html`     | 575   | ⭐盘点详情（明细 + 失焦即存 + 批量粘贴 + **A5 提交确认弹框** + 「⭕ 一键归零」）★ 2026-11-18 阶段 5 / 2026-11-20 阶段 7                  |
+| `stock-count-detail.html`      | 411   | ⭐**移动端盘点详情**（按分类分组 + 搜索 + 大按钮录数 + 拍照预填 + A5 提交确认）★ 2026-11-19 阶段 6                                     |
+| `priceboard.html`              | 523   | 码数报价                                                                                                   |
+| `products.html`                | 1,088 | 产品管理（9 列；库存列走 API `stock` + 未启用置灰）                                                                     |
+| `notice-color.html`            | 477   | 通知彩色版                                                                                                  |
+| `product-categories.html`      | 449   | 商品类型                                                                                                   |
+| `base.html`                    | 454   | 公共布局 + 导航（6 下拉 + 6 单链 + 顶栏头像 + 「📦 库存 ▾」子菜单）                                                           |
+| `stock-count.html`             | 385   | ⭐盘点单列表 + 新建弹框（4 种范围）★ 2026-11-18 阶段 5                                                                  |
+| `_image_upload_modal.html`     | 432   | 共享图片上传弹框（旋转 90° 落盘）                                                                                    |
+| `notice.html`                  | 428   | 通知管理                                                                                                   |
+| `tasks-new.html`               | 346   | 新建任务（OCR）                                                                                              |
+| `staff.html`                   | 309   | 人员档案                                                                                                   |
+| `task-detail.html`             | 301   | 任务详情                                                                                                   |
+| `vehicles.html`                | 255   | 车辆档案                                                                                                   |
+| `unified-search.html`          | 235   | 综合查找                                                                                                   |
+| `audit-ocr-events.html`        | 233   | OCR 事件审计页                                                                                              |
+| `product-units.html`           | 273   | 商品单位                                                                                                   |
+| `stockout.html`                | 220   | 当前缺货                                                                                                   |
+| `tasks.html`                   | 220   | 任务列表                                                                                                   |
+| `vehicle-maintenance.html`     | 639   | 车辆维护（✏️ 改记录 + 记录下方挂多张图片 + 添加图片弹框可粘贴，2026-11-02 新增）★                                                    |
+| `_ypp_review_include.html`     | 166   | 共享 YPP 核查逻辑 + 样式（三页共用）★                                                                                |
+| `point-count.html`             | 157   | 独立点数会话列表 ★                                                                                             |
+| `_voice_input_modal.html`      | 129   | 共享语音录入弹框（仅出货页引入）                                                                                       |
+| `piece-conversions.html`       | 125   | 件数换算                                                                                                   |
+| `point-count-session.html`     | 124   | 独立点数会话详情 ★                                                                                             |
+| `index.html`                   | 118   | 首页                                                                                                     |
+| `_placement_count_modal.html`  | 102   | 共享摆放图清点弹框（三订单共用）★                                                                                      |
+| `coding-pool.html`             | 101   | 打码抢单池                                                                                                  |
+| `errorlog.html`                | 72    | 错误经验                                                                                                   |
+| `workflow.html`                | 71    | 业务流程                                                                                                   |
+| `login.html`                   | 70    | 登录选身份                                                                                                  |
+| `todolist.html`                | 50    | 待办事项                                                                                                   |
+| `experience.html`              | 48    | 工作经验                                                                                                   |
+| `warehouse.html`               | 46    | 仓库布局                                                                                                   |
+| `shipping_ypp_review.html`     | 17    | 出货 YPP 核查页（壳，逻辑全在 include）★                                                                            |
+| `inbound_ypp_review.html`      | 16    | 入库 YPP 核查页（壳）★                                                                                         |
+| `loading_ypp_review.html`      | 16    | 装柜 YPP 核查页（壳）★                                                                                         |
 
 - `templates/mobile/`（10 个文件，1,501 行）：`stock-count-detail.html`(411) / `shipping-order.html`(228) / `stock-count.html`(212) / `loading-order.html`(167) / `index.html`(136) / `inbound-order.html`(129) / `placement-count.html`(88) / `shipping-today.html`(43) / `inbound-today.html`(43) / `loading-today.html`(43)
+
 
 ## 待办 / 待清理
 
@@ -2486,6 +2580,45 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 - [ ] 入库页**缺 copy-paper 上传端点**（出货/装柜已有）
 - [ ] **商品编号已接 入库 + 出货 两页**（入库 2026-11-13 / 出货 2026-11-14，均改独立列，见 §28）；**装柜页 `/loading-orders` 与移动端 `templates/mobile/inbound-order.html` 仍未接**。接的时候复用 `Product.get_code_lookup()` + `Product.match_code()`，渲染走独立 `<td class="product-code-cell">`（别内嵌进 `.spec-cell`，会污染其 `textContent`）；目标页若用 `buildShippingRecordRow` 插行，按表头 `th.product-code-col` 补 td，同时同步所有 `tds[n]` 索引与规格 `th.spec-cell`；未匹配占位按页面需求选 `—` 或钩子 `window.productCodeMissingHtml`
 - [ ] 重复代码：`placement_count.js`(744) 与 `loading_placement_count.js`(768) 早期称约 90% 重复，但后者已反超 → 需重新评估哪些差异是有意为之，再决定是否参数化成单文件
+
+**2026-11-26 全面体检新增（详见文末「§39 2026-11-26 全面体检」）**：
+
+- [ ] 🔴 **【安全】局域网暴露 + 无密码 + `/m/*` 可任意设身份** —— `setup_firewall.bat` 放行 5050 给 Private 网络，
+      而登录是「选人即登录」无密码，`POST /m/stock-count/identity` 让任何人能写 `session.operator_id` → **账本可被未授权改写**，
+      且 `audit_log` 记的是**被冒用的人名**。三个选项按成本排序：① 撤防火墙规则只本机用（1 分钟）② 给 `/m/*` 加共享口令（半天）
+      ③ 启用 `staff.login_name` / `staff.password_hash`（**列已存在**，1~2 天）→ 建议 ② 先止血、③ 择期做
+- [ ] 🔴 **【备份】`upload` 每日快照是「增量」不是「完整」** —— `tools/backup_upload_dir.py:169-191` 拿**前一天**快照当基准，
+      未变文件 `continue` 不写进新快照 → 任意**单日目录**不能独立恢复（须连续两天合并才≈完整）；
+      `--verify` 只比「源→当天」会**误报几千个缺失**；`prune()` 硬删最老快照时其中独有文件不可恢复。
+      旧文案「每日一份完整快照」与实现不符。**建议改硬链接完整快照**：同卷 NTFS 硬链接，每天目录含全部文件名、
+      物理只占当天增量（估 2.91 + 6×0.55 ≈ **6.2 GB**，比现状 8.61 GB 更省），删旧快照不丢独有文件（**需另补链式合并恢复工具**）
+- [ ] 🔴 **【CI】无 CI + 33 条 pytest 长期红灯** —— 全量基线 33 failed / 1227 passed / 4 skipped / 8 errors
+      （2026-11-23 记录；失败项全是 OCR/CLAHE/移动端渲染类既有欠账）。每次改造都靠「人工比对 failed 数」防回归，
+      阶段 8/9 各花了一整轮。**建议加一个 GitHub Actions workflow**：只跑 `python -m pytest tests/ -q` + 断言 `failed ≤ 33`，
+      把基线钉成闸门；再把 33 条修掉或标 `xfail` 写清原因 → 红灯归零才有信息量
+- [ ] 🟡 **【拆分】`blueprints/ocr_engine.py` 已 4,065 行** —— 五引擎 + 三档预处理 + 后处理安全网 + mock 兼容全在一个模块。
+      **连带技术债**：引擎白名单 `ocr_engine._VALID_ENGINES` 是唯一真源，但 shipping / inbound / loading 三个
+      `ai-recognize` 端点**各自硬编码了一份 5 元组** → **加新引擎要改 4 处**。建议拆成 `ocr/engines/*` + `ocr/preprocess/*`，
+      白名单只在 `__init__` 导出一份
+- [ ] 🟡 **【前端一致性】`product_row_utils.js` 只被装柜页引用**（见上方同名条目）+ 页面 JS 全内联在模板里
+      （`shipping-records.html` 2,813 行）→ 只能靠 jsdom 抽出来测，且**改公共文件不同步那两页**。
+      建议抽出 `static/js/shipping_page.js` 之类，顺带让 `tools/check_inline_script_tags.py` 覆盖到
+- [x] ~~🟡 **【CDN】移动端三页从 jsdelivr CDN 拉 `opencv.js`**~~ —— ✅ **2026-11-26 已断链**：
+      `opencv.js` 落地 `static/vendor/opencv.js`（9.9 MB，wasm 内嵌单文件），移动端三页改走 `url_for('static', ...)`；
+      ⚠️ **顺带修掉一个真 bug**：原 CDN 的 `@techstark/opencv-js@4.10.0` **该版本不存在** →
+      移动端糊图检测一直静默失效（`typeof cv === 'undefined'` 放行兜底），现已真正生效。
+      ⚠️ `static/vendor/` 当前**未被 git 跟踪**（`?? static/vendor/`）→ 提交时记得 `git add`（9.9 MB 单文件，注意仓库体积）
+- [ ] 🟡 **【文档】`/stock-ledger`（📜 库存流水页）从未写进 CLAUDE.md** —— 模板 + 端点 + 测试都已存在
+      （`templates/stock-ledger.html` 166 行 / `blueprints/stock.py:340` / `tests/test_stock_ledger_page.py`），
+      却在「路由结构」「重要文件参考」「目录结构」三处都缺席 → 已于 2026-11-26 补入 §39，**下次新增页面记得三处同改**
+- [x] ~~🟢 **【卫生】仓库根目录有历史残留**~~ —— 2026-11-26 已归位：**24 项**移到 `D:\BAK\worklog_cleanup_20261126_1924\`（含 2 份旧 `.bak`、2 份 db 备份 + shm/wal、日志、4 张装柜截图、2 张 dialog 截图、2 个诊断目录、`output/`），归档后 sha256 清单见该目录 `ARCHIVED_SHA256.txt`；`.gitignore` 补 `output/` / `tools/_diag_*/` / `tools/_dialog_confirm_*.html` / `docs/superpowers/regression/dialog_confirm_*.png`。
+      ⚠️ `NUL` **物理移不走**（Windows 保留设备名，safe-delete 也拒；实测真实 2088 字节只在 `\\?\` 扩展路径可见），由既有 `/NUL` 规则覆盖；`_inline_check.db` 被 `tools/check_inline_script_tags.py:33` 引用属活文件、未动；`patch_lines.txt` / `scratchpad.md` 早已在忽略规则内；`node_modules/` 是项目零构建的既有目录、未动。（⚠️ **`upload/` 里的任何文件一律不许动**，见踩坑点 11）
+- [ ] 🟡 **【库存覆盖】灰度上线进度：90 / 1,914 个 SKU**（2026-11-26 实测；`product_stock` 102 行，其中 90 已启用 / 12 停用）——
+      尚未进入体系的 1,812 个 SKU 在库存页一律显示「未启用」。**要扩大覆盖只能走「盘点」或「归零」**
+      （不能直接改 `is_tracking`，否则余额没有可信基线）。盘点单支持 4 种范围，勾选后可批量建单。
+      ⚠️ 这个数字会随使用漂移，判断前先查 `product_stock` / `stock_count_items` 的实测值。
+- [ ] 🟢 **【文档口径】CLAUDE.md 的「技术栈」段曾写着「Tailwind CSS」，实测本项目根本没在用** —— 已于 2026-11-26 更正。
+      教训见下方「踩坑点 12」
 - [x] ~~蓝图数量命名口径统一~~ — 已完成（2026-09-29）：全文统一为「18 个蓝图文件 / 19 个 Blueprint 实例 / 27 个 .py」
 
 ## 长期规划（2026-06-08 拍板）
@@ -2573,6 +2706,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 - 端起来（落地可用）优先于完美设计——快速出能跑的小工具，远胜长期空想
 
 ---
+
 
 ## 在建功能 · 库存管理（2026-11-16 启动）🚧
 
@@ -2876,6 +3010,157 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 4. **数据库里"引用但文件已丢"的行要定期体检**：`tools/backup_upload_dir.py --verify` 就是干这个的。
    实测本次体检发现 **2026-09 还有 1,480 张断链图**（早于本次事故，说明历史上也丢过）。
 
+### 12. ⚠️ 文档里写一个**项目里并不存在**的框架名，比不写更危险（2026-11-26 · 全面体检时发现）
+
+**现象**：`CLAUDE.md` 的「技术栈」段连着好几个版本都写着「原生 JavaScript + **Tailwind CSS**」。
+实测全库 `tailwind` 字样只有 **22 处，且全在文档/注释里**；模板里的原子类命中数是
+`shipping-records.html` 2 处 / `stock.html` **0 处** —— 实际用的是 `.card` / `.card-title` / `.trends-grid`
+这类**自写语义 CSS**。项目**从来没有** Tailwind 配置、没有 CDN、没有构建步骤。
+
+**为什么危险**：CLAUDE.md 是本项目**唯一**的上下文载体，也是 AI 助手改造代码时的事实前提。
+一旦它写下了一个不存在的框架名，助手就会去找「Tailwind 配置在哪」「类名怎么和 Tailwind 对齐」，
+轻则绕远路，重则**引入一个项目根本不需要的构建依赖**，把「零构建步骤」这个核心优势毁掉。
+
+**修法**：2026-11-26 已把技术栈段改成「手写语义 CSS」+ 明确写「本项目**没有任何 Tailwind**」。
+
+**教训**：
+- **文档里的每个技术名词都要能落到具体文件**。写「用 X」之前先 grep 一遍；写不出文件路径的，就是想当然。
+- ⚠️ **同一个道理适用于「行数 / 表数 / 端点数」** —— 这些也是「会腐烂的状态」，不是「政策」。
+  参见「关键实现细节」§38（护栏会随数据自愈）：**凡是「当前是什么状态」的描述，都要当成快照并定期重刷**。
+- 关键机制都得配一个**守门脚本**，否则下次又会腐烂且没人发现：
+  `tools/check_inline_script_tags.py`（内联 JS 语法）、`tools/check_product_integrity.py`（商品档案）、
+  `tools/_audit_claude_md.py`（路由 / 表行数对账）。
+
+### 13. ⚠️ 守门脚本的**正则**也会腐烂 —— 断言写成「排版敏感」就会一直误报（2026-11-26 · 全面体检时发现）
+
+**现象**：`tools/audit_claude_md_section_f.py`（CLAUDE.md 落点完整性自检）跑出 **16 处缺失**，
+其中至少 **12 处正文其实都在**：
+
+|  |  |
+| --- | --- |
+- 5 个引擎断言写死成 `` `moonshot` | `MoonshotEngine` ``（**单空格**），
+  而 §3 的表格是**对齐排版**（中间 10 个空格 + `|`）→ 4 个引擎断言全误报；
+- 概述断言写死 `**b. 每行两类图片`，而正文早就改成 `**b. 商品行每行两类图片**`（加了前缀）→ 5 个概述断言全误报；
+|  |  |  |
+| --- | --- | --- |
+- `§12 两轨对照表` 写死 `| **YPP（码基）** |`（表头对齐空格）→ 误报。
+
+**为什么危险**：**一直喊狼的守门脚本 = 没有守门脚本**。
+下次有人跑它看到 16 处红，会以为文档被改坏了，然后要么忽略要么乱改 —— 比没这个脚本更糟。
+
+**修法**（2026-11-26 已落地）：加 `lit()` 辅助函数（内部 `re.escape`），
+把「查某个词在不在」的断言统一改成 **`lit(字面量) + 宽松通配`**：
+
+```
+lit('`moonshot`') + '[ |]*' + lit('`MoonshotEngine`')      # 容忍空格与竖线
+lit('**b. ')     + '[^ ]*' + lit('每行两类图片')             # 容忍插入的前缀
+```
+
+→ 修完 **26 个落点全部齐全，exit=0**。
+
+**顺带补齐的 4 处真缺失**：技术栈段确实没列
+**百度语音 / 语音三档降级管线 /「别被『五个引擎』误导成要装五个包」/「见『环境变量』表格」**
+→ 已在技术栈段补上（这 4 条守门脚本本来就该拦住，是它拦住了才暴露出技术栈段的漏）。
+
+**教训**：
+
+- **守门脚本要守「内容在不在」，不是「排版一没一」。** 断言里出现精确空格数 / 写死整行 = 给自己埋雷。
+|  |  |  |
+| --- | --- | --- |
+- ⚠️ **贪心量词会吃掉尾随空格**：`[|]*` 贪婪匹配会把 " | dict" 的尾随空格吃掉，
+|  |  |
+| --- | --- |
+  导致后面的字面量对不上 → 改成 `[ |]*dict`（把空格也放进字符类）。
+  这是**写断言时的经典坑**，跟 §36（校验器把自己判死）同族。
+- **守门脚本本身也要定期跑**。它一直红着没人管，就等于没有 —— 跟 §38（护栏随数据自愈）一个道理。
+
+### 14. ⚠️ 页内弹框只留**一个通道**；测试里的 `focus_date` 对入库页**无效**（2026-11-28 · 入库页 35 处清理实测）
+
+#### (1) 页内弹框统一到 `pageToast` / `confirmDialog`
+
+**现象**：入库页原来有 **31 处 `alert()` + 4 处 `confirm()`**；
+而且全站同时存在 **三套 toast 实现**（`showToast()` / `_pageToast()` / `_spToast()`），
+同一种提示在三页长得不一样、消失时长也不一样。
+
+**为什么危险**：原生弹框会**卡死渲染进程**（§35 已记）；
+「三套 toast 并存」意味着改一次样式要改三个地方 —— 迟早漏一处。
+
+**修法（2026-11-28 已落地）**：
+
+- `static/js/common.js` 是**全站唯一实现**：
+  - `pageToast(msg, kind)` —— `kind ∈ {error, success, warn, info}`，
+    统一渲染成 `<div id="pageToast" class="page-toast show warn">`；
+    消息一律走 `textContent`（**绝不 innerHTML**，消息里可能带品名 / 备注等用户数据）；
+    错误留 5 秒、其余 3.2 秒。
+  - `confirmDialog(msg, onConfirm, opts)` —— 基于原生 `<dialog>`
+    （自带焦点陷阱 / Esc 关闭 / `::backdrop` 遮罩），`opts = {danger, okText, cancelText, title, hideCancel}`；
+    `danger=true` → 红按钮 + ⚠ 图标 + 标题「确认删除」，**删除类操作必须显式传**。
+- 旧的 `_pageToast` / `_spToast` **全部委托给 `pageToast`**，不再各自实现。
+- 迁移脚本 `tools/_migrate_native_alerts.py`（括号配对精确定位、幂等、
+  带 `KIND_OVERRIDE` / `STRIP_LEAD` 语义分类表）。
+- 守门工具 `tools/check_native_dialogs.py`（**长期守门，退出码可当闸门**）：
+  扫 `templates/**/*.html` + `static/js/**/*.js`（排除 `static/vendor/`），先剥注释再判定。
+  ⚠️ **2026-11-28 实测：全站还剩 188 处 / 35 个文件**（旧口径「59 alert + 21 confirm」
+  **只扫了 `templates/`，漏了 `static/js/`**）。
+  ⭐ **「三大主力页已清零」只对「模板内联 JS」成立** ——
+  `static/js/placement_count.js`（17 处）被出货/入库/装柜**三个页都引用**，
+  `static/js/loading_placement_count.js`（17）与 `static/js/product_row_utils.js`（7）被装柜页引用，
+  其中有 `if (!confirm("确定删除这张摆放图？其计数点也会一并删除。")) return;`
+  —— **破坏性操作 + 原生 confirm + 三大页都在用**，正是 §35 说的「点一下就冻页」。
+  → **下一轮优先清 `static/js/`**（它才是三大页真正的残留面），而不是按页面清单往下推。
+
+**浏览器实测（2026-11-28，入库页 `?start_date=2026-11-14&end_date=2026-11-14`）**：
+- 点明细行「🗑️」→ `<dialog class="pg-confirm pg-confirm-danger">` 正常渲染
+  （⚠️ + 标题「确认删除」+ 多行消息 + 「取消」/「确定删除」）；
+  点「取消」→ 弹框关闭，**DB 明细数不变**（10 条 → 10 条）。
+- 清空供应商后点「保存」→ `#pageToast.show warn` 出现、内容「⚠️ 供应商不能为空」，
+  **DB 完全没变**（前端先 toast 直接 `return`，请求根本没发出去）。
+- 控制台 **0 error / 0 warning**。
+
+**教训**：
+- **页内提示只留一个全局函数**。再写第二套 toast，就是给自己埋「改样式漏一处」的雷。
+- ⚠️ **HTML5 `required` 会先于 JS 校验拦截提交** —— 入库页「创建入库单」留空供应商弹的是
+  **浏览器原生**「请填写此字段。」，不是我们的 toast（改造前也一样，**不是新问题**）。
+  想让 toast 接管，校验字段就别加 `required`。
+- ⚠️ **`confirmDialog` 回调里 `this` 不再是触发按钮** —— 迁移器把 `confirm(...)` 换成
+  `confirmDialog(...)` 时，原代码若靠 `.bind(this)` 拿按钮，必须先 `var btnEl = this;` 存住
+  （入库页 2411 行踩到）。
+
+#### (2) ⚠️ 测试里写 `?focus_date=` 对**入库页无效** → 跨日历翻页就假红
+
+**现象**：`tests/test_inbound_placement_image_separation.py` 3 条测试突然变红，
+报错是「模板结构可能改了，无法解析 `.order-images-area` 段」。
+**但模板结构根本没改** —— 弹框清理前后 `order-images-area` / `placement-area` 计数完全一致。
+
+**真因**：`blueprints/inbound.py:inbound_records()` **只看 `start_date` / `end_date`**，
+没给就默认「**今天-2 ~ 今天**」；而 `focus_date` 是**出货页**才有的参数，
+**入库页根本不认**。→ 测试请求 `/inbound-records?focus_date=2026-09-15`，
+实际渲染出来的是「最近 3 天」的窗口，跟 2026-09-15 的数据毫无关系。
+→ 哪天最近 3 天恰好没有带图的入库单，`.order-images-area` 段就不存在，
+正则匹配不上 → **假红**（2026-11-28 日历翻页当天就翻出来 3 条）。
+
+**修法（2026-11-28）**：测试改成从库里**动态取**带 placement 图的入库单日期，
+再显式请求 `?start_date=<那天>&end_date=<那天>`，不再写死 `focus_date`。
+→ 4 条全绿，且不再随日历翻页漂移。
+
+**教训**：
+- **测试请求的 URL 参数必须先确认后端真的支持**。写之前先 grep 路由函数读了哪些参数；
+  否则测试断言的是「最近 3 天」的数据，却以为自己在断言某天的数据。
+- ⚠️ **「假红」比「真红」更贵** —— 它会让人怀疑刚做完的改动，把干净的改动当成闯了祸。
+  出现「新失败」时，**先证明是改动引起的还是日期/数据漂移引起的**，
+  再决定修哪个（诊断脚本：`tools/check_placement_window_dependency.py`，
+  用改造前后的模板做对照渲染，看结构计数是否一致）。
+- ⚠️⚠️ **另一个 pytest 进程会把你脚下的库换掉** —— `tests/conftest.py:pytest_configure`
+  在**每个 session 开头**都做一次「prod 库 → `worklog_test.db`」的整体复制。
+  两个 session 同时跑 = 后一个把前一个正在用的库**整个换掉**，
+  前一个随后就会报一堆**看着像真回归**的错：
+  `no such table: shipping_records` / `UNIQUE constraint failed: uk_product_name_spec` /
+  `FOREIGN KEY constraint failed`（2026-11-28 实测：凭空多出 **30 条**红，
+  串行复跑同批模块 **71 passed**）。
+  → **跑回归前先看有没有别的 pytest 在跑**；排查失败时**只跑失败的那几个文件**，
+  别重跑全量（重跑会和别人的 session 撞）。
+  → 判断办法：`Get-CimInstance Win32_Process -Filter "Name='python.exe'"` 看有没有 `pytest` 字样。
+
 ## 数据库备份约定（2026-06-10 起）
 
 **专用备份目录**：`D:\BAK\`
@@ -3033,3 +3318,197 @@ Get-Content "D:\BAK\logs\backup_$(Get-Date -Format 'yyyy-MM-dd').log" -Tail 20
 - **测试口径不混用**：`tests/conftest.py` 用 `sqlite3.backup()` 复制（含 WAL 页），并把定点测试库反向归一化回 REAL + `user_version=0`，因为历史测试造数直接写人类数量；定点口径由 `tools/_qty_dual_mode_verify.py`（双库逐值对比）、`_qty_write_probe.py`（写入闭环 17/17）、`_qty_migrate_apply.py` SOP2 专门覆盖。需要跑定点测试设 `KEEP_FIXED_TEST_DB=1` 跳过归一化。
 - **落库与回滚**：`tools/_qty_migrate_apply.py --apply --service-stopped`（默认 dry-run），四步 SOP 打包：WAL 备份 → 副本三脚本演练 → 显式清单 + 断言事务（逐值 round-trip / balance 重算 / audit_log / 版本号）→ 独立进程复核。备份 `D:\BAK\worklog_20261125_204715.db`；`stock_ledger` 重建是「流水只追加」唯一一次例外，已写 `audit_log`。回滚 = 停服 → 备份覆盖 `worklog.db` → 启动服务。
 - **维护脚本双模**（21:10 收尾）：`tools/_qty_compat.py` 是共用单一源头（`qty_mode` / `to_storage` / `to_human` / `guard_legacy_seed`）。`_stage9_live_prep.py` 已按 `to_storage()` 适配；`_tmp_seed_stage7*.py` 是一次性种子脚本，加 `guard_legacy_seed()` **直接拒绝定点库**、不做静默换算；`_gen_stock_state_machine.py` 只在文档字符串里提到表名、无写库语句，无需改。
+
+## §39 2026-11-26 全面体检 · 功能与技术栈现状（Claude Code 实测）
+
+> **本节是权威现状快照。** 上面各章节内嵌的「行数 / 表数 / 端点数」都是**历史快照**，会腐烂；
+> 2026-11-26 的实测值**以本节为准**。刷新方式：`python tools/_audit_claude_md.py`
+> （⚠️ 该脚本会 `create_app()`，连带触发 `init_db()` 建表/迁移并向 `log/` 落盘；只想读行数用只读连接）。
+>
+> **触发原因**：阶段 9 收尾后做了一次「功能 + 技术栈」整体评估（用户要求）。结论摘要：
+> **领域建模与账务纪律已达专业级，但物理结构（文件体积 / 前端复制）与工程基础设施（CI / 部署 / 鉴权）还停留在个人脚本水平。**
+> 当前最该做的不是加功能，而是**保护已建成的资产**。
+
+### 39.1 实测规模（2026-11-26）
+
+| 维度 | 实测 | 备注 |
+| --- | --- | --- |
+| 后端 | Python 3.12 + Flask 3.1.3 + SQLite(WAL) | **5 个直接依赖**；无 ORM、无构建步骤、无容器化 |
+| 蓝图 | 35 个 .py（22 蓝图文件 → 26 实例 + 12 辅助 + 包标记） | 20,900 行 |
+| 模型 | 22 个 .py | 9,724 行；**48 张表 / 64 索引 / 0 视图** |
+| 模板 | 60 个（50 主目录 + 10 mobile/） | 26,470 行 |
+| 前端 | JS 13 个模块 / CSS 3 个 | 4,904 行 JS + 1,449 行 CSS + `static/vendor/opencv.js` 9.9 MB（第三方，已本地化） |
+| 测试 | 138 个 .py | 27,995 行；⚠️ **基线 33 failed / 8 errors**（见「待办」红条） |
+| 工具脚本 | 439 个 .py + 5 个 .js | 大半是一次性建档 / 演练脚本（审计凭证，`_` 前缀留 `tools/` 不删） |
+| 端点 | 288 方法 / 286 rule | ⚠️ **2026-11-20 快照，本次未复核**（未改路由） |
+| 数据 | `worklog.db` 27 MB / `upload/` 3.0 GB | 单机单文件；`upload/` 铁律只增不删 |
+| 部署 | Windows 常驻 + 计划任务 | 无 CI / 无 GitHub Actions / 无 Dockerfile |
+
+### 39.2 全库行数（2026-11-26 实测，48 张表）
+
+| 表 | 行数 | 表 | 行数 | 表 | 行数 |
+| --- | --- | --- | --- | --- | --- |
+| `_cleanup_safety_2026_07_30` | 10 | `notices`                    | 26 | `stock_counts`               | 27 |
+| `audit_log`                  | 21640 | `ocr_match_event`            | 4925 | `stock_ledger`               | 135 |
+| `category_prompts`           | 215 | `piece_conversions`          | 16 | `stock_out_items`            | 3 |
+| `daily_order_check`          | 33 | `placement_marks`            | 10145 | `stock_posting_skips`        | 0 |
+| `error_logs`                 | 9 | `point_count_images`         | 1 | `stock_postings`             | 14 |
+| `fire_check_images`          | 5 | `point_count_marks`          | 14 | `task_events`                | 0 |
+| `fire_checks`                | 2 | `point_count_sessions`       | 1 | `task_images`                | 0 |
+| `inbound_images`             | 1124 | `product`                    | 1914 | `task_items`                 | 0 |
+| `inbound_orders`             | 392 | `product_categories`         | 206 | `tasks`                      | 0 |
+| `inbound_placement_marks`    | 45 | `product_stock`              | 102 | `todo_items`                 | 3 |
+| `inbound_records`            | 1226 | `product_units`              | 83 | `vehicle_maintenance`        | 9 |
+| `loading_order_images`       | 304 | `shipping_images`            | 8746 | `vehicle_maintenance_images` | 4 |
+| `loading_order_records`      | 138 | `shipping_orders`            | 1338 | `vehicles`                   | 1 |
+| `loading_orders`             | 26 | `shipping_records`           | 3741 | `voice_phrase_mapping`       | 0 |
+| `loading_placement_marks`    | 0 | `staff`                      | 54 | `warehouses`                 | 1 |
+| `notice_images`              | 5 | `stock_count_items`          | 30 | `work_logs`                  | 25 |
+
+> **注意**：库存 7 表**已从空表转为真实投产** —— `stock_ledger` 135 行 / `product_stock` 102 行 /
+> `stock_postings` 14 行 / `stock_counts` 27 张盘点单（明细 30 行）/ `stock_posting_skips` 仍 0 行
+> （说明没有遗留的「没入账」待处理行）。`product` 已 1,914 条 / `audit_log` 21,640 条 / `ocr_match_event` 4,925 条。
+
+### 39.3 功能成熟度
+
+**已投产、成熟（改代码时别破坏）**
+
+三套平行订单（出货 / 入库 / 装柜，端点同构、主键隔离）· 库存账本（阶段 1→9 全链路）·
+OCR 五引擎 + 三档预处理（form_nolines / glare / redstamp）· 摆放图点数（三页对齐）·
+免 AI 比对标签图（识别不了的东西优雅降级，不硬跑误判）· 移动端 `/m/*`（免登录）·
+导入即校验（不落库、服务端字段优先）· 日终盘点 · 车辆维护 / 消防检查（挂图片）·
+**库存「挑选商品逐个上线」（灰度启用，见下）**
+
+⭐ **库存可以「挑选商品逐个上线」—— 全项目最容易被低估的一条**
+
+`product` 表 **1,914** 个 SKU，**只有 102 个进了库存体系**，其中 **90 个已启用**、12 个已建记录但停用，
+其余 **1,812 个根本没有 `product_stock` 行**（库存页显示灰色「未启用」角标）。
+
+| 上线方式 | 数量 | 余额 | 语义 |
+| --- | --- | --- | --- |
+| **盘点上线**（录实盘数 → 提交） | **30** 个 | = 实盘数（合计 280,752.8 码） | 余额是**实测得来**的 |
+| **归零上线**（余额直接清 0） | **60** 个 | = 0 | **真 0**（货确实在，就是 0 支） |
+| **合计已启用** | **90** 个 | | 与 `stock_count_items` **30 行**精确对上 |
+
+**为什么这是「亮点」而不是「一个开关」**：
+
+- **灰度上线，不是全开** —— 库存系统最大的坑是「没有可信基线就开跑」：
+  1,914 个 SKU 全开会让 1,824 个显示 0 而实际有货，账面直接失去意义。
+  逐个上线让「哪些货在管库存」有**明确的、逐 SKU 的边界**。
+- **上线必须有可信基线，不能改 flag** —— ⭐ **A8**：UI 上**没有**「直接启用」按钮。
+  两个合法入口都是「拿事实说话」：**归零**（余额 0 是真实事实）或**盘点**（余额 = 实盘数）。
+  直接把 `is_tracking` 置 1，等于把「从没盘过的 SKU」当成「盘过且是 0」——那是**假账**。
+  （`POST /api/v1/stock/<pid>/tracking` 的 `enable=true` 只是**纠错入口**，必须同时带 `actual_quantity`，否则 400。）
+- **下线安全，且能正确恢复** —— 停用**不写流水**（数量根本没变）、**内部累计保留**；
+  重新启用**只能重走盘点 / 归零**校准，绝不把「停用期累计」当成可信数（R13 的坑）。
+- **UI 明确区分「未启用」和「真 0」** —— 未启用恒显示 0 + 灰色角标；
+  `is_tracking=1` 且余额 0 才是「真 0」。这两者混起来是进销存最常见的账目事故。
+- **粒度可单可批** —— 库存页**行级「停用」**（单个）/ 勾选列 +「📋 加入盘点单」/「⭕ 归零所选」（批量）/
+  盘点单建单 **4 种范围**（全仓 / 按分类 / 按搜索结果 / 按勾选商品）/
+  归零页的分类树 + 全选 + **受影响 SKU 锁定列表**（带 id 跳过来的 SKU 一定看得见、勾得上）。
+
+**半成品 —— ⚠️ 别当已完成（会让读者和 AI 助手误判）**
+
+- **任务流 M1** —— `tasks` / `task_items` / `task_images` / `task_events` **4 张表全 0 行**。
+  状态机、13 动作权限枚举、证据闸门都写好了，但**没第二个人用过**；
+  `coding-claim` / `coding-done` / `coding-release` 三个端点仍 **501 占位**。
+  → 全项目投入产出比最差的一块，要么做完要么明确标「实验性」。
+- **语音自学习** —— `voice_phrase_mapping` **0 行**（三档管线写完了，自学习没跑起来）。
+- **多人化** —— `staff.login_name` / `staff.password_hash` **列已存在但未启用**（见 39.5 第 5 条）。
+- **盘点 / 归零的移动端** —— 阶段 6/7 已上线，但真实使用量小（`stock_counts` 27 张）。
+
+### 39.4 架构：做对的（**改代码时别破坏这些**）
+
+1. **写路径单一实现** —— 过账抽成 `PostingSpec` + `SPECS` 白名单，**入库 / 出货 / 装柜共用同一条 `post_order`**，
+   唯一差异是 `sign`（+1 加库存 / −1 减库存）；移动端盘点**明令不许新增写路径**（静态断言守着）。
+   → **复制一条写路径 = 两套逻辑 = 两套 bug；A5 差额算法绝不能有两个实现。**
+2. **账务纪律** —— 三道幂等防线（行级 `uniq_key` + `BEGIN IMMEDIATE` 写锁 + `UNIQUE` 兜底）；
+   流水**只追加**（3 个守卫触发器禁 UPDATE / DELETE / 复用）；**禁用 `OR REPLACE` / `OR IGNORE`**
+   （`recursive_triggers=0` 时不触发 DELETE 触发器 → 能无声把流水 10 改成 999）；
+   `balance_after` 链连续；`occurred_at` = **业务日期**（订单头 `date`，不是记账时刻）。
+3. **定点整数双模** —— `models/qty.py` 是**唯一换算源头**（`QTY_SCALE=10000`）；
+   `user_version` 与列类型不一致 → **fail-closed 直接 `RuntimeError` 拒绝启动**，绝不静默挑路径。
+4. **口径一致性靠「服务端优先」** —— 导入即校验的标志**不落库**（由「备注 + 数量」完全决定），
+   但响应体字段名与列表页 `item` 同名；前端仅当三个服务端字段全 `undefined` 时才本地重算。
+5. **守门脚本体系** —— `check_inline_script_tags.py`（54 页内联 JS 逐块 `node --check`）/
+   `check_fresh_db_schema.py`（全新库 vs 生产库逐列对比）/`check_product_integrity.py`（重复键 + 索引状态一致性）/
+   `verify_stock_balance.py`（A1 对账）/`stock_schema_check.py`/`check_rowcount_stable.py`。
+   → 命名规矩：**`check_*` / `verify_*` 入库，`_` 前缀留本地**（`.gitignore` 会吞 `_check_*`）。
+
+6. **灰度启用 + 基线可信（A8）** —— 库存**逐 SKU 上线**，且「上线」只有「盘点」与「归零」两个
+   拿事实说话的入口，**没有「改个 flag 就上线」的后门**（`enable=true` 被降级成必须带 `actual_quantity`
+   的纠错入口）；「未启用」与「真 0」在 UI 上是**两种不同的显示**。详见 §39.3 的「逐个上线」段。
+
+### 39.5 架构：做弱的（**改代码时的高风险区**）
+
+1. **单文件体积** —— `ocr_engine.py` **4,065** / `shipping.py` 2,638 / `models/orders.py` 2,383（已从 3,157 拆出）/
+   `shipping-records.html` 2,813 / `_helpers.py` 1,507 / `stock_posting.py` 1,195 / `models/inventory.py` 1,394。
+   → 改 `ocr_engine.py` 前先想清楚要落在哪个类里，别再往里堆。
+2. **引擎白名单 4 处重复** —— `ocr_engine._VALID_ENGINES` 是唯一真源，但 shipping / inbound / loading
+   三个 `ai-recognize` 端点**各自硬编码了一份 5 元组** → **加新引擎要改 4 处**（已知技术债，见「待办」）。
+3. **前端一致性靠「复制」维持** —— `product_row_utils.js`（642 行）**只被装柜页引入**，
+   出货 / 入库各自内联复制了同名函数 → **改公共文件不同步那两页**；
+   `placement_count.js`(744) vs `loading_placement_count.js`(768) 已反超、两套各自演化；
+   页面 JS **全内联在模板里** → 只能靠 jsdom 抽出来测。
+4. **无 CI / 无容器化 / 无版本化发布** —— pytest 全靠手工跑，防回归靠「人工比对 failed 数」；
+   回滚 = 停 5050 → 备份覆盖 `worklog.db` → 清 `-wal`/`-shm` → 重启；**回滚不涉及上传目录**。
+5. **⚠️ 安全：局域网暴露 + 无密码 + `/m/*` 可任意设身份** ——
+   `setup_firewall.bat` 放行 5050 给 Private 网络；登录是「选人即登录」**无密码**；
+   `POST /m/stock-count/identity` 让任何能连到局域网的人写 `session.operator_id` →
+   **账本可被未授权改写，且 `audit_log` 记的是被冒用的人名**。处置方案见「待办」红条。
+6. ~~**移动端 CDN 依赖**~~ —— ✅ **2026-11-26 已断链**：`opencv.js` 已落地 `static/vendor/opencv.js`（9.9 MB，wasm 内嵌单文件），
+   移动端三页改走 `url_for('static', filename='vendor/opencv.js')`。
+   ⚠️ **顺带发现一个真 bug**：原 CDN 用的 `@techstark/opencv-js@4.10.0` **该版本根本不存在** →
+   移动端糊图检测一直是**静默失效**（`typeof cv === 'undefined'` 兜底放行）→ 现已真正生效。
+
+### 39.6 结论与优先级
+
+**一句话**：功能面已是完整的外贸单证 + 仓储履约系统；架构面在「账务纪律」这一维度做到了专业级；
+但**物理结构与工程基础设施还没跟上** —— 当前最大风险不是功能不够，而是
+**它已经复杂到只有作者本人 + 一个 AI 助手能安全改动它**。
+
+| 优先级 | 事项 | 成本 |
+| --- | --- | --- |
+| 🔴 立刻 | 收紧防火墙 / 给 `/m/*` 加口令（堵未授权改账） | 1 分钟 ~ 半天 |
+| 🔴 立刻 | `upload` 每日快照改**硬链接完整快照**（现为增量，单日不可独立恢复） | 半天 |
+| ~~🔴 立刻~~ ✅ | ~~根目录卫生~~ 2026-11-26 已归位 24 项至 `D:\BAK\worklog_cleanup_20261126_1924\`（清单 `ARCHIVED_SHA256.txt`），并补 `.gitignore`；NUL 受设备名限制无法物理移走、由 `/NUL` 规则覆盖；`node_modules/` 是项目零构建的既有目录、未动 | — |
+| 🔴 本轮 | 加 GitHub Actions：跑 pytest + 断言 `failed ≤ 33`，把基线钉成闸门 | 半天 |
+| 🟡 本轮 | 修那 33 条红灯，或标 `xfail` 写清原因 → 红灯归零才有信息量 | 1~2 天 |
+| 🟡 下阶段 | 拆 `ocr_engine.py` → `ocr/engines/*` + `ocr/preprocess/*`，白名单只导出一份 | 1~2 天 |
+| 🟡 下阶段 | `product_row_utils.js` 三页统一引入（或明确放弃共享并写死） | 1 天 |
+| 🟡 下阶段 | 启用 `staff.login_name` / `password_hash`（**列已存在**） | 1~2 天 |
+| 🟢 择机 | 抽出 `static/js/shipping_page.js` 等页面级脚本 → 让内联 JS 体检覆盖到 | 1 天 |
+| 🟢 择机 | `opencv.js` 落到 `static/vendor/`，断掉 CDN | 1 小时 |
+
+### 39.7 本次体检补登记：此前**从未写进 CLAUDE.md** 的功能
+
+- **`/stock-ledger`（📜 库存流水页）** —— `blueprints/stock.py:340` `GET /stock-ledger`（`bp` 页面路由）+
+  `templates/stock-ledger.html`（166 行）+ `tests/test_stock_ledger_page.py`；
+  导航入口在「📦 库存 ▾」下拉（`templates/base.html:283`），库存页每行也有跳转链接（`stock.html:397`）。
+  筛选参数：`warehouse_id` / `biz_type`（`opening` / `inbound` / `adjust` / `outbound` / `loading`）/
+  `date_from` / `date_to`（闭区间，筛的是 `occurred_at` 业务日期）/ `product_id` / `page` / `page_size`。
+  ⚠️ **与 `/api/v1/stock/ledger` 完全相同的查询口径**（复用 `StockLedger.list_ledger/count_ledger`）；
+  服务端渲染、筛选走普通 GET 表单，**不依赖 JS**；红冲行保留在原流水里（`is_reversal=1`）。
+  → ⚠️ **此前「路由结构」「重要文件参考」「目录结构」三处都没写它** —— 已补；
+  **下次新增页面记得三处同改**（这是本次体检发现的唯一「功能已上线但文档完全缺席」的缺口）。
+
+### 39.8 对外的功能介绍：`docs/功能亮点.md`（2026-11-26 新建）
+
+面向人写的「这工具到底能干什么、凭什么可信」，**8 大亮点**：
+① 拍照就能判定（行级图 / 摆放图 / 换算校验三条通路）② **库存逐个 SKU 上线**（无「改开关上线」后门）
+③ 知道 AI 边界在哪（三种诚实降级）④ 流程合规靠系统拦（7 态 + 证据闸门 + 13×6 权限）
+⑤ 脏标签工程化处理（三档预处理 + 四遍 OCR）⑥ 调提示词靠数据（215 条提示词 + 版本聚合）
+⑦ 降低使用门槛（截图进明细 / 免登录移动端 / 拍照预填 / 日终纸单对账）⑧ 主数据严谨（匹配不到就不给）
+
+数据快照 2026-11-26（全部为实测值，非估算）。README 开头有「功能亮点速览」8 行摘要。
+
+### 39.9 本次体检顺手修掉的一个**守门脚本 bug**（比改文档本身更值钱）
+
+`tools/audit_claude_md_section_f.py` 跑出 **16 处缺失**，查下来 **12 处是误报** ——
+断言把 markdown 的**表格排版**（对齐空格 / 竖线）和**正文措辞**（加的前缀）写死了。
+一个一直喊狼的守门脚本等于没有守门脚本。已加 `lit()` 辅助函数改成宽松匹配，
+同时补齐了技术栈段**真正缺的** 4 项（百度语音 / 语音三档 /「五个引擎≠五个包」/「见环境变量表格」）。
+
+→ **现在 26 个落点全部齐全，`exit=0`。** 详见踩坑点 13。
+⚠️ **给后续维护者的提醒**：往这个脚本加断言时，**别写死空格和排版**，
+一律用 `lit('字面量') + 宽松通配`；写完立刻跑一遍看是不是真的 OK。

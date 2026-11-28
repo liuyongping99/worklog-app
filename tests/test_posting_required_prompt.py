@@ -160,3 +160,45 @@ def test_unresolved_skip_keeps_prompt(client, operator):
     assert st['counts']['skipped'] >= 1
     assert st['is_complete'] is False
     assert st['needs_posting'] is True
+
+
+# ── 2026-11-27:顶部「待过账 N 单」计数修复 ────────────────────────
+# 原来这个数字是 {% if %} 包住的静态文字,过账成功后 refreshStockBadges()
+# 只改单组徽章、不重算顶部 → 用户全部过账完仍挂着旧的「1 单」。
+# 现在徽章常驻 DOM 且带稳定 id,由 _spRefreshNeedPostBadge() 就地重算。
+def test_top_badge_has_stable_ids_when_pending(client, operator):
+    """有待过账单时:徽章可见、带稳定 id、计数与 DOM 红行数一致。"""
+    _make_product('顶部计数布', 'REQ-TOP')
+    _make_order(client, '强制过账顶部计数', [('顶部计数布', 'REQ-TOP', '2')])
+    html = client.get('/inbound-records').get_data(as_text=True)
+
+    assert 'id="needPostBadge"' in html
+    assert 'id="needPostCount"' in html
+    tag = re.search(r'<span id="needPostBadge"[^>]*>', html)
+    assert tag and 'display:none' not in tag.group(0)
+    n = int(re.search(r'id="needPostCount">(\d+)<', html).group(1))
+    assert n >= 1
+    assert html.count('date-group post-required') >= n
+
+
+def test_top_badge_hidden_but_present_when_zero():
+    """0 单时只隐藏不删除 —— 否则之后状态回退时 JS 没法把徽章再显示出来。"""
+    from pathlib import Path
+    from app import create_app
+    src = Path(ROOT, 'templates', 'inbound-records.html').read_text(
+        encoding='utf-8').splitlines()
+    set_line = next(l for l in src if '_need_post_n =' in l)
+    badge_line = next(l for l in src if 'id="needPostBadge"' in l)
+    tpl = create_app().jinja_env.from_string(
+        set_line.strip() + '\n' + badge_line.strip())
+
+    zero = tpl.render(groups=[])
+    assert 'style="display:none"' in zero
+    assert 'id="needPostCount">0<' in zero
+
+    one = tpl.render(groups=[
+        {'stock_post': {'needs_posting': True}},
+        {'stock_post': {}},
+    ])
+    assert 'display:none' not in one
+    assert 'id="needPostCount">1<' in one

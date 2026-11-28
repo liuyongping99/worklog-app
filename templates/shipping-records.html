@@ -858,7 +858,7 @@
         <span style="color:#b2bec3;">|</span>
         <span><strong>散码</strong>和<strong>第一批大货</strong>尽量一起出到<strong>田心仓</strong></span>
     </div>
-    <p class="page-meta">📅 当前日期：<strong>{{ today }}</strong> ｜ 当天出货单数：<strong>{{ total_orders }}</strong> ｜ 当日已锁单：<strong>{{ locked_orders }}</strong></p>
+    <p class="page-meta">📅 当前日期：<strong>{{ today }}</strong> ｜ 当天出货单数：<strong>{{ total_orders }}</strong> ｜ 当日已锁单：<strong>{{ locked_orders }}</strong> ｜ 当日已过账：<strong>{{ posted_orders }}</strong></p>
     <form id="createOrderForm" action="/api/v1/shipping-orders" method="post">
         <div class="form-grid">
             <div>
@@ -921,7 +921,7 @@ document.getElementById('voiceInputBtn').addEventListener('click', function () {
     <div style="display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap;">
         <h2 class="card-title" style="margin-bottom:0; border-bottom:none;">📋 出货记录</h2>
         {% set _need_post_n = groups|selectattr('stock_post.needs_posting')|list|length %}
-        {% if _need_post_n %}<span class="stock-badge badge-required" title="从 2026-11-24 起创建、尚未全部过账的单据">⛔ 从今天起待过账 {{ _need_post_n }} 单</span>{% endif %}
+        <span id="needPostBadge" class="stock-badge badge-required" title="从 2026-11-24 起创建、尚未全部过账的单据"{% if not _need_post_n %} style="display:none"{% endif %}>⛔ 从今天起待过账 <span id="needPostCount">{{ _need_post_n }}</span> 单</span>
         <span class="shipping-hint" style="font-size:0.78rem; color:#d97706; font-weight:600; background:#fff7ed; border:1px solid #fed7aa; padding:0.2rem 0.55rem; border-radius:6px; display:inline-flex; align-items:center; gap:0.3rem;">⚠️ 有装车单必须同时扫描装车单和同价单</span>
     </div>
     <div style="display:flex; align-items:center; gap:0.5rem;">

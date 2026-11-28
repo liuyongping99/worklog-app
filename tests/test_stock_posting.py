@@ -130,12 +130,15 @@ def _postings(order_id):
         conn.close()
 
 
-def _skips(order_id):
+def _skips(biz_type, order_id):
+    """某业务、某订单的跳过明细（与生产口径一致，JOIN 批次表隔离）。"""
     conn = _conn()
     try:
         rows = conn.execute(
-            'SELECT * FROM stock_posting_skips WHERE order_pk = ? ORDER BY id ASC',
-            (int(order_id),)).fetchall()
+            'SELECT s.* FROM stock_posting_skips s '
+            'JOIN stock_postings p ON p.id = s.posting_id '
+            'WHERE p.biz_type = ? AND s.order_pk = ? ORDER BY s.id ASC',
+            (biz_type, int(order_id))).fetchall()
         return [dict(r) for r in rows]
     finally:
         conn.close()
@@ -292,7 +295,7 @@ def test_criterion3_partial_post_lists_reasons(client, operator):
         assert s['resolvable'] is True     # 这 4 类修好后都能补过账
 
     # 跳过清单也落库了(待处理)
-    skips = _skips(oid)
+    skips = _skips('inbound', oid)
     assert len(skips) == 4
     assert {s['reason_code'] for s in skips} == codes
     assert all(s['resolved'] == 0 for s in skips)
@@ -366,7 +369,7 @@ def test_criterion5_repost_only_fills_skipped_rows(client, operator):
 
     # 老的那条跳过记录被标成「已解决」,不再留在待处理清单里
     # (第 2 次过账时该行已入账 → 不再新增跳过记录,老的那条标 resolved=1)
-    skips = _skips(oid)
+    skips = _skips('inbound', oid)
     assert len(skips) == 1
     assert skips[0]['resolved'] == 1
     assert sum(1 for s in skips if s['resolved'] == 0) == 0
@@ -524,7 +527,7 @@ def test_criterion8_transaction_rolls_back_all_four_tables(client, operator, mon
     # 四表全回滚
     assert _ledger(oid) == []                 # stock_ledger 无孤儿
     assert _postings(oid) == []               # stock_postings 无批次
-    assert _skips(oid) == []                  # stock_posting_skips 无记录
+    assert _skips('inbound', oid) == []                  # stock_posting_skips 无记录
     assert _stock_qty(pid) == 0.0             # product_stock 缓存没动
 
 

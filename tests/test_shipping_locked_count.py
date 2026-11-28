@@ -69,3 +69,58 @@ class ShippingBlueprintRegisteredTests(unittest.TestCase):
 
     def test_shipping_bp_registered(self):
         self.assertIn('shipping', shipping_bp.name or 'shipping')
+
+
+class ShippingPostedCountTests(unittest.TestCase):
+    """2026-11-27:出货页「当日已过账」—— 与「待过账」红标同源 is_complete。
+
+    口径:业务日期 = today(与「当天出货单数 / 当日已锁单」一致,不随筛选范围变),
+    已过账 = get_stock_status_bulk 的 is_complete(全部明细入账、无未解决 skipped)。
+    """
+
+    def test_page_meta_contains_posted_count(self):
+        """字段位置在「当日已锁单」之后,且后端确实把变量传给模板。"""
+        from pathlib import Path
+        tpl = Path('templates/shipping-records.html').read_text(encoding='utf-8')
+        self.assertIn('当日已过账：<strong>{{ posted_orders }}</strong>', tpl)
+        self.assertLess(tpl.index('当日已锁单'), tpl.index('当日已过账'),
+                        '「已过账」必须排在「已锁单」后面')
+        bp = Path('blueprints/shipping.py').read_text(encoding='utf-8')
+        self.assertIn('posted_orders=posted_orders', bp)
+        self.assertIn("if _stock_status_map.get(oid, {}).get('is_complete')", bp,
+                      '必须复用批量状态的 is_complete,不另写 SQL 判定')
+
+    def test_rendered_count_matches_is_complete(self):
+        """带登录态真实渲染:显示的数字与独立复算的 is_complete 数量一致。"""
+        import re
+        from datetime import date
+        from app import create_app
+        from models._db import get_db
+        from blueprints.stock_posting import get_stock_status_bulk, SPEC_OUTBOUND
+
+        app = create_app()
+        client = app.test_client()
+        conn = get_db()
+        try:
+            sid = conn.execute(
+                'SELECT id FROM staff WHERE is_active=1 ORDER BY id LIMIT 1').fetchone()[0]
+        finally:
+            conn.close()
+        with client.session_transaction() as sess:
+            sess['operator_id'] = sid
+            sess['operator_name'] = '测试'
+
+        html = client.get('/shipping-records').get_data(as_text=True)
+        m = re.search(r'当日已过账：<strong>(\d+)</strong>', html)
+        self.assertIsNotNone(m, '页面必须渲染出数字型的「当日已过账」')
+
+        today = date.today().isoformat()
+        conn = get_db()
+        try:
+            ids = [r[0] for r in conn.execute(
+                'SELECT id FROM shipping_orders WHERE date = ?', (today,))]
+        finally:
+            conn.close()
+        expected = sum(1 for s in get_stock_status_bulk(
+            ids, spec=SPEC_OUTBOUND).values() if s['is_complete'])
+        self.assertEqual(int(m.group(1)), expected)

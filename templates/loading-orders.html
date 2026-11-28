@@ -472,7 +472,7 @@
     <div style="display:flex; align-items:center; justify-content:space-between; padding:0.4rem 1rem; background:#f8f9fa; border-bottom:1px solid #dfe6e9; margin-bottom:0.5rem;" data-page-node-id="sGFwXdXtcwywHotIbYnfQR">
         <span style="font-size:1.5rem; font-weight:600; color:#00b894;" data-page-node-id="4lXr7kkKAwsHnY6RmBr9HE">📋 装柜明细</span>
         {% set _need_post_n = groups|selectattr('stock_post.needs_posting')|list|length %}
-        {% if _need_post_n %}<span class="stock-badge badge-required" title="从 2026-11-24 起创建、尚未全部过账的单据">⛔ 从今天起待过账 {{ _need_post_n }} 单</span>{% endif %}
+        <span id="needPostBadge" class="stock-badge badge-required" title="从 2026-11-24 起创建、尚未全部过账的单据"{% if not _need_post_n %} style="display:none"{% endif %}>⛔ 从今天起待过账 <span id="needPostCount">{{ _need_post_n }}</span> 单</span>
         <div style="display:flex; align-items:center; gap:0.5rem;" data-page-node-id="GwBYQHJQm88Fv4o3faVvuI">
             <input type="text" id="searchInput" placeholder="🔍 搜索客户/商品" style="padding:0.3rem 0.6rem; border:1px solid #dfe6e9; border-radius:6px; font-size:0.82rem; width:150px;" data-page-node-id="jXw4iES3PxdAnvEowl5aMM">
             <span style="font-size:0.8rem; color:#636e72;" data-page-node-id="F44H8cVD8gYPIz5EzwCWvo">{{ start_date }} ~ {{ end_date }}</span>

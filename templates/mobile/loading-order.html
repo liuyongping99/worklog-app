@@ -2,7 +2,7 @@
 {% block title %}{{ order['customer'] }} 第{{ order['order_num'] }}单{% endblock %}
 {% block head %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile.css') }}">
-  <script src="https://cdn.jsdelivr.net/npm/@techstark/opencv-js@4.10.0/dist/opencv.js" async></script>
+  <script src="{{ url_for('static', filename='vendor/opencv.js') }}" async></script> {# 本地内置 @techstark/opencv-js 4.10.0-release.1（wasm 已内嵌，单文件）；原 CDN 版本 4.10.0 不存在 #}
 {% endblock %}
 {% block navbar %}{% endblock %}
 {% block content %}

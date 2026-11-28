@@ -48,7 +48,9 @@ from flask import (Blueprint, Response, abort, current_app, jsonify,
 
 from models import ProductStock, StockLedger, Warehouse
 from models.audit import AuditLog
-from models.products import Product, ProductCategory
+from models.products import Product, ProductCategory, ProductUnit
+
+from blueprints._helpers import get_ypp, pieces_equivalent
 
 from blueprints.stock_posting import (PostingError, get_stock_status,
                                        post_inbound_order, post_message,
@@ -273,9 +275,16 @@ def _fetch_stock_rows(params, limit=None, offset=None):
         product_ids=params.get('product_ids'),
     )
     totals = StockLedger.sum_by_warehouse(wid)
+    # YPP 一次预加载，避免逐行查 product_units（N+1）
+    units_cache = (ProductUnit.get_all() or []) if rows else []
     for r in rows:
         r['internal_total'] = totals.get(int(r['product_id']), 0.0)
         r['is_tracking_label'] = '已启用' if r.get('is_tracking') else '未启用'
+        # 「换算支数」列：只认 product_units 的码基配置，不按 base_unit 分流
+        ypp = get_ypp(r.get('product_name'), r.get('specification') or '',
+                      units_cache=units_cache)
+        r['ypp'] = ypp
+        r['pieces_hint'] = pieces_equivalent(r.get('display_quantity'), ypp)
     return rows
 
 

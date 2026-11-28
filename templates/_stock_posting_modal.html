@@ -565,6 +565,26 @@ function _resetStockPostModal() {
 // ⚠️ 为什么:跳过行明细表(品名/规格/数量/单位/原因)只有过账之后才知道
 //    (跳过是过账动作的结果,事前无法预判哪行匹配不上 product)。
 //    直接弹个 toast 就关窗,用户还得再点一次过账才能看到「哪行没入账、为什么」。
+/* A4:业务日期(occurred_at)取订单头 date,不是过账那一刻的系统时间。
+   ⚠️ 「不是今天」只在确实不是今天时才说 —— 今天开的单若把这句写死,
+      会显示「（2026-11-26），不是今天」这种自相矛盾的话。 */
+function _spTodayStr() {
+    var t = new Date();
+    var p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return t.getFullYear() + '-' + p(t.getMonth() + 1) + '-' + p(t.getDate());
+}
+function _spBizDateHint(occurred) {
+    var raw = String(occurred || '');
+    var day = raw ? raw.slice(0, 10) : '-';
+    var today = _spTodayStr();
+    if (day === today) {
+        return '业务日期取单据日期（' + escHtml(day) + '，恰为今天）；'
+             + '来源是单据上的日期，不是过账操作时间。';
+    }
+    return '业务日期取单据日期（' + escHtml(day) + '），不是今天（'
+         + escHtml(today) + '）—— 补录旧单会归到业务发生日。';
+}
+
 function _renderStockPostResult(d) {
     var skipRows = d.skipped || [];
     var nt = d.not_tracking || [];
@@ -579,8 +599,7 @@ function _renderStockPostResult(d) {
         html += '<div class="sp-block sp-block-done" style="border-color:#00b894;background:#e6faf4;">'
               + '<div class="sp-block-title" style="color:#0b8457;">✅ '
               + escHtml(d.message || (STOCK_BIZ.verb + '完成')) + '</div>'
-              + '<div class="sp-hint">业务日期取单据日期（'
-              + escHtml(d.occurred_at || '-') + '），不是今天。</div></div>';
+              + '<div class="sp-hint">' + _spBizDateHint(d.occurred_at) + '</div></div>';
     }
 
     if (skipRows.length) {
@@ -709,6 +728,20 @@ function confirmStockReverse() {
         });
 }
 
+// ── 顶部「待过账 N 单」计数同步(2026-11-27)──────────────────────
+// 这个数字是服务端渲染时算一次的静态文字。过账/冲销成功后若不重算,
+// 页面会一直挂着打开那一刻的旧数字 —— 用户明明全部过账了还显示「1 单」。
+// 数据源取当前 DOM 的 .date-group.post-required(与服务端 sp.needs_posting 同源),
+// 三页结构一致;没引入顶部徽章的页面(如移动端)直接跳过,不报错。
+function _spRefreshNeedPostBadge() {
+    var badge = document.getElementById('needPostBadge');
+    if (!badge) return;
+    var n = document.querySelectorAll('.date-group.post-required').length;
+    var cnt = document.getElementById('needPostCount');
+    if (cnt) cnt.textContent = String(n);
+    badge.style.display = n > 0 ? '' : 'none';
+}
+
 // ── 刷新订单头徽章 / 按钮状态 ────────────────────────────────────
 function refreshStockBadges(orderId) {
     fetch(_spApi(orderId, 'stock-status'))
@@ -736,6 +769,9 @@ function refreshStockBadges(orderId) {
             var rb = dg.querySelector('.stock-reverse-btn');
             if (rb) rb.style.display = d.can_reverse ? 'inline-block' : 'none';
         })
+        // 2026-11-27:单组徽章改完后重算顶部计数。独立 .then 保证即使上面
+        // `if (!dg) return` 提前返回(或 d.success=false),这一步也照样执行。
+        .then(function() { _spRefreshNeedPostBadge(); })
         .catch(function() { /* 徽章刷新失败不打扰用户,页面其它部分照常用 */ });
 }
 </script>

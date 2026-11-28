@@ -425,6 +425,15 @@ def shipping_records():
 
     total_orders = ShippingOrder.count_by_date(today)
     locked_orders = ShippingOrder.count_locked_by_date(today)  # 2026-09-17 新增
+    # 2026-11-27:当日已过账单数。日期口径与上面两个数字一致(业务日期 today,
+    # 不看 created_at、不随页面筛选范围变);「已过账」取 stock_posting 的
+    # is_complete(全部明细入账且无未解决 skipped),与「待过账」红标同源。
+    _today_conn = get_db()
+    try:
+        _today_ids = [int(r[0]) for r in _today_conn.execute(
+            'SELECT id FROM shipping_orders WHERE date = ?', (today,)).fetchall()]
+    finally:
+        _today_conn.close()
 
     # 2026-09-29: 顶部趋势图数据 —— 最近 7 天(按日) + 最近 6 个月(按月)
     _today_d = date_cls.today()
@@ -538,11 +547,16 @@ def shipping_records():
     # 2026-11-21 阶段 9:批量查本页所有出货单的扣减状态(订单头徽章用)。
     # ⚠️ 用批量版而不是前端逐单 GET /stock-status —— 一个日期区间可能几十张单,
     #    逐单请求会打出同样多个请求 + N 次建连。
+    # 2026-11-27:把「当日」的单也并进同一次批量查询 —— 头部「当日已过账」
+    #    直接读这份 is_complete,不另写 SQL、不多打一次请求。
     from blueprints.stock_posting import get_stock_status_bulk, SPEC_OUTBOUND
-    _stock_status_map = get_stock_status_bulk(
-        [g['id'] for g in groups], spec=SPEC_OUTBOUND)
+    _status_ids = sorted({int(g['id']) for g in groups} | set(_today_ids))
+    _stock_status_map = get_stock_status_bulk(_status_ids, spec=SPEC_OUTBOUND)
     for g in groups:
         g['stock_post'] = _stock_status_map.get(g['id'], {})
+    posted_orders = sum(
+        1 for oid in _today_ids
+        if _stock_status_map.get(oid, {}).get('is_complete'))
 
     return render_template(
         'shipping-records.html',
@@ -556,6 +570,7 @@ def shipping_records():
         today=today,
         total_orders=total_orders,
         locked_orders=locked_orders,  # 2026-09-17 新增:当日已锁单总数
+        posted_orders=posted_orders,  # 2026-11-27 新增:当日已过账单数
         start_date=start_date,
         end_date=end_date,
         trend_daily=trend_daily,  # 2026-09-29: 最近 7 天每日出货单数

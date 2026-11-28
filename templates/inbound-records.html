@@ -838,7 +838,7 @@
         <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:1rem;">
             <h2 class="card-title" style="margin-bottom:0; border-bottom:none;">📋 入库记录</h2>
             {% set _need_post_n = groups|selectattr('stock_post.needs_posting')|list|length %}
-            {% if _need_post_n %}<span class="stock-badge badge-required" title="从 2026-11-24 起创建、尚未全部过账的单据">⛔ 从今天起待过账 {{ _need_post_n }} 单</span>{% endif %}
+            <span id="needPostBadge" class="stock-badge badge-required" title="从 2026-11-24 起创建、尚未全部过账的单据"{% if not _need_post_n %} style="display:none"{% endif %}>⛔ 从今天起待过账 <span id="needPostCount">{{ _need_post_n }}</span> 单</span>
             <div style="display:flex; align-items:center; gap:0.5rem;">
             <input type="text" id="searchInput" placeholder="🔍 搜索供应商/商品" style="padding:0.3rem 0.6rem; border:1px solid #dfe6e9; border-radius:6px; font-size:0.82rem; width:160px;">
             <button type="button" id="dateRangeBtn" style="padding:0.35rem 0.8rem; background:#e8f5e9; color:#00b894; border:1px solid #b2dfdb; border-radius:6px; font-size:0.82rem; cursor:pointer; font-weight:600; display:flex; align-items:center; gap:0.3rem;">⚙️ <span id="dateRangeLabel">{{ start_date }} ~ {{ end_date }}</span></button>
@@ -1570,8 +1570,8 @@ function onImageUploaded(data, orderPk) {
 
 // 删除图片（兼容订单级图片在 order-images-area 中）
 function deleteImage(imageId, orderPk) {
-    if (!confirm('确定删除这张图片吗？')) return;
-
+    // ⚠️ 页内二次确认(替代原生 confirm)——原生弹框会阻塞渲染线程
+    confirmDialog('确定删除这张图片吗？删除后不可恢复。', function () {
     fetch('/api/v1/inbound-orders/images/' + imageId, {
         method: 'DELETE'
     })
@@ -1601,13 +1601,14 @@ function deleteImage(imageId, orderPk) {
                 }, 400);
             }
         } else {
-            alert('删除失败: ' + (data.error || '未知错误'));
+            pageToast('删除失败: ' + (data.error || '未知错误'), 'error');
         }
     })
     .catch(function(err) {
         console.error('deleteImage error:', err);
-        alert('删除失败: ' + err.message);
+        pageToast('删除失败: ' + err.message, 'error');
     });
+    }, { danger: true });
 }
 
 // 图片列数切换已由 _record_image_script.html 中的 setImgCols 处理
@@ -1645,8 +1646,8 @@ function saveNote() {
     var noteText = document.getElementById('noteTextarea').value.trim();
     var customerText = document.getElementById('noteCustomerInput').value.trim();
     var dateText = document.getElementById('noteDateInput').value.trim();
-    if (!customerText) { alert('供应商不能为空'); return; }
-    if (!dateText) { alert('入库日期不能为空'); return; }
+    if (!customerText) { pageToast('供应商不能为空', 'warn'); return; }
+    if (!dateText) { pageToast('入库日期不能为空', 'warn'); return; }
 
     var payload = {order_note: noteText, supplier: customerText, date: dateText};
 
@@ -1671,10 +1672,10 @@ function saveNote() {
             }
             closeNoteModal();
         } else {
-            alert('保存失败：' + (data.error || '未知错误'));
+            pageToast('保存失败：' + (data.error || '未知错误'), 'error');
         }
     })
-    .catch(function(err) { alert('请求失败：' + err); });
+    .catch(function(err) { pageToast('请求失败：' + err, 'error'); });
 }
 
 // 局部更新入库日期（订单头部 .group-date）
@@ -1798,7 +1799,7 @@ setTimeout(() => {
                         var prev = tr.previousElementSibling;
                         if (prev) tr.parentNode.insertBefore(tr, prev);
                     } else {
-                        alert(data.error || '操作失败');
+                        pageToast(data.error || '操作失败', 'error');
                     }
                 });
         });
@@ -1818,7 +1819,7 @@ setTimeout(() => {
                         var nxt = tr.nextElementSibling;
                         if (nxt) tr.parentNode.insertBefore(nxt, tr);
                     } else {
-                        alert(data.error || '操作失败');
+                        pageToast(data.error || '操作失败', 'error');
                     }
                 });
         });
@@ -1889,19 +1890,19 @@ setTimeout(() => {
                     } else {
                         if (result.error_code === 'WEIGHT_UNIT_INVALID') {
                             var au = (result.allowed_units || []).join(' / ');
-                            alert('⚖ 单位越界:' + (result.error || '')
+                            pageToast('单位越界:' + (result.error || '')
                                 + '\n\n仅允许单位:' + au
-                                + '\n\n该商品绑定了重量类别,如需修改请到\n/manage/weight-categories');
+                                + '\n\n该商品绑定了重量类别,如需修改请到\n/manage/weight-categories', 'error');
                             var _wcTr = btn.closest('tr');
                             if (_wcTr) { _wcTr.setAttribute('data-wc-invalid', '1'); _wcTr.style.backgroundColor = '#fef2f2'; }
                         } else {
-                            alert('保存失败：' + (result.error || ''));
+                            pageToast('保存失败：' + (result.error || ''), 'error');
                         }
                     }
                 }).catch(function(err) {
                     hideBtnLoading(btn);
                     console.error('保存编辑错误:', err);
-                    alert('请求失败：' + err.message);
+                    pageToast('请求失败：' + err.message, 'error');
                 });
                 return;
             }
@@ -1974,7 +1975,7 @@ setTimeout(() => {
                 return r.json();
             })
             .then(function(data) {
-                if (!data.success) { alert('操作失败'); return; }
+                if (!data.success) { pageToast('操作失败', 'error'); return; }
                 var dg = document.querySelector('.date-group[data-order-id="' + orderId + '"]');
                 if (dg) {
                     dg.setAttribute('data-locked', data.is_locked ? '1' : '0');
@@ -2014,7 +2015,7 @@ setTimeout(() => {
                 if (typeof refreshStockBadges === 'function') refreshStockBadges(orderId);
             })
             .catch(function(err) {
-                alert('操作失败：' + err.message);
+                pageToast('操作失败：' + err.message, 'error');
             });
     }
 
@@ -2033,16 +2034,17 @@ setTimeout(() => {
             if (result.success) {
                 location.reload();
             } else {
-                alert('创建失败: ' + (result.error || '未知错误'));
+                pageToast('创建失败: ' + (result.error || '未知错误'), 'error');
             }
         } catch (err) {
-            alert('请求失败: ' + err.message);
+            pageToast('请求失败: ' + err.message, 'error');
         }
     });
 
     // ── 删除入库订单 ──
     function deleteInboundOrder(orderId) {
-        if (!confirm('确定要删除这个入库单及所有明细吗？')) return;
+        // ⚠️ 页内二次确认(替代原生 confirm)——原生弹框会阻塞渲染线程
+        confirmDialog('确定要删除这个入库单及所有明细吗？\n删除后不可恢复。', function () {
         showLoading('删除中...');
         fetch('/api/v1/inbound-orders/' + orderId, {method: 'DELETE'})
             .then(function(r) { return r.json(); })
@@ -2052,18 +2054,20 @@ setTimeout(() => {
                     var section = document.querySelector('.date-group[data-order-id="' + orderId + '"]');
                     if (section) section.remove();
                 } else {
-                    alert('删除失败: ' + (data.error || '未知错误'));
+                    pageToast('删除失败: ' + (data.error || '未知错误'), 'error');
                 }
             })
             .catch(function(err) {
                 hideLoading();
-                alert('请求失败: ' + err.message);
+                pageToast('请求失败: ' + err.message, 'error');
             });
+    }, { danger: true });
     }
 
     // ── 删除明细 ──
     function deleteInboundRecord(recordId, btn) {
-        if (!confirm('确定要删除这个明细吗？')) return;
+        // ⚠️ 页内二次确认(替代原生 confirm)——原生弹框会阻塞渲染线程
+        confirmDialog('确定要删除这个明细吗？删除后不可恢复。', function () {
         showBtnLoading(btn, '删除中...');
         fetch('/api/v1/inbound-orders/records/' + recordId, {method: 'DELETE'})
             .then(function(r) { return r.json(); })
@@ -2080,13 +2084,14 @@ setTimeout(() => {
                     }
                     if (dateGroup) recalcInboundSummary(dateGroup);
                 } else {
-                    alert('删除失败: ' + (data.error || '未知错误'));
+                    pageToast('删除失败: ' + (data.error || '未知错误'), 'error');
                 }
             })
             .catch(function(err) {
                 hideBtnLoading(btn);
-                alert('请求失败: ' + err.message);
+                pageToast('请求失败: ' + err.message, 'error');
             });
+        }, { danger: true });
     }
 
     // ── 添加明细 (拦截所有 .add-item-form) ──
@@ -2118,10 +2123,10 @@ setTimeout(() => {
                     newTr.style.backgroundColor = '#d4f5e9';
                     setTimeout(function() { newTr.style.backgroundColor = ''; }, 1500);
                 } else {
-                    alert('添加失败: ' + (result.error || '未知错误'));
+                    pageToast('添加失败: ' + (result.error || '未知错误'), 'error');
                 }
             } catch (err) {
-                alert('请求失败: ' + err.message);
+                pageToast('请求失败: ' + err.message, 'error');
             }
         });
     });
@@ -2223,7 +2228,7 @@ setTimeout(() => {
                 if (data.success) {
                     var prev = tr.previousElementSibling;
                     if (prev) tr.parentNode.insertBefore(tr, prev);
-                } else { alert(data.error || '操作失败'); }
+                } else { pageToast(data.error || '操作失败', 'error'); }
             });
         });
         // 下移
@@ -2239,7 +2244,7 @@ setTimeout(() => {
                 if (data.success) {
                     var nxt = tr.nextElementSibling;
                     if (nxt) tr.parentNode.insertBefore(nxt, tr);
-                } else { alert(data.error || '操作失败'); }
+                } else { pageToast(data.error || '操作失败', 'error'); }
             });
         });
         // 编辑
@@ -2304,11 +2309,11 @@ setTimeout(() => {
                     } else {
                             if (result.error_code === 'WEIGHT_UNIT_INVALID') {
                                 var au = (result.allowed_units || []).join(' / ');
-                                alert('⚖ 单位越界:' + (result.error || '')
+                                pageToast('单位越界:' + (result.error || '')
                                     + '\n\n仅允许单位:' + au
-                                    + '\n\n该商品绑定了重量类别,如需修改请到\n/manage/weight-categories');
+                                    + '\n\n该商品绑定了重量类别,如需修改请到\n/manage/weight-categories', 'error');
                             } else {
-                                alert('保存失败：' + (result.error || ''));
+                                pageToast('保存失败：' + (result.error || ''), 'error');
                             }
                         }
                 });
@@ -2400,13 +2405,16 @@ setTimeout(() => {
             btn.addEventListener('click', function() {
                 var imageId = this.getAttribute('data-image-id');
                 if (!imageId) return;
-                if (!confirm('确定删除这张AI识别图片吗？')) return;
+                // ⚠️ 存住按钮:换成 confirmDialog 回调后,回调里的 this 不再是按钮
+                var btnEl = this;
+                // ⚠️ 页内二次确认(替代原生 confirm)——原生弹框会阻塞渲染线程
+                confirmDialog('确定删除这张AI识别图片吗？删除后不可恢复。', function () {
                 fetch('/api/v1/inbound-orders/images/' + imageId, { method: 'DELETE' })
                 .then(function(r) { return r.json(); })
                 .then(function(data) {
                     if (data.success) {
-                        var wrap = this.closest('.ai-img-wrap');
-                        var area = this.closest('.ai-images-area');
+                        var wrap = btnEl.closest('.ai-img-wrap');
+                        var area = btnEl.closest('.ai-images-area');
                         if (wrap) wrap.remove();
                         if (area) {
                             var remaining = area.querySelectorAll('.ai-img-wrap').length;
@@ -2414,8 +2422,9 @@ setTimeout(() => {
                             if (h4) h4.textContent = '🤖 AI 识别图片 (' + remaining + '张)';
                             if (remaining === 0) area.remove();
                         }
-                    } else { alert('删除失败: ' + (data.error || '未知错误')); }
-                }.bind(this)).catch(function(err) { alert('请求失败: ' + err.message); });
+                    } else { pageToast('删除失败: ' + (data.error || '未知错误'), 'error'); }
+                }).catch(function(err) { pageToast('请求失败: ' + err.message, 'error'); });
+                }, { danger: true });
             });
         });
     }
@@ -2423,7 +2432,7 @@ setTimeout(() => {
     // ── 覆盖共享 _smart_add_modal.html 的 submitAiResults ──
     // 原因：共享模板发送 {items} 但入库 API 需要 {records}；行格式也需匹配入库页面
     window.submitAiResults = function() {
-        if (_smartFillOrderPk === null) { alert('缺少订单信息'); return; }
+        if (_smartFillOrderPk === null) { pageToast('缺少订单信息', 'warn'); return; }
         var rows = document.querySelectorAll('#aiResultBody tr'), items = [], i, row, pn, sp, qt, un, rm;
         for (i = 0; i < rows.length; i++) {
             row = rows[i];
@@ -2434,7 +2443,7 @@ setTimeout(() => {
             rm = row.querySelector('[data-field="remark"]').value.trim();
             if (pn && qt) items.push({product_name:pn, specification:sp, quantity:qt, unit:un, remark:rm});
         }
-        if (items.length === 0) { alert('没有有效的数据可添加'); return; }
+        if (items.length === 0) { pageToast('没有有效的数据可添加', 'warn'); return; }
 
         var doBatchAdd = function(imgData) {
             if (typeof showLoading === 'function') showLoading('批量添加中...');
@@ -2458,8 +2467,8 @@ setTimeout(() => {
                             if (typeof notifyImportValidation === 'function') notifyImportValidation(data.validation);
                         }
                     }
-                } else { alert('添加失败：' + (data.error || '未知错误')); }
-            }).catch(function(err){ alert('请求失败：'+err); });
+                } else { pageToast('添加失败：' + (data.error || '未知错误'), 'error'); }
+            }).catch(function(err){ pageToast('请求失败：'+err, 'error'); });
         };
 
         if (_smartAiImageFile) {

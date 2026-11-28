@@ -176,3 +176,22 @@ setup_firewall.bat
 sql/_*.sql
 sql/*0609.sql
 sql/说明.txt
+
+# ===== 一次性运行产物 / 归档后防复发（2026-11-26 归位 D:\BAK\worklog_cleanup_20261126_1924） =====
+# 审计 / 校验脚本的运行输出目录（含 baseline JSON、pytest 日志、临时 HTML 报告）。
+# 脚本本体 tools/_*.py 是凭证仍入库；只有产物不进仓。
+output/
+# 诊断截图目录（tools/_diag_inbound_green / _diag_inbound_post 等），由浏览器复跑可重建
+tools/_diag_*/
+# 对话框确认复现页 / 回归截图，属一次性调试证据
+tools/_dialog_confirm_*.html
+docs/superpowers/regression/dialog_confirm_*.png
+
+# ===== 2026-11-28 归档后防复发（归位 D:\BAK\worklog_cleanup_20261128_1021） =====
+# 根目录一次性调试脚本、台账编号裁图、批量维护脚本的备份路径输出。
+# ⚠️ 勿写成 tools/*_backup_path.txt —— 该模式下另有 19 个**已跟踪**的路径记录文件，
+#    一刀切会把它们误归档（2026-11-28 归档时踩过，已从备份全部移回）。
+/_tmp_*
+tools/_crops_qb_*.png
+tools/_qb_backup_path.txt
+tools/_zzb_backup_path.txt

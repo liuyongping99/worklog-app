@@ -404,7 +404,10 @@ def post_order(spec, order_id, operator_id=None, operator_name=''):
         # 本次过账要重新评估所有行 → 上一批的未解决跳过记录先标「已解决」,
         # 仍然失败的行会重新插一条新的未解决记录(避免同一行出现两条待办)。
         record_ids = [int(r['id']) for r in records]
-        StockPostingSkip.mark_resolved_by_record(order_id, record_ids, conn=conn)
+        # ⚠️ 2026-11-28:必须带 biz_type —— 三类订单 id 会撞,
+        #    只按 order_pk 回写会把同 id 的其它业务待办误销。
+        StockPostingSkip.mark_resolved_by_record(
+            spec.biz_type, order_id, record_ids, conn=conn)
 
         posting_id = StockPosting.create(
             spec.biz_type, order_id, wid,
@@ -882,9 +885,16 @@ def get_stock_status(order_id, spec=None):
         postings = [dict(r) for r in conn.execute(
             'SELECT * FROM stock_postings WHERE biz_type = ? AND order_pk = ? ORDER BY id ASC',
             (spec.biz_type, order_id)).fetchall()]
+        # ⚠️ 2026-11-28:三类订单表 id 各自独立自增(出货单 #58 与装柜单 #58
+        #    是两张完全不同的单),而 skips 表没有 biz_type —— 只按 order_pk 查
+        #    会把别的业务的跳过行算到本单头上,还会被补过账误销(实测串单)。
+        #    批次表已有 biz_type,且 posting_id 是 NOT NULL + FK → JOIN 过来
+        #    是业务类型的唯一真相,不必给 skips 加冗余列、不必做 DDL 迁移。
         skips = [dict(r) for r in conn.execute(
-            'SELECT * FROM stock_posting_skips WHERE order_pk = ? ORDER BY id ASC',
-            (order_id,)).fetchall()]
+            'SELECT s.* FROM stock_posting_skips s '
+            'JOIN stock_postings p ON p.id = s.posting_id '
+            'WHERE p.biz_type = ? AND s.order_pk = ? ORDER BY s.id ASC',
+            (spec.biz_type, order_id)).fetchall()]
 
         posted_keys = {}
         posted_rows = []
@@ -1149,10 +1159,16 @@ def get_stock_status_bulk(order_ids, spec=None):
                 [spec.biz_type] + ids).fetchall():
             rev_keys[int(r['order_pk'])].add(r['uniq_key'])
 
+        # ⚠️ 2026-11-28:与 get_stock_status 同口径 —— skips 无 biz_type,
+        #    必须 JOIN 批次表按业务隔离,否则同 id 的入库/出货/装柜单
+        #    会互相「借」跳过行 → 徽章与「当日已过账」统计虚高。
         skip_recs = {oid: set() for oid in ids}
         for r in conn.execute(
-                f'SELECT order_pk, record_id FROM stock_posting_skips '
-                f'WHERE resolved = 0 AND order_pk IN ({marks})', ids).fetchall():
+                f'SELECT s.order_pk, s.record_id FROM stock_posting_skips s '
+                f'JOIN stock_postings p ON p.id = s.posting_id '
+                f'WHERE p.biz_type = ? AND s.resolved = 0 '
+                f'AND s.order_pk IN ({marks})',
+                [spec.biz_type] + ids).fetchall():
             skip_recs[int(r['order_pk'])].add(int(r['record_id']))
 
         batch_status = {oid: [] for oid in ids}

@@ -53,18 +53,55 @@ class InboundPlacementImageSeparationTests(unittest.TestCase):
         conn.close()
         return row is not None
 
+    def _placement_window(self):
+        """取一张 placement 图所属入库单的日期，作为请求窗口。
+
+        ⚠️ 2026-11-28 修正（两处）：
+        ① 原来这里写的是 `?focus_date=2026-09-15`，
+           但**入库页根本不认 focus_date**（`blueprints/inbound.py:inbound_records()`
+           只看 `start_date` / `end_date`，没给就默认「今天-2 ~ 今天」）。
+           → 请求其实落在「最近 3 天」窗口上，跟 2026-09-15 的数据毫无关系。
+           → 哪天最近 3 天恰好没有带图的入库单，`.order-images-area` 段就不存在，
+              正则匹配不上，测试**假红**（2026-11-28 日历翻页当天就翻出来 3 条）。
+        ② 原来查库用**相对路径** `'worklog.db'` → 命中的是**生产库**，
+           而页面是用 `worklog_test.db` 渲染的 —— **查的是一个库、渲染的是另一个库**，
+           全量跑时两个库的数据已经漂移开了，断言必然对不上。
+           → 现在统一用**应用真正在用的那个库**（`models._db.DB_PATH`）。
+
+        查不到带 placement 图的单子就 skip（跟原 `_has_placement_order()` 的口径一致）。
+        """
+        from models import _db
+        conn = sqlite3.connect(_db.DB_PATH)
+        cur = conn.cursor()
+        cur.execute("""
+            SELECT o.date FROM inbound_images i
+            JOIN inbound_orders o ON o.id = i.order_pk
+            WHERE i.source='placement' AND o.date IS NOT NULL
+            ORDER BY o.date DESC LIMIT 1
+        """)
+        row = cur.fetchone()
+        conn.close()
+        if not row:
+            return None
+        return row[0]
+
+    def _get_inbound_page(self, day):
+        """按**真实生效**的日期窗口取入库页 HTML。"""
+        resp = self.client.get('/inbound-records?start_date=%s&end_date=%s' % (day, day))
+        self.assertEqual(resp.status_code, 200)
+        return resp.get_data(as_text=True)
+
     def test_main_image_area_excludes_placement(self):
         """核心:模板主图区(.order-images-area)不应含 inb_placement_ 图。
 
         修前:模板 line 724 selectattr('ne', 'ai') 漏过滤,placement 图混到主图区
         修后:后端排除 placement,主图区无 inb_placement_ 路径
         """
-        if not self._has_placement_order():
-            self.skipTest('worklog.db 无 placement 图,跳过')
+        day = self._placement_window()
+        if not day:
+            self.skipTest('worklog.db 无带 placement 图的入库单,跳过')
 
-        resp = self.client.get('/inbound-records?focus_date=2026-09-15')
-        self.assertEqual(resp.status_code, 200)
-        html = resp.get_data(as_text=True)
+        html = self._get_inbound_page(day)
 
         # 截取 .order-images-area 段到 .placement-area 段之间的内容
         match = re.search(
@@ -81,12 +118,11 @@ class InboundPlacementImageSeparationTests(unittest.TestCase):
 
     def test_placement_area_keeps_placement_images(self):
         """.placement-area 段仍正确显示 placement 图(数据未丢)。"""
-        if not self._has_placement_order():
-            self.skipTest('worklog.db 无 placement 图,跳过')
+        day = self._placement_window()
+        if not day:
+            self.skipTest('worklog.db 无带 placement 图的入库单,跳过')
 
-        resp = self.client.get('/inbound-records?focus_date=2026-09-15')
-        self.assertEqual(resp.status_code, 200)
-        html = resp.get_data(as_text=True)
+        html = self._get_inbound_page(day)
 
         # 遍历所有 .placement-area 段,只要任意一段含 inb_placement_ 图就算通过
         all_placement_segments = re.findall(
@@ -100,30 +136,11 @@ class InboundPlacementImageSeparationTests(unittest.TestCase):
 
     def test_normal_image_sources_kept_in_main_area(self):
         """主图区仍展示普通图(upload/ai/copy_paper_label)。"""
-        # 找今日有普通图的订单
-        conn = sqlite3.connect('worklog.db')
-        cur = conn.cursor()
-        cur.execute("""
-            SELECT 1 FROM inbound_images
-            WHERE source IN ('upload', 'ai', 'copy_paper_label')
-            AND date(order_pk, 'unixepoch') IS NULL  -- placeholder
-            LIMIT 1
-        """)
-        # 改用更简单:只要今天有图就行
-        cur.execute("""
-            SELECT 1 FROM inbound_orders o
-            JOIN inbound_images i ON i.order_pk = o.id
-            WHERE i.source IN ('upload', 'ai', 'copy_paper_label')
-            AND o.date = '2026-09-15' LIMIT 1
-        """)
-        row = cur.fetchone()
-        conn.close()
-        if not row:
-            self.skipTest('今日 (2026-09-15) 无普通图入库订单,跳过')
+        day = self._placement_window()
+        if not day:
+            self.skipTest('worklog.db 无带 placement 图的入库单,跳过')
 
-        resp = self.client.get('/inbound-records?focus_date=2026-09-15')
-        self.assertEqual(resp.status_code, 200)
-        html = resp.get_data(as_text=True)
+        html = self._get_inbound_page(day)
 
         match = re.search(
             r'class="order-images-area[^"]*"[^>]*>(.*?)class="placement-area',

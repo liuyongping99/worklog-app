@@ -950,24 +950,39 @@ class StockPostingSkip:
         return [dict(r) for r in rows]
 
     @staticmethod
-    def list_by_order(order_pk, resolved=None, conn=None):
-        """某订单的跳过明细(跨批次)。补过账时按 record_id 标 resolved。"""
+    def list_by_order(biz_type, order_pk, resolved=None, conn=None):
+        """某业务、某订单的跳过明细(跨批次)。补过账时按 record_id 标 resolved。
+
+        ⚠️ 2026-11-28:biz_type 必传。三类订单表 id 各自独立自增,
+           只按 order_pk 查会把同 id 的其它业务跳过行一起捞出来。
+        """
+        if not biz_type:
+            raise ValueError('list_by_order 需要 biz_type,拒绝跨业务查询')
         own = conn is None
         c = conn if conn is not None else get_db()
-        sql = 'SELECT * FROM stock_posting_skips WHERE order_pk = ?'
-        params = [int(order_pk)]
+        sql = ('SELECT s.* FROM stock_posting_skips s '
+               'JOIN stock_postings p ON p.id = s.posting_id '
+               'WHERE p.biz_type = ? AND s.order_pk = ?')
+        params = [biz_type, int(order_pk)]
         if resolved is not None:
-            sql += ' AND resolved = ?'
+            sql += ' AND s.resolved = ?'
             params.append(1 if resolved else 0)
-        sql += ' ORDER BY id ASC'
+        sql += ' ORDER BY s.id ASC'
         rows = c.execute(sql, params).fetchall()
         if own:
             c.close()
         return [dict(r) for r in rows]
 
     @staticmethod
-    def mark_resolved_by_record(order_pk, record_ids, conn=None):
-        """把某些明细行的历史跳过记录标成「已解决」(补过账后调用)。"""
+    def mark_resolved_by_record(biz_type, order_pk, record_ids, conn=None):
+        """把某业务、某订单的明细行跳过记录标成「已解决」(补过账后调用)。
+
+        ⚠️ 2026-11-28:biz_type 必须来自 PostingSpec,且必传。
+           三类订单表 id 各自独立自增,只按 order_pk 回写会把同 id 的
+           其它业务待办一起销掉 —— 这是真实数据污染,不只是显示错。
+        """
+        if not biz_type:
+            raise ValueError('mark_resolved_by_record 需要 biz_type,拒绝跨业务回写')
         ids = [int(x) for x in (record_ids or [])]
         if not ids:
             return 0
@@ -976,8 +991,13 @@ class StockPostingSkip:
         marks = ','.join(['?'] * len(ids))
         cur = c.execute(
             f'UPDATE stock_posting_skips SET resolved = 1 '
-            f'WHERE order_pk = ? AND resolved = 0 AND record_id IN ({marks})',
-            [int(order_pk)] + ids,
+            f'WHERE id IN ('
+            f'  SELECT s.id FROM stock_posting_skips s '
+            f'  JOIN stock_postings p ON p.id = s.posting_id '
+            f'  WHERE p.biz_type = ? AND s.order_pk = ? AND s.resolved = 0 '
+            f'  AND s.record_id IN ({marks})'
+            f')',
+            [biz_type, int(order_pk)] + ids,
         )
         changed = cur.rowcount
         if own:
@@ -987,9 +1007,16 @@ class StockPostingSkip:
 
     @staticmethod
     def list_unresolved(limit=100):
+        """全局未解决待办(跨业务)—— 带出 biz_type 好区分是哪类单。
+
+        用 LEFT JOIN:万一批次被手工删掉(FK=OFF 时可能),行仍要显示,
+        只是 biz_type 为 NULL,不能静默隐身。
+        """
         conn = get_db()
         rows = conn.execute(
-            'SELECT * FROM stock_posting_skips WHERE resolved = 0 ORDER BY id DESC LIMIT ?',
+            'SELECT s.*, p.biz_type AS biz_type FROM stock_posting_skips s '
+            'LEFT JOIN stock_postings p ON p.id = s.posting_id '
+            'WHERE s.resolved = 0 ORDER BY s.id DESC LIMIT ?',
             (int(limit),),
         ).fetchall()
         conn.close()

@@ -501,49 +501,14 @@
         }
 
         /* 响应式?*/
-/* 确认对话框居中 */
-dialog {
-    margin: auto;
-}
-dialog[open] {
-    padding: 0;
-    border: none;
-    border-radius: 16px;
-    box-shadow: 0 8px 32px rgba(0,0,0,0.18);
-    font-family: 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
-    max-width: 90vw;
-    text-align: center;
-}
-dialog[open]::backdrop {
-    background: rgba(0,0,0,0.45);
-    backdrop-filter: blur(2px);
-}
-dialog[open] p {
-    margin: 0 0 1.5rem;
-    font-size: 1rem;
-    color: #333;
-    padding: 2rem 2rem 0.5rem;
-}
-dialog[open] menu {
-    display: flex;
-    justify-content: center;
-    gap: 1rem;
-    padding: 0 2rem 1.75rem;
-    margin: 0;
-    list-style: none;
-}
-dialog[open] button {
-    padding: 0.55rem 1.5rem;
-    border-radius: 10px;
-    font-size: 0.95rem;
-    font-weight: 600;
-    cursor: pointer;
-    border: none;
-    transition: opacity 0.2s;
-}
-dialog[open] button:hover { opacity: 0.85; }
-dialog[open] button:first-child { background: #e74c3c; color: white; }
-dialog[open] button:last-child { background: #e8e8e8; color: #333; }
+/* 确认对话框居中 —— 只作用于 .pg-confirm 页内确认框 */
+/* ⚠️ 2026-11-26：移除此处旧的全局 `dialog[open]` / `dialog[open] menu` /
+   `dialog[open] button` 规则。它们的选择器特异性高于
+   `.pg-confirm` / `.pg-confirm-actions` / `.pg-btn`，会把确认框撑成 90vw 宽、
+   文字居中、按钮区居中且颜色反转（取消变红、确定变灰）。
+   全项目 <dialog> 只由 static/js/common.js 动态创建且都带 .pg-confirm 类，
+   样式统一由本文件末尾「页内 UI 原语」段负责。 */
+dialog.pg-confirm { margin: auto; }
 
 
         @media (max-width: 600px) {
@@ -859,6 +824,8 @@ dialog[open] button:last-child { background: #e8e8e8; color: #333; }
     width: 100%;
     color: var(--gray-900);
     overflow: visible;
+    /* 背景透明 → 用 drop-shadow 让阴影贴合内部两块内容的 12px 圆角 */
+    filter: drop-shadow(0 8px 24px rgba(15, 23, 42, 0.18));
 }
 .pg-confirm::backdrop {
     background: rgba(15, 23, 42, 0.45);

@@ -229,6 +229,31 @@ def calc_hint(quantity_str, ypp, unit=None, remark=None):
     return ''
 
 
+def pieces_equivalent(quantity, ypp):
+    """库存码数 → 换算支数文本，与 calc_hint 同一口径（整数支 + 散码）。
+
+    用于库存页「换算支数」列：**只按 YPP 配置换算，不看 unit 字段** ——
+    `unit='支'` 实为码数的历史行真实存在，按 unit 分流会算错。
+
+    Returns:
+        '100支' / '5支+28码' / ''（未配置 YPP 或数量无效 → 不适用）
+    """
+    if not ypp or ypp <= 0:
+        return ''
+    try:
+        qty = float(quantity)
+    except (ValueError, TypeError):
+        return ''
+    if qty == 0:
+        return '0支'
+    sign = '-' if qty < 0 else ''
+    hint = calc_hint(str(abs(qty)), ypp, unit=None, remark=None)
+    if not hint:
+        return ''
+    # calc_hint 的 round(..., 2) 会把整码写成 '28.0码'，这里只做显示规范化
+    return sign + re.sub(r'(?<!\d)(\d+)\.0(?=码)', r'\1', hint)
+
+
 def compute_total_yards_from_remark(remark, ypp, quantity_str=None):
     """从备注(优先)或 quantity(兜底)算出总码数。
 

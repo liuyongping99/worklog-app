@@ -22,6 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TARGETS = [
     'templates/shipping-records.html',
     'templates/loading-orders.html',
+    'templates/inbound-records.html',
     'templates/_record_image_script.html',
     'templates/_smart_add_modal.html',
     'templates/_image_upload_modal.html',
@@ -73,6 +74,11 @@ KIND_OVERRIDE = {
     ('templates/_image_upload_modal.html', 253): KIND_WARN,
     ('templates/_image_upload_modal.html', 315): KIND_WARN,
     ('templates/_image_upload_modal.html', 429): KIND_WARN,
+    # 入库页（2026-11-27 补齐 —— 出货/装柜已清零,入库页还冻着）
+    ('templates/inbound-records.html', 1648): KIND_WARN,
+    ('templates/inbound-records.html', 1649): KIND_WARN,
+    ('templates/inbound-records.html', 2426): KIND_WARN,
+    ('templates/inbound-records.html', 2437): KIND_WARN,
 }
 
 # ── 消息里的 emoji 要去掉(toast 自带图标,重复反而脏)────────────
@@ -80,6 +86,8 @@ KIND_OVERRIDE = {
 STRIP_LEAD = {
     ('templates/shipping-records.html', 2252): ("'⚖ 单位越界:'", "'单位越界:'"),
     ('templates/loading-orders.html', 1339): ("'⚖ 单位越界:'", "'单位越界:'"),
+    ('templates/inbound-records.html', 2307): ("'⚖ 单位越界:'", "'单位越界:'"),
+    ('templates/inbound-records.html', 1892): ("'⚖ 单位越界:'", "'单位越界:'"),
     ('templates/_smart_add_modal.html', 1321): ("'⚠️ ' + ", ""),
     ('templates/_smart_add_modal.html', 336): (
         "'✅ OCR 原文已复制到剪贴板'", "'OCR 原文已复制到剪贴板'"),
