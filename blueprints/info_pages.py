@@ -9,6 +9,7 @@
 - 点数要点 /count-tips
 - 换单要点 /huandan-guide
 - 开单要点 /billing-tips
+- 使用手册 /help
 - 当前缺货 /stockout
 """
 from flask import Blueprint, render_template, request, jsonify
@@ -20,6 +21,46 @@ bp = Blueprint('info_pages', __name__)
 @bp.route('/')
 def index():
     return render_template('index.html', page_title='首页')
+
+
+# ── 使用手册 ──────────────────────────────────────────────
+def _help_stats():
+    """帮助页顶部的**实时**统计（只读）。
+
+    ⚠️ 为什么不写死数字：CLAUDE.md 踩坑点 §12 —— 文档里写「当前是什么状态」
+    的数字会腐烂。这里改成每次打开页面现查，取不到就显示 '—'，
+    绝不因为某张表不存在就让整页 500。
+    """
+    stats = {'sku': '—', 'orders': '—', 'images': '—', 'ledger': '—'}
+    try:
+        from models import get_db
+        conn = get_db()
+
+        def cnt(sql):
+            try:
+                return conn.execute(sql).fetchone()[0]
+            except Exception:
+                return '—'
+
+        stats['sku'] = cnt('SELECT COUNT(*) FROM product')
+        stats['orders'] = cnt(
+            'SELECT (SELECT COUNT(*) FROM shipping_orders)'
+            ' + (SELECT COUNT(*) FROM inbound_orders)'
+            ' + (SELECT COUNT(*) FROM loading_orders)')
+        stats['images'] = cnt(
+            'SELECT (SELECT COUNT(*) FROM shipping_images)'
+            ' + (SELECT COUNT(*) FROM inbound_images)'
+            ' + (SELECT COUNT(*) FROM loading_order_images)')
+        stats['ledger'] = cnt('SELECT COUNT(*) FROM stock_ledger')
+        conn.close()
+    except Exception:
+        pass
+    return stats
+
+
+@bp.route('/help')
+def help_page():
+    return render_template('help.html', page_title='使用手册', stats=_help_stats())
 
 
 # ── 码数报价 ──────────────────────────────────────────────

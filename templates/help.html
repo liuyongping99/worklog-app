@@ -1,0 +1,688 @@
+{% extends "base.html" %}
+{% set page_title = "使用手册" %}
+
+{% block content %}
+<style>
+  /* ── 使用手册 /help ─────────────────────────────────────
+     设计取向：跟「操作要点」那几个页面区分开 ——
+     那些页是「速查卡片」，这一页是**手册**：
+     有目录、能跳转、讲清楚"为什么这么设计"。
+     所以用左目录 + 右正文的经典文档布局，不用纸张质感。 */
+
+  .help-wrap {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 1.5rem 1rem 4rem;
+  }
+
+  /* 顶部横幅 */
+  .help-hero {
+    background: linear-gradient(135deg, #4a90e2 0%, #6c5ce7 100%);
+    color: #fff;
+    border-radius: var(--radius-2xl);
+    padding: 2rem 2rem 1.6rem;
+    box-shadow: var(--shadow-md);
+    margin-bottom: 1.5rem;
+    position: relative;
+    overflow: hidden;
+  }
+  .help-hero::after {
+    content: '📘';
+    position: absolute;
+    right: 1.5rem;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: 5rem;
+    opacity: .16;
+    pointer-events: none;
+  }
+  .help-hero h1 {
+    margin: 0 0 .4rem;
+    font-size: 1.9rem;
+    font-weight: 800;
+    letter-spacing: .5px;
+  }
+  .help-hero p {
+    margin: 0;
+    opacity: .92;
+    font-size: .95rem;
+    max-width: 640px;
+  }
+
+  /* 实时统计胶囊 */
+  .help-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: .75rem;
+    margin-top: 1.4rem;
+    position: relative;
+    z-index: 1;
+  }
+  .help-stat {
+    background: rgba(255,255,255,.16);
+    border: 1px solid rgba(255,255,255,.22);
+    border-radius: var(--radius-lg);
+    padding: .7rem .9rem;
+    backdrop-filter: blur(2px);
+  }
+  .help-stat .v {
+    font-size: 1.5rem;
+    font-weight: 800;
+    line-height: 1.1;
+  }
+  .help-stat .k {
+    font-size: .78rem;
+    opacity: .88;
+    margin-top: .15rem;
+  }
+  .help-stat .live {
+    font-size: .66rem;
+    opacity: .7;
+    margin-top: .2rem;
+  }
+
+  /* 两栏：左目录 + 右正文 */
+  .help-body {
+    display: grid;
+    grid-template-columns: 210px 1fr;
+    gap: 1.5rem;
+    align-items: start;
+  }
+  .help-toc {
+    position: sticky;
+    top: 76px;
+    background: #fff;
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-sm);
+    padding: .9rem .8rem;
+    border: 1px solid rgba(0,0,0,.05);
+  }
+  .help-toc .toc-title {
+    font-size: .72rem;
+    color: var(--gray-500);
+    letter-spacing: 1px;
+    font-weight: 700;
+    padding: 0 .5rem .5rem;
+  }
+  .help-toc a {
+    display: block;
+    padding: .38rem .6rem;
+    border-radius: var(--radius-md);
+    color: var(--gray-700);
+    text-decoration: none;
+    font-size: .86rem;
+    line-height: 1.5;
+  }
+  .help-toc a:hover { background: var(--gray-100); color: var(--color-primary); }
+  .help-toc a .n { color: var(--gray-400); margin-right: .35rem; }
+
+  .help-main { min-width: 0; }
+
+  /* 章节 */
+  .help-sec {
+    background: #fff;
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-sm);
+    border: 1px solid rgba(0,0,0,.05);
+    padding: 1.4rem 1.5rem;
+    margin-bottom: 1.2rem;
+    scroll-margin-top: 80px;
+  }
+  .help-sec > h2 {
+    margin: 0 0 .3rem;
+    font-size: 1.2rem;
+    color: var(--gray-900);
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    gap: .5rem;
+  }
+  .help-sec > .sec-desc {
+    color: var(--gray-600);
+    font-size: .87rem;
+    margin: 0 0 1rem;
+  }
+
+  /* 30 秒上手 */
+  .step-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: .8rem;
+  }
+  .step {
+    background: var(--gray-50);
+    border: 1px solid var(--gray-200);
+    border-radius: var(--radius-lg);
+    padding: .9rem 1rem;
+    position: relative;
+  }
+  .step .no {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.5rem; height: 1.5rem;
+    border-radius: 50%;
+    background: var(--color-primary);
+    color: #fff;
+    font-weight: 700;
+    font-size: .82rem;
+    margin-bottom: .4rem;
+  }
+  .step h4 { margin: 0 0 .25rem; font-size: .95rem; color: var(--gray-900); }
+  .step p { margin: 0; font-size: .82rem; color: var(--gray-600); line-height: 1.55; }
+
+  /* 功能地图卡片 */
+  .mod-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(268px, 1fr));
+    gap: .8rem;
+  }
+  .mod {
+    border: 1px solid var(--gray-200);
+    border-radius: var(--radius-lg);
+    padding: .85rem .95rem;
+    background: #fff;
+    transition: box-shadow .15s, border-color .15s, transform .15s;
+  }
+  .mod:hover {
+    box-shadow: var(--shadow-md);
+    border-color: var(--color-primary);
+    transform: translateY(-2px);
+  }
+  .mod .mh {
+    display: flex;
+    align-items: center;
+    gap: .45rem;
+    font-weight: 700;
+    color: var(--gray-900);
+    font-size: .96rem;
+    margin-bottom: .3rem;
+  }
+  .mod .mh .ic { font-size: 1.1rem; }
+  .mod p { margin: 0 0 .5rem; font-size: .81rem; color: var(--gray-600); line-height: 1.55; }
+  .mod .links { display: flex; flex-wrap: wrap; gap: .35rem; }
+  .mod .links a {
+    font-size: .74rem;
+    background: var(--gray-100);
+    color: var(--gray-700);
+    padding: .18rem .5rem;
+    border-radius: 20px;
+    text-decoration: none;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .mod .links a:hover {
+    background: #e8f1fd;
+    color: var(--color-primary);
+    border-color: var(--color-primary);
+  }
+
+  /* 流程 SOP */
+  .sop {
+    border-left: 3px solid var(--color-primary);
+    background: var(--gray-50);
+    border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+    padding: .8rem 1rem;
+    margin-bottom: .7rem;
+  }
+  .sop h4 { margin: 0 0 .5rem; font-size: .95rem; color: var(--gray-900); }
+  .sop ol {
+    margin: 0;
+    padding-left: 1.3rem;
+    font-size: .83rem;
+    color: var(--gray-700);
+    line-height: 1.85;
+  }
+  .sop ol b { color: var(--gray-900); }
+  .sop .tag {
+    display: inline-block;
+    font-size: .7rem;
+    padding: .1rem .45rem;
+    border-radius: 4px;
+    margin-left: .35rem;
+    vertical-align: middle;
+  }
+  .tag-blue { background: #e8f1fd; color: #1a5fb4; }
+  .tag-green { background: #e4f7ee; color: #1a6b3c; }
+  .tag-orange { background: #fdeee0; color: #b45f06; }
+  .tag-purple { background: #efeafd; color: #5b3fc0; }
+
+  /* 亮点 */
+  .hl-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    gap: .8rem;
+  }
+  .hl {
+    border: 1px solid var(--gray-200);
+    border-left: 3px solid var(--color-purple);
+    border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+    padding: .8rem .95rem;
+    background: #fff;
+  }
+  .hl h4 { margin: 0 0 .3rem; font-size: .92rem; color: var(--gray-900); }
+  .hl p { margin: 0; font-size: .81rem; color: var(--gray-600); line-height: 1.6; }
+  .hl code {
+    background: var(--gray-100);
+    padding: .05rem .3rem;
+    border-radius: 3px;
+    font-size: .95em;
+    color: #b45f06;
+  }
+
+  /* FAQ */
+  .faq { border-bottom: 1px dashed var(--gray-200); padding: .75rem 0; }
+  .faq:last-child { border-bottom: none; }
+  .faq .q {
+    font-weight: 600;
+    color: var(--gray-900);
+    font-size: .9rem;
+    margin-bottom: .25rem;
+  }
+  .faq .a { font-size: .83rem; color: var(--gray-600); line-height: 1.65; }
+  .faq .a b { color: var(--gray-900); }
+
+  /* 快捷入口表 */
+  .help-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: .83rem;
+  }
+  .help-table th, .help-table td {
+    text-align: left;
+    padding: .45rem .6rem;
+    border-bottom: 1px solid var(--gray-200);
+    vertical-align: top;
+  }
+  .help-table th { color: var(--gray-500); font-weight: 600; font-size: .76rem; }
+  .help-table td:first-child { white-space: nowrap; }
+  .help-table a { color: var(--color-primary); text-decoration: none; }
+  .help-table a:hover { text-decoration: underline; }
+  .help-table .desc { color: var(--gray-600); }
+
+  .help-foot {
+    text-align: center;
+    color: var(--gray-500);
+    font-size: .78rem;
+    padding: 1rem 0 0;
+  }
+
+  @media (max-width: 860px) {
+    .help-body { grid-template-columns: 1fr; }
+    .help-toc { position: static; }
+    .help-hero { padding: 1.4rem 1.2rem; }
+    .help-hero h1 { font-size: 1.5rem; }
+  }
+</style>
+
+<div class="help-wrap">
+
+  <!-- ══ 顶部 ══ -->
+  <div class="help-hero">
+    <h1>📘 丰源工作台 · 使用手册</h1>
+    <p>从建单、拍照核验到库存入账，一条线讲清楚每个页面干什么、怎么用、为什么这么设计。</p>
+    <div class="help-stats">
+      <div class="help-stat">
+        <div class="v">{{ stats.sku }}</div>
+        <div class="k">在册 SKU</div>
+        <div class="live">实时读取</div>
+      </div>
+      <div class="help-stat">
+        <div class="v">{{ stats.orders }}</div>
+        <div class="k">累计单据</div>
+        <div class="live">出货 + 入库 + 装柜</div>
+      </div>
+      <div class="help-stat">
+        <div class="v">{{ stats.images }}</div>
+        <div class="k">业务图片</div>
+        <div class="live">标签 / 证据 / 摆放图</div>
+      </div>
+      <div class="help-stat">
+        <div class="v">{{ stats.ledger }}</div>
+        <div class="k">库存流水</div>
+        <div class="live">过账 + 冲销，可对账</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="help-body">
+
+    <!-- ══ 目录 ══ -->
+    <nav class="help-toc">
+      <div class="toc-title">目录</div>
+      <a href="#s1"><span class="n">一</span>30 秒上手</a>
+      <a href="#s2"><span class="n">二</span>功能地图</a>
+      <a href="#s3"><span class="n">三</span>核心操作流程</a>
+      <a href="#s4"><span class="n">四</span>亮点与特色</a>
+      <a href="#s5"><span class="n">五</span>常见问题</a>
+      <a href="#s6"><span class="n">六</span>快捷入口</a>
+    </nav>
+
+    <div class="help-main">
+
+      <!-- ══ 一、30 秒上手 ══ -->
+      <section class="help-sec" id="s1">
+        <h2>① 30 秒上手</h2>
+        <p class="sec-desc">第一次用，跟着这三步走一遍就明白了。选身份即登录，不用记密码。</p>
+        <div class="step-row">
+          <div class="step">
+            <div class="no">1</div>
+            <h4>选身份登录</h4>
+            <p>右上角头像 → 选名字 → 直接进工作台。想换人点「🔄 切换登录」。</p>
+          </div>
+          <div class="step">
+            <div class="no">2</div>
+            <h4>建单并录明细</h4>
+            <p>导航「📦 装柜订单 / 🚛 出货记录 / 🚚 入库记录」→ 建单 → 逐行加商品，或用 🧠 智能添加、🎤 语音一次录一批。</p>
+          </div>
+          <div class="step">
+            <div class="no">3</div>
+            <h4>拍照核对 → 锁定 → 过账</h4>
+            <p>拍商品标签自动 AI 比对，出 ✓⚠✗ 徽章；人工点一下确认无误 → 🔒 锁定 → 📥 过账计入库存。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ══ 二、功能地图 ══ -->
+      <section class="help-sec" id="s2">
+        <h2>② 功能地图</h2>
+        <p class="sec-desc">11 个模块，点卡片上的小标签可直接跳过去。</p>
+        <div class="mod-grid">
+
+          <div class="mod">
+            <div class="mh"><span class="ic">📦</span>三大订单</div>
+            <p>出货 / 入库 / 装柜三套单据，结构一样：<b>订单 → 明细 → 图片</b>。订单可锁定防误改。</p>
+            <div class="links">
+              <a href="/shipping-records">出货记录</a>
+              <a href="/inbound-records">入库记录</a>
+              <a href="/loading-orders">装柜订单</a>
+            </div>
+          </div>
+
+          <div class="mod">
+            <div class="mh"><span class="ic">🧾</span>智能录入</div>
+            <p>不用一行行手敲：拍单据图让 AI 认，或者把口语描述丢给 DeepSeek 自动拆成明细行。</p>
+            <div class="links">
+              <a href="/shipping-records">AI 图片识别</a>
+              <a href="/shipping-records">📝 文本结构化</a>
+              <a href="/shipping-records">🎤 语音录入</a>
+            </div>
+          </div>
+
+          <div class="mod">
+            <div class="mh"><span class="ic">🏷️</span>标签核验</div>
+            <p>拍商品标签 → OCR 读字 → 与明细行自动比对，出 ✓ 一致 / ⚠ 待查 / ✕ 不符 三色徽章，人工一键改判。</p>
+            <div class="links">
+              <a href="/shipping-records">行级图片</a>
+              <a href="/audit/ocr-events">OCR 事件审计</a>
+              <a href="/manage/category-prompts">分类提示词</a>
+            </div>
+          </div>
+
+          <div class="mod">
+            <div class="mh"><span class="ic">📊</span>库存管理</div>
+            <p>多仓库台账：查余额、看流水、做盘点、批量归零。过账幂等、错了走红字冲销不改原记录。</p>
+            <div class="links">
+              <a href="/stock">库存查询</a>
+              <a href="/stock-ledger">库存流水</a>
+              <a href="/stock-count">盘点</a>
+              <a href="/stock-zero">归零</a>
+              <a href="/warehouse">仓库布局</a>
+            </div>
+          </div>
+
+          <div class="mod">
+            <div class="mh"><span class="ic">🔄</span>任务流</div>
+            <p>送货任务的 7 态状态机：准备中 → 已装货 → 已点数 → 已到达 → 已卸货 → 已完成，每一步都要证据照。</p>
+            <div class="links">
+              <a href="/tasks">任务列表</a>
+              <a href="/tasks/new">建单</a>
+              <a href="/coding-pool">打码抢单池</a>
+            </div>
+          </div>
+
+          <div class="mod">
+            <div class="mh"><span class="ic">📷</span>独立点数</div>
+            <p>不挂任何单据的临时工具：开个会话 → 连着拍照 → 手指点着数 → 导出 CSV 对账。</p>
+            <div class="links">
+              <a href="/tools/point-count/">独立点数</a>
+              <a href="/count-tips">🔢 点数要点</a>
+            </div>
+          </div>
+
+          <div class="mod">
+            <div class="mh"><span class="ic">📱</span>移动端</div>
+            <p><code>/m/</code> 开头的链接<b>免登录</b>，微信里点开直接用，适合仓库现场拍照核对。</p>
+            <div class="links">
+              <a href="/m/" target="_blank">移动端入口</a>
+              <a href="/m/shipping-today" target="_blank">当天出货</a>
+            </div>
+          </div>
+
+          <div class="mod">
+            <div class="mh"><span class="ic">🔍</span>综合查找</div>
+            <p>一次搜出货 / 入库 / 装柜三个库，按日期、客户、品名、规格模糊匹配。</p>
+            <div class="links">
+              <a href="/unified-search">综合查找</a>
+            </div>
+          </div>
+
+          <div class="mod">
+            <div class="mh"><span class="ic">🗂️</span>商品资料</div>
+            <p>商品单位、3 级商品分类树、SKU 主档、件数换算规则 —— 全站计数的地基。</p>
+            <div class="links">
+              <a href="/products">产品管理</a>
+              <a href="/product-categories">商品类型</a>
+              <a href="/product-units">商品单位</a>
+              <a href="/piece-conversions">件数换算</a>
+            </div>
+          </div>
+
+          <div class="mod">
+            <div class="mh"><span class="ic">📌</span>基础记录</div>
+            <p>不产生单据但要留痕的东西：公司通知、当前缺货板、工作经验、错误经验、待办、车辆维护、消防检查。</p>
+            <div class="links">
+              <a href="/notice">公司通知</a>
+              <a href="/stockout">当前缺货</a>
+              <a href="/experience">工作经验</a>
+              <a href="/todolist">待办事项</a>
+              <a href="/vehicle-maintenance">车辆维护</a>
+            </div>
+          </div>
+
+          <div class="mod">
+            <div class="mh"><span class="ic">⚙️</span>管理与审计</div>
+            <p>人员 / 车辆档案，OCR 事件按提示词版本聚合审计，分类提示词批量维护。</p>
+            <div class="links">
+              <a href="/staff">人员档案</a>
+              <a href="/vehicles">车辆档案</a>
+              <a href="/audit/ocr-events">OCR 事件审计</a>
+            </div>
+          </div>
+
+        </div>
+      </section>
+
+      <!-- ══ 三、操作流程 ══ -->
+      <section class="help-sec" id="s3">
+        <h2>③ 核心操作流程</h2>
+        <p class="sec-desc">五条最常用的 SOP。细节看「📝 操作要点」里的开单 / 换单 / 点数三篇。</p>
+
+        <div class="sop">
+          <h4>入库过账（唯一会「增加库存」的路径）<span class="tag tag-green">入库</span></h4>
+          <ol>
+            <li><b>建单</b>：填入库日期 + 供应商 → 保存（单子默认不锁）</li>
+            <li><b>录明细</b>：逐行加商品；或用 🧠 智能添加（拍单据图 / 文本 / 语音）</li>
+            <li><b>拍照</b>：每行明细拍商品标签 → 后台自动 OCR + AI 比对 → 出 ✓⚠✗ 徽章</li>
+            <li><b>人工核查</b>：徽章不对的点一下改判；识别不清的标「👤 已确认」</li>
+            <li><b>锁定</b> 🔒：锁了才允许过账，防止边改边记账</li>
+            <li><b>过账</b> 📥：把数量计入库存；跳过的行会列出原因，可单独补过</li>
+            <li><b>记错了</b>：点「↩ 冲销」写一条负数流水，余额自动回退，原始记录保留</li>
+          </ol>
+        </div>
+
+        <div class="sop">
+          <h4>出货出库（会「减少库存」）<span class="tag tag-blue">出货</span></h4>
+          <ol>
+            <li><b>建单</b>：填日期 + 客户 + 订单号 → 保存</li>
+            <li><b>录明细</b>：品名 / 规格 / 数量 / 单位，<b>品名和规格里的空格原样打</b>，不要自己加空格或改空格</li>
+            <li><b>拍照核验</b>：标签拍照 → 徽章比对 → 人工确认</li>
+            <li><b>点数</b>：📷 点数按钮 → 摆放图上手指点着数，支数 / 码数 / 备注期望三段自动对比</li>
+            <li><b>锁定</b> 🔒 → <b>出货</b>：确认出库，自动扣库存</li>
+          </ol>
+        </div>
+
+        <div class="sop">
+          <h4>装柜清点<span class="tag tag-orange">装柜</span></h4>
+          <ol>
+            <li><b>建单</b>：填柜号 / 日期 → 录明细</li>
+            <li><b>拍证据照</b>：整柜照 + 单品照，作为出货凭证</li>
+            <li><b>点数</b>：摆放图点计数，支数与码数分列核对</li>
+            <li>装柜单本身<b>不减库存</b>（库存是装柜装车时、出货单确认时才扣）</li>
+          </ol>
+        </div>
+
+        <div class="sop">
+          <h4>库存盘点（一次算「该有多少」）<span class="tag tag-purple">盘点</span></h4>
+          <ol>
+            <li><b>建盘点单</b>：选范围（仓库 / 分类）→ 提交生成待盘清单</li>
+            <li><b>数货</b>：实物点出来的数，填进去（支持粘贴批量回填）</li>
+            <li><b>提交对齐</b>：系统算差额 → 生成调整流水 → 余额更新</li>
+            <li>盘点单是<b>单据</b>，有草稿 / 提交 / 完结三态，草稿能改、提交后不能</li>
+          </ol>
+        </div>
+
+        <div class="sop">
+          <h4>库存归零（启用一个新 SKU）<span class="tag tag-green">归零</span></h4>
+          <ol>
+            <li>「⭕ 归零」页 → 选商品 → 填归零原因</li>
+            <li>确认框会<b>列出全部受影响的 SKU</b>，看清再点确认</li>
+            <li>系统写「adjust」调整流水把余额清成 0，同时把商品置为<b>已启用</b></li>
+            <li>⚠️ 归零 / 停用 / 重新启用都会改账或改状态，<b>必须已登录</b></li>
+          </ol>
+        </div>
+      </section>
+
+      <!-- ══ 四、亮点 ══ -->
+      <section class="help-sec" id="s4">
+        <h2>④ 亮点与特色</h2>
+        <p class="sec-desc">这个系统和普通台账软件的区别，主要在这八点。</p>
+        <div class="hl-grid">
+
+          <div class="hl">
+            <h4>🤖 AI 三引擎 + 按图片"退化类型"分流</h4>
+            <p>Moonshot 云端视觉 / PaddleOCR 本地离线 / DeepSeek 结构化，可手动切换。更聪明的是：识别前先判断这张图属于哪一类 —— 磅布三文治走「分行 + 几何配对」，无纺布走「去反光」，杂胶纯胶走「擦红章」，每类用不同预处理，命中率明显更高。</p>
+          </div>
+
+          <div class="hl">
+            <h4>🏷️ 人机共判：AI 给结论，人有最终解释权</h4>
+            <p>AI 比对只出建议（✓ 一致 / ⚠ 待查 / ✕ 不符），<b>不自动改业务数据</b>。每条判定都留痕（谁、何时、依据什么），可以回溯追责。</p>
+          </div>
+
+          <div class="hl">
+            <h4>📚 会自己变聪明的提示词</h4>
+            <p>「分类提示词」页可以给每个品类追加比对规则。<b>每发现一次 AI 配错货，加一条提示词，下次就不会再犯</b> —— 错误变成经验，而不是重复踩坑。</p>
+          </div>
+
+          <div class="hl">
+            <h4>📒 库存可信：对账 0 差异</h4>
+            <p>过账走白名单 + 幂等 + 事务；写错了走红字冲销，<b>不改原记录</b>。每条流水都记着「这笔为什么发生」，余额随时可对账（当前实测 0 差异）。数量用 x10000 定点整数存，不会有浮点误差。</p>
+          </div>
+
+          <div class="hl">
+            <h4>🔢 摆放图点数：支 / 码 / 期望 三段对比</h4>
+            <p>在摆放图上直接点着数，不用边点边记。系统同时比三样：<b>点出来的支数</b>、<b>码数</b>、<b>备注里写的期望</b>，三样都对才亮绿框。</p>
+          </div>
+
+          <div class="hl">
+            <h4>📱 移动端免登录</h4>
+            <p><code>/m/</code> 开头的页面不需要登录，<b>微信里点链接直接用</b>。仓库现场不用回办公室开电脑，翻转拍照方向会自动校正。</p>
+          </div>
+
+          <div class="hl">
+            <h4>🔄 任务流：状态机 + 证据闸门 + 角色权限</h4>
+            <p>7 个状态按规则推进，<b>每一步都要求对应证据照</b>（装车照 / 点数照 / 卸货照 / 签收单），没交证据就推不动。不同角色能做的操作不同（打码、点数、装卸、签收各归其位）。</p>
+          </div>
+
+          <div class="hl">
+            <h4>🛡️ 页内提示不冻页 + 一堆守门脚本</h4>
+            <p>全站不用原生弹框（原生弹框会把渲染线程卡死），一律页内 toast + 页内二次确认。另有体检 / 对账 / 审计脚本守着不让它悄悄坏掉。</p>
+          </div>
+
+        </div>
+      </section>
+
+      <!-- ══ 五、常见问题 ══ -->
+      <section class="help-sec" id="s5">
+        <h2>⑤ 常见问题</h2>
+        <p class="sec-desc">问得最多的几个。</p>
+
+        <div class="faq">
+          <div class="q">Q：库存里查不到我刚录的货？</div>
+          <div class="a">多半是 <b>这个 SKU 还没启用</b>。库存页默认只显示「已启用」的商品；没启用的账面不显形是设计如此（灰度期行为）。去「⭕ 归零」页把余额清 0 并置为已启用，就会出现在账面上了。</div>
+        </div>
+
+        <div class="faq">
+          <div class="q">Q：为什么必须先锁定才能过账 / 解锁？</div>
+          <div class="a">锁定 = <b>冻结这张单的明细</b>。过账要写库存流水，如果这时候明细还在改，账和实物就对不上了。解锁必须先冲销（红字）才能做 —— 这是为了保证每一笔库存变动都有确定的口径。</div>
+        </div>
+
+        <div class="faq">
+          <div class="q">Q：AI 把货认错了 / 没认出来？</div>
+          <div class="a">三条路：① 直接改明细行；② 徽章那里点「👤 已确认」人工盖章，绕过 AI；③ 打开 <b>ocr-detail</b> 看 OCR 原文和推理过程，如果是这类货老是认错，去「📚 分类提示词」加一条规则，下次自动改对。</div>
+        </div>
+
+        <div class="faq">
+          <div class="q">Q：录入时品名里的空格要注意什么？</div>
+          <div class="a"><b>原样保留</b>。系统按「品名 + 规格」唯一匹配商品档案，自己加空格或改空格会导致建不出档、匹配不上。</div>
+        </div>
+
+        <div class="faq">
+          <div class="q">Q：手机 / 微信里怎么用？</div>
+          <div class="a">导航「📱 移动端」或直接访问 <code>/m/</code>，<b>免登录</b>，选当天单据就能拍照、核对、点数。手机拍照方向不对可以旋转后上传。</div>
+        </div>
+
+        <div class="faq">
+          <div class="q">Q：数据存在哪？会不会丢？</div>
+          <div class="a">业务数据在一个 SQLite 文件里（<code>worklog.db</code>），图片存在 <code>upload/</code> 按月分目录。两边都有定时备份（<code>D:\BAK\</code>），恢复只需要把库和图片目录一起还原。</div>
+        </div>
+      </section>
+
+      <!-- ══ 六、快捷入口 ══ -->
+      <section class="help-sec" id="s6">
+        <h2>⑥ 快捷入口</h2>
+        <p class="sec-desc">一页记完所有常用链接。</p>
+        <table class="help-table">
+          <thead>
+            <tr><th>页面</th><th>路径</th><th>干什么用</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><a href="/shipping-records">🚛 出货记录</a></td><td>/shipping-records</td><td class="desc">建出货单、标签核验、点数、出货扣库存</td></tr>
+            <tr><td><a href="/inbound-records">🚚 入库记录</a></td><td>/inbound-records</td><td class="desc">建入库单、收货核对、过账入库存</td></tr>
+            <tr><td><a href="/loading-orders">📦 装柜订单</a></td><td>/loading-orders</td><td class="desc">整柜清点、图片证据、柜内点数</td></tr>
+            <tr><td><a href="/m/" target="_blank">📱 移动端</a></td><td>/m/</td><td class="desc">免登录，微信里直接开</td></tr>
+            <tr><td><a href="/stock">📊 库存查询</a></td><td>/stock</td><td class="desc">按仓库看每个 SKU 的余额</td></tr>
+            <tr><td><a href="/stock-ledger">📜 库存流水</a></td><td>/stock-ledger</td><td class="desc">所有过账 / 冲销流水，可导出</td></tr>
+            <tr><td><a href="/stock-count">📋 盘点</a></td><td>/stock-count</td><td class="desc">建盘点单 → 数货 → 提交对齐</td></tr>
+            <tr><td><a href="/stock-zero">⭕ 归零</a></td><td>/stock-zero</td><td class="desc">批量归零 + 启用 / 停用</td></tr>
+            <tr><td><a href="/tools/point-count/" target="_blank">📷 独立点数</a></td><td>/tools/point-count/</td><td class="desc">临时会话拍照计数，导出 CSV</td></tr>
+            <tr><td><a href="/unified-search">🔍 综合查找</a></td><td>/unified-search</td><td class="desc">跨出货 / 入库 / 装柜模糊搜</td></tr>
+            <tr><td><a href="/products">📦 产品管理</a></td><td>/products</td><td class="desc">SKU 主档、价格、条码</td></tr>
+            <tr><td><a href="/priceboard">🧰 码数报价</a></td><td>/priceboard</td><td class="desc">按支 / 码速查价格</td></tr>
+            <tr><td><a href="/billing-tips">📝 开单要点</a></td><td>/billing-tips</td><td class="desc">开单时的规格与单位口径</td></tr>
+            <tr><td><a href="/huandan-guide">🔄 换单要点</a></td><td>/huandan-guide</td><td class="desc">换单 / 改单的处理办法</td></tr>
+            <tr><td><a href="/count-tips">🔢 点数要点</a></td><td>/count-tips</td><td class="desc">点数现场的操作细节</td></tr>
+            <tr><td><a href="/workflow">🔀 业务流程</a></td><td>/workflow</td><td class="desc">整体流程图</td></tr>
+            <tr><td><a href="/audit/ocr-events">📊 OCR 事件审计</a></td><td>/audit/ocr-events</td><td class="desc">各版提示词的实际命中效果</td></tr>
+          </tbody>
+        </table>
+      </section>
+
+      <div class="help-foot">
+        丰源工作台 · 使用手册 · 顶部数字每次打开实时读取，不会过期
+      </div>
+
+    </div>
+  </div>
+</div>
+{% endblock %}

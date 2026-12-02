@@ -262,6 +262,7 @@
                     <a href="/notice" class="{% if request.endpoint == 'notice' %}active{% endif %}">📢 公司通知</a>
                     <a href="/notice-color" class="{% if request.endpoint == 'notice_color' %}active{% endif %}">🎨 通知彩色版</a>
                     <a href="/workflow" class="{% if request.endpoint == 'workflow' %}active{% endif %}">🔀 业务流程</a>
+                    <a href="/help" class="{% if request.endpoint == 'help_page' %}active{% endif %}">📘 使用手册</a>
                     <a href="{{ url_for('audit.audit_ocr_events') }}" class="{% if request.endpoint == 'audit.audit_ocr_events' %}active{% endif %}">📊 OCR 事件审计</a>
                 </div>
             </li>

@@ -16,7 +16,7 @@ Flask 单用户本地工作台,围绕"事后记账 → 任务流实时管控 + �
 | 4 | **流程合规靠系统拦** | 7 态状态机 + 证据闸门 + 13 动作 × 6 角色权限,缺证据不推进 |
 | 5 | **脏标签的工程化处理** | 红章 / 反光 / 无表格线三档预处理 + 四遍 OCR 取优,真机反复调出来的 |
 | 6 | **调提示词靠数据不靠感觉** | 215 条自适应提示词 + 按版本聚合绿黄红,能回答「这次改动提升了多少」 |
-| 7 | **降低使用门槛** | 单据截图进明细 / 移动端免登录 / 拍照预填(只预填不过账)/ 日终纸单对账 |
+| 7 | **降低使用门槛** | 单据截图进明细 / 移动端免登录 / 拍照预填(只预填不过账)/ 日终纸单对账 / **📘 使用手册页**(功能地图 + 5 条 SOP + FAQ,统计实时查库) |
 | 8 | **主数据严谨** | 匹配不到就不给编号;改主数据要先在副本上演练下游命中率差值 |
 
 实测规模:核心应用约 **6.4 万行** + 测试 2.8 万行 · 48 张表 · 10,174 张图片 · **5 个直接依赖** · **零构建步骤**
@@ -120,16 +120,21 @@ worklog-app/
 
 ---
 
-## 4. 蓝图与路由(26 个 Blueprint 实例,共 288 个端点方法 / 286 条 rule)
+## 4. 蓝图与路由(26 个 Blueprint 实例,共 297 个端点方法 / 295 条 rule)
 
-> 数字由 `grep -E '^\s*@bp\.(route|api)\(' blueprints/*.py` 实际数得(2026-08-23)。`point_count` 拆 `bp` + `bp_api` 两个 Blueprint 共用同一文件。
+> ⚠️ **本节表格是 2026-08-23 快照**,只列了当时的 18 个 Blueprint,端点数按
+> `grep -E '^\s*@bp\.(route|api)\(' blueprints/*.py` 文本计数(合计 224)。
+> **2026-11-30 实测口径**(`create_app().url_map`,扣掉 Flask 自动补的 HEAD/OPTIONS):
+> **26 个 Blueprint 实例 / 295 条 rule / 297 个显式端点方法**,其中 154 条是 REST API 规则。
+> 新增的 `stock` / `stock_count` / `stock_count_mobile` / `stock_zero` 四个蓝图未列入下表。
+> 最新现状见 [CLAUDE.md](CLAUDE.md)「路由结构」段。
 
 | Blueprint                 | URL 前缀                                                                                                                | 端点数     | 用途                               |
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------- | ------- | -------------------------------- |
 | `auth`                    | `/login` `/logout`                                                                                                    | 3       | 选身份登录(无密码)                       |
 | `upload`                  | `/upload/<path>`                                                                                                      | 1       | upload 目录静态文件                    |
 | `basic_records`           | `/experience` `/errorlog` `/todolist` `/vehicle-maintenance`                                                          | 13      | 4 类基础记录 CRUD                     |
-| `info_pages`              | `/` `/priceboard` `/notice-color` `/workflow` `/warehouse` `/count-tips` `/huandan-guide` `/billing-tips` `/stockout` | 11      | 信息展示 + 当前缺货                      |
+| `info_pages`              | `/` `/priceboard` `/notice-color` `/workflow` `/warehouse` `/count-tips` `/huandan-guide` `/billing-tips` `/help` `/stockout` | 12      | 信息展示 + 使用手册 + 当前缺货                      |
 | `notice`                  | `/notice` + `/api/v1/notices`                                                                                         | 15      | 公司通知 CRUD + 图片管理                 |
 | `products`                | `/product-units` `/product-categories` `/products` `/piece-conversions` `/api/v1/products`                            | 18      | 商品资料 4 套 + REST                  |
 | `shipping`                | `/shipping-records` + `/shipping-ypp-review` + `/api/v1/shipping-orders`                                              | 40      | 出货订单全套(含 placement-images 11 端点) |

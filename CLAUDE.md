@@ -165,6 +165,7 @@ worklog-app/
 │   ├── 商品管理: product-units.html（273）/ product-categories.html（449）/ products.html（1,088）/ piece-conversions.html（125）
 │   ├── 信息页: notice.html（428）/ notice-color.html（477）/ priceboard.html（523）/ workflow.html（71）/ warehouse.html（46）
 │   ├── 操作要点: count-tips.html（741） / huandan-guide.html（642） / billing-tips.html（569）
+│   ├── ⭐使用手册: help.html（684，30秒上手/功能地图/5条SOP/亮点/FAQ/快捷入口；统计实时查库）★ 2026-11-30
 │   ├── 基础记录: experience.html（48）/ errorlog.html（72）/ todolist.html（50）/ vehicle-maintenance.html（174）/ fire-checks.html（612）/ stockout.html（220）
 │   ├── 任务流: tasks.html（220）/ tasks-new.html（346）/ task-detail.html（301）/ coding-pool.html（101）
 │   ├── 管理: staff.html（309）/ vehicles.html（255）/ unified-search.html（235）/ audit-ocr-events.html（233）/ manage-category-prompts.html（817）
@@ -212,15 +213,23 @@ worklog-app/
 └── scratchpad.md           # 空占位文件
 ```
 
-## 路由结构（288 个端点方法 / 286 条 rule，按 26 个 Blueprint 实例分布，2026-11-20 更新）
+## 路由结构（297 个端点方法 / 295 条 rule，按 26 个 Blueprint 实例分布，2026-11-30 更新）
 
-> **口径**：288 = **端点方法数**（同一 rule 支持 GET/POST 两个方法时计 2）；286 = **rule 数**。两者都由 `create_app().url_map` 统计：26 个 Blueprint 实例共 **285 条 rule / 287 个方法**（`auth` 的 `/logout` 与 `info_pages` 的 `/` 各含 2 个方法），加上 Flask 自动注册的 `/static/<path:filename>`（GET）→ **286 条 rule / 288 个方法**。早期版本的 243 是 `@bp.route(...)` 装饰器文本计数，口径不同，现统一以审计脚本为准。
+> **口径**：297 = **端点方法数**（同一 rule 支持 GET/POST 两个方法时计 2）；295 = **rule 数**。两者都由 `create_app().url_map` 统计（⚠️ 要**扣掉 Flask 自动补的 HEAD / OPTIONS**，只算装饰器里显式声明的方法）。共 26 个 Blueprint 实例。
+> 早期版本的 243 是 `@bp.route(...)` 装饰器文本计数，口径不同，现统一以审计脚本为准。
+> ⚠️ **2026-11-30 复核发现这段数字已经过期**：文档写的是 288/286（2026-11-20 口径），
+> 实测 297/295 —— 中间加了 `stock_count_mobile` / `stock_zero` 等模块但没回头更新这段。
+> **凡是「当前是什么状态」的数字都会腐烂**，改完端点顺手刷一次（脚本文档见下）。
+>
+> 复核命令：`python tools/_audit_claude_md.py`（打印全量 url_map 分组 + 各表行数），
+> 或 `python tools/_help_page_inventory.py`（同口径 + 蓝图端点分布 + 页面路由清单）。
 
 所有端点已拆分到 `blueprints/` 目录下的 22 个蓝图文件（`point_count.py` / `stock.py` / `stock_count.py` / `stock_zero.py` 各内含 `bp` + `bp_api` 两个 Blueprint → 共 **26 个 Blueprint 实例**）+ 12 个辅助模块 + 1 个包标记 = 35 个 .py，主 `app.py` 只保留工厂、上下文、缓存、登录闸门、蓝图注册。
 
 > 复核命令：`python tools/_audit_claude_md.py`（打印全量 url_map 分组 + 各表行数，用于本文件对账）。
 >
 > ⚠️ 该脚本会 `create_app()`，**连带触发 `init_db()` 建表/迁移并向 `log/` 落盘**。只想读行数时改用只读连接：`sqlite3.connect("file:D:/worklog-app/worklog.db?mode=ro", uri=True)`。
+> 💡 `tools/_help_page_inventory.py` 用**一次性空库**（`_inventory_scratch.db`，跑完自删）跑 `create_app()`，**不碰生产库**，适合只想核对端点口径的场景。
 
 移动端走 `/m/*` 前缀（**免登录**，见 `app.py._AUTH_PUBLIC_PREFIXES`），便于微信里点链接直接用；登录后路径仍是 `/shipping-records` 等带中文业务的页。
 
@@ -250,9 +259,18 @@ worklog-app/
   - `POST /api/v1/fire-checks/<id>/images` 上传（multipart，字段名 `image`，`request.files.getlist` 收多张）
   - `DELETE /api/v1/fire-checks/images/<image_id>` 删图（DB 行 + 物理文件）
 
-### `blueprints/info_pages.py` — 信息展示 + stockout（11 个）
+### `blueprints/info_pages.py` — 信息展示 + stockout（12 个）
 
-- `/` 首页 · `/priceboard` 码数报价 · `/notice-color` 通知彩色版 · `/workflow` 业务流程 · `/warehouse` 仓库布局 · `/count-tips` 点数要点 · `/huandan-guide` 换单要点 · `/billing-tips` 开单要点 · `/stockout` 当前缺货
+- `/` 首页 · `/priceboard` 码数报价 · `/notice-color` 通知彩色版 · `/workflow` 业务流程 · `/warehouse` 仓库布局 · `/count-tips` 点数要点 · `/huandan-guide` 换单要点 · `/billing-tips` 开单要点 · **`/help` 使用手册（2026-11-30 新增）** · `/stockout` 当前缺货
+
+> **⭐ `/help` 使用手册**（`templates/help.html`，28.9 KB）：
+> 面向「第一次用的人」的手册页 —— 30 秒上手 / 11 个功能模块地图（带入口链接）/
+> 5 条核心 SOP / 8 条亮点特色 / 6 条常见问题 / 快捷入口表；
+> 左目录 + 右正文的文档布局，锚点跳转用 `scroll-margin-top: 80px` 避开吸顶导航。
+> **顶部 4 个统计数字走 `_help_stats()` 实时查库**（SKU / 单据 / 图片 / 流水），
+> **不写死快照** —— 否则就是踩坑点 §12 说的「写一个会腐烂的状态」；
+> 取不到就显示 `—`，绝不因某张表不存在让整页 500。
+> 入口有**两处**：导航「📊 运营信息 ▾ → 📘 使用手册」+ 首页快捷卡片。
 
 ### `blueprints/notice.py` — 通知（15 个）
 
@@ -3139,13 +3157,21 @@ lit('**b. ')     + '[^ ]*' + lit('每行两类图片')             # 容忍插�
 → 哪天最近 3 天恰好没有带图的入库单，`.order-images-area` 段就不存在，
 正则匹配不上 → **假红**（2026-11-28 日历翻页当天就翻出来 3 条）。
 
-**修法（2026-11-28）**：测试改成从库里**动态取**带 placement 图的入库单日期，
-再显式请求 `?start_date=<那天>&end_date=<那天>`，不再写死 `focus_date`。
-→ 4 条全绿，且不再随日历翻页漂移。
+**修法（2026-11-28）**：测试改成
+- 用**应用真正在用的那个库**（`models._db.DB_PATH`）取「带 placement 图的入库单日期」，
+  再显式请求 `?start_date=<那天>&end_date=<那天>`，不再写死 `focus_date`；
+- 查 `staff` 拿登录 session 的 `operator_id` 也用同一个库
+  —— 原来查库用**相对路径** `'worklog.db'`（= 生产库），而登录闸门是拿这个 id 去
+  **测试库**里查 staff 的 → 两个库对不上就 **302 跳登录页**，
+  断言变成「页面里没有 `.order-images-area`」这种看不懂的假红。
+→ **4 条全绿，且在全量跑里也绿**（前序测试改共享库也不会再把它带红）。
 
 **教训**：
 - **测试请求的 URL 参数必须先确认后端真的支持**。写之前先 grep 路由函数读了哪些参数；
   否则测试断言的是「最近 3 天」的数据，却以为自己在断言某天的数据。
+- ⚠️ **测试里查库要用 `models._db.DB_PATH`，别用相对路径 `'worklog.db'`** ——
+  相对路径命中的是**生产库**，而 app 渲染用的是**测试库**（pytest 下 = `worklog_test.db`）。
+  「查一个库、渲染另一个库」会产生一堆看不懂的假红（302 / 找不到段 / 数量对不上）。
 - ⚠️ **「假红」比「真红」更贵** —— 它会让人怀疑刚做完的改动，把干净的改动当成闯了祸。
   出现「新失败」时，**先证明是改动引起的还是日期/数据漂移引起的**，
   再决定修哪个（诊断脚本：`tools/check_placement_window_dependency.py`，

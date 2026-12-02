@@ -33,8 +33,16 @@ class InboundPlacementImageSeparationTests(unittest.TestCase):
         cls.client = cls.app.test_client()
         # 测试用 session:直接设 operator_id,绕开登录页
         # 找一个 active staff id
+        #
+        # ⚠️ 2026-11-28 修正:原来用**相对路径** 'worklog.db' → 命中的是**生产库**,
+        #    而 app 的登录闸门是拿 session 里的 id 去**应用真正在用的那个库**
+        #    (pytest 下 = worklog_test.db) 里查 staff。
+        #    → 两个库对不上时闸门直接 302 跳登录页,
+        #      断言就变成「页面里没有 .order-images-area」这种看不懂的假红。
+        #    → 统一用 models._db.DB_PATH,跟页面渲染同一个库。
         import sqlite3
-        conn = sqlite3.connect('worklog.db')
+        from models import _db
+        conn = sqlite3.connect(_db.DB_PATH)
         cur = conn.cursor()
         cur.execute('SELECT id FROM staff WHERE is_active=1 LIMIT 1')
         row = cur.fetchone()
@@ -44,7 +52,8 @@ class InboundPlacementImageSeparationTests(unittest.TestCase):
                 sess['operator_id'] = row[0]
 
     def _has_placement_order(self):
-        conn = sqlite3.connect('worklog.db')
+        from models import _db
+        conn = sqlite3.connect(_db.DB_PATH)
         cur = conn.cursor()
         cur.execute("""
             SELECT 1 FROM inbound_images WHERE source='placement' LIMIT 1
