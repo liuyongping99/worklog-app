@@ -1,0 +1,170 @@
+# -*- coding: utf-8 -*-
+"""过账后补充订单图与订单备注 —— 回归测试。
+
+覆盖设计文档 docs/superpowers/specs/2026-12-02-过账后补充订单图与备注-design.md。
+
+⚠️ 测试跑在 worklog_test.db(conftest 从生产库复制一份),不碰生产数据。
+⚠️ 排查失败必须**串行**跑 pytest —— 并发跑会抢同一个 worklog_test.db。
+"""
+import os
+import sqlite3
+import sys
+from datetime import datetime
+
+import pytest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+
+from tests import fake_png_stream  # noqa: E402
+
+# biz -> (订单表, 明细表, URL 前缀, 对手方列名)
+BIZ = {
+    'inbound':  ('inbound_orders',       'inbound_records',       'inbound-orders',  'supplier'),
+    'outbound': ('shipping_orders',      'shipping_records',      'shipping-orders', 'customer'),
+    'loading':  ('loading_orders',       'loading_order_records', 'loading-orders',  'customer'),
+}
+
+_SEQ = [0]
+
+# ⚠️ 三张订单表 + 三张明细表的 created_at 都是 NOT NULL 且**无默认值**,
+#   不显式给会直接 IntegrityError(同款见 tests/test_stock_outbound.py 的 datetime('now','localtime'))。
+_NOW = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+
+
+def _conn():
+    from models import get_db
+    return get_db()
+
+
+def _make_product(name, spec='', base_unit='码'):
+    """建一个 product 行,返回 product_id。
+
+    ⚠️ 故意关掉外键检查再插:生产库 product 表带一条悬空外键
+    (weight_category_id → product_weight_categories),而那张表全代码库不存在,
+    `PRAGMA foreign_keys=ON` 下 INSERT 直接报 no such table。
+    同款注释见 tests/test_stock_posting.py。
+    """
+    from models import DB_PATH
+    conn = sqlite3.connect(DB_PATH, timeout=30)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute('PRAGMA foreign_keys = OFF')
+        _SEQ[0] += 1
+        conn.execute(
+            'INSERT INTO product (product_code, product_name, category_id, specification, '
+            'base_unit, status, created_at, updated_at) '
+            "VALUES (?, ?, 1, ?, ?, 1, datetime('now','localtime'), datetime('now','localtime'))",
+            (f'TP{_SEQ[0]:06d}', name, spec, base_unit))
+        pid = int(conn.execute('SELECT last_insert_rowid()').fetchone()[0])
+        conn.commit()
+        return pid
+    finally:
+        conn.close()
+
+
+def _make_order(biz, date_str, party, lines, locked=True):
+    """建一张订单 + 明细行。lines = [(品名, 规格, 数量, 单位), ...]
+
+    列名按实际表结构动态取(PRAGMA table_info),避免三页各写一份 INSERT。
+    """
+    tbl, rec, _prefix, party_col = BIZ[biz]
+    conn = _conn()
+    try:
+        cols = {r[1] for r in conn.execute(f'PRAGMA table_info({tbl})')}
+        vals = {'date': date_str, party_col: party, 'order_num': 1,
+                'is_locked': 1 if locked else 0, 'warehouse_id': 1,
+                'img_cols': 3, 'order_note': '', 'doc_number': '',
+                'created_at': _NOW}
+        use = [c for c in vals if c in cols]
+        sql = f"INSERT INTO {tbl} ({', '.join(use)}) VALUES ({', '.join('?' * len(use))})"
+        cur = conn.execute(sql, [vals[c] for c in use])
+        oid = int(cur.lastrowid)
+        rcols = {r[1] for r in conn.execute(f'PRAGMA table_info({rec})')}
+        rvals = {'order_pk': oid, 'product_name': '', 'specification': '',
+                 'quantity': '', 'unit': '', 'remark': '', 'sort_order': 0,
+                 'created_at': _NOW}
+        ruse = [c for c in ('order_pk', 'product_name', 'specification', 'quantity',
+                            'unit', 'remark', 'created_at', 'sort_order') if c in rcols]
+        rids = []
+        for i, (name, spec, qty, unit) in enumerate(lines, start=1):
+            rvals.update(product_name=name, specification=spec, quantity=str(qty),
+                         unit=unit, sort_order=i)
+            rsql = f"INSERT INTO {rec} ({', '.join(ruse)}) VALUES ({', '.join('?' * len(ruse))})"
+            rids.append(int(conn.execute(rsql, [rvals[c] for c in ruse]).lastrowid))
+        conn.commit()
+        return oid, rids
+    finally:
+        conn.close()
+
+
+def _post(client, biz, oid):
+    """调真实过账端点,返回响应 JSON。"""
+    _tbl, _rec, prefix, _party = BIZ[biz]
+    r = client.post(f'/api/v1/{prefix}/{oid}/post')
+    assert r.status_code == 200, r.get_data(as_text=True)
+    data = r.get_json()
+    assert data['success'] is True, data
+    assert data['posted_count'] >= 1, data
+    return data
+
+
+@pytest.fixture
+def operator(client):
+    """造一个文员并给 client 挂上登录态(改账类 API 需要 current_operator)。"""
+    conn = _conn()
+    try:
+        conn.execute(
+            "INSERT INTO staff (name, role, is_active, created_at) "
+            "VALUES (?, ?, 1, datetime('now','localtime'))", ('过账后编辑测试员', '文员'))
+        conn.commit()
+        sid = int(conn.execute('SELECT last_insert_rowid()').fetchone()[0])
+    finally:
+        conn.close()
+    with client.session_transaction() as sess:
+        sess['operator_id'] = sid
+    return sid
+
+
+def _posted_order(client, biz, tag):
+    """造一张「已过账 + 锁定」的订单,返回 (order_id, record_ids, product_id)。"""
+    name = f'{tag}测试布'
+    pid = _make_product(name, 'A1', base_unit='码')
+    oid, rids = _make_order(biz, '2026-12-02', f'{tag}对手方', [(name, 'A1', 10, 'y')])
+    _post(client, biz, oid)
+    return oid, rids, pid
+
+
+# ── 判据 1 · 已过账 + 锁定 → 订单头备注放行 ──────────────────────
+@pytest.mark.parametrize('biz', ['inbound', 'outbound', 'loading'])
+def test_posted_order_allows_order_note(client, operator, biz):
+    oid, _rids, _pid = _posted_order(client, biz, f'备注放行-{biz}')
+    _tbl, _rec, prefix, _party = BIZ[biz]
+
+    r = client.patch(f'/api/v1/{prefix}/{oid}', json={'order_note': '过账后补的订单备注'})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert r.get_json()['order_note'] == '过账后补的订单备注'
+
+
+# ── 判据 2 · 未过账 + 锁定 → 订单头备注仍冻结（回归护栏）─────────
+@pytest.mark.parametrize('biz', ['inbound', 'outbound', 'loading'])
+def test_locked_but_not_posted_still_blocks_order_note(client, operator, biz):
+    name = f'未过账-{biz}测试布'
+    _make_product(name, 'A1', base_unit='码')
+    oid, _rids = _make_order(biz, '2026-12-02', '未过账对手方', [(name, 'A1', 10, 'y')])
+    _tbl, _rec, prefix, _party = BIZ[biz]
+
+    r = client.patch(f'/api/v1/{prefix}/{oid}', json={'order_note': '不该写进去'})
+    assert r.status_code == 403, r.get_data(as_text=True)
+    assert '锁定' in r.get_json()['error']
+
+
+# ── 判据 6 · 已过账 + 锁定 → 单据编号(doc_number)放行 ─────────────
+@pytest.mark.parametrize('biz', ['inbound', 'outbound', 'loading'])
+def test_posted_order_allows_doc_number(client, operator, biz):
+    oid, _rids, _pid = _posted_order(client, biz, f'单据编号-{biz}')
+    _tbl, _rec, prefix, _party = BIZ[biz]
+
+    r = client.patch(f'/api/v1/{prefix}/{oid}', json={'doc_number': 'TD-20261202-001'})
+    assert r.status_code == 200, r.get_data(as_text=True)
+    assert r.get_json()['doc_number'] == 'TD-20261202-001'

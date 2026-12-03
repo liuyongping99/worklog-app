@@ -917,7 +917,12 @@ def api_v1_shipping_orders_update(order_id):
         return jsonify({'success': True, 'date': new_date, 'customer': new_customer, 'order_num': new_order_num, 'order_note': note})
 
     if 'order_note' in data:
-        if order.get('is_locked'):
+        # 2026-12-02 过账后放行:已扣减库存的单允许改订单头备注。
+        # 判据 = A6 解锁守卫的同一口径(has_live_posting:还有没被冲销的入账流水)。
+        # ⚠️ 只放行「单字段 order_note」这一个分支 —— 上面的「备注+客户+日期」复合分支不动,
+        #    改日期/客户仍需红字冲销(后端不依赖前端自觉)。
+        from blueprints.stock_posting import has_live_posting
+        if order.get('is_locked') and not has_live_posting('outbound', order_id):
             return jsonify({'success': False, 'error': '订单已锁定，无法修改备注'}), 403
         note = str(data['order_note']).strip()
         ShippingOrder.set_note(order_id, note)
@@ -925,7 +930,9 @@ def api_v1_shipping_orders_update(order_id):
         return jsonify({'success': True, 'order_note': note})
 
     if 'doc_number' in data:
-        if order.get('is_locked'):
+        # 2026-12-02 过账后放行:单据编号是订单头字段,过账不读它。
+        from blueprints.stock_posting import has_live_posting
+        if order.get('is_locked') and not has_live_posting('outbound', order_id):
             return jsonify({'success': False, 'error': '订单已锁定，无法修改单据编号'}), 403
         doc_number = str(data['doc_number']).strip()[:200]
         ShippingOrder.set_doc_number(order_id, doc_number)
