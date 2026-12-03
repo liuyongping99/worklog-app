@@ -27,7 +27,10 @@ import pytest
 
 # 项目根目录
 ROOT = Path(__file__).resolve().parent.parent
-PROD_DB = ROOT / 'worklog.db'
+# 源库路径可用 WORKLOG_PROD_DB 覆盖 —— git worktree 里没有自己的 worklog.db,
+# 用它指向主仓库的库即可,不必在 worktree 里留第二份生产数据副本。
+# 不设时行为与从前完全一致(用仓库根目录的 worklog.db)。
+PROD_DB = Path(os.environ.get('WORKLOG_PROD_DB') or (ROOT / 'worklog.db'))
 # 测试库按进程唯一 —— 见文件头 docstring 的「为什么不是固定名」。
 # 想指定固定路径调试时设 WORKLOG_TEST_DB。
 TEST_DB = Path(os.environ.get('WORKLOG_TEST_DB')
