@@ -15,6 +15,10 @@
 .inbound-page .date-group[data-locked="1"] .lock-show { display: inline-block !important; }
 .inbound-page .date-group[data-locked="0"] .lock-hide { display: inline-block !important; }
 .inbound-page .date-group[data-locked="0"] .lock-show { display: none !important; }
+/* 2026-12-02 过账后放行:该单已扣减库存,但「订单图 / 订单备注」不进账,允许补。
+   ⚠️ 本规则必须排在 .lock-hide 规则之后 —— 两条规则都带 !important、特异性相同,
+      源顺序决定胜负;放错位置放行不生效。 */
+.inbound-page .date-group[data-posted="1"] .posted-allow { display: inline-block !important; }
 /* 2026-10-24: 订单锁定后,操作列 lock-show 状态标识 ("已核查" / "点数") —— 与出货对齐 */
 .inbound-page .record-table .actions-cell .status-badge {
     display: inline-block;
@@ -730,7 +734,7 @@
     <!-- 入库单列表 -->
     {% for group in groups %}
     {% set sp = group.stock_post or {} %}
-    <div class="section date-group{% if sp.needs_posting %} post-required{% endif %}" data-order-id="{{ group.id }}" data-locked="{{ '1' if group.is_locked else '0' }}">
+    <div class="section date-group{% if sp.needs_posting %} post-required{% endif %}" data-order-id="{{ group.id }}" data-locked="{{ '1' if group.is_locked else '0' }}" data-posted="{{ '1' if sp.has_live_posting else '0' }}">
         <div class="group-header">
             <span class="group-date">{{ group.date }}</span>
             <span class="group-supplier">{{ group.supplier }}</span>
@@ -746,11 +750,14 @@
                 {% endif %}
                 {% if sp.skipped %}<span class="stock-badge badge-skip" title="{{ sp.skipped }} 行未入账(点「过账」看原因)">⚠ {{ sp.skipped }} 行未入账</span>{% endif %}
             </span>
-            <!-- 紧邻订单号：批量添加 / 备注 / 上传图片 -->
-            <div style="display: flex; gap: 0.5rem;" class="lock-hide">
-                <button class="btn btn-sm" style="background: linear-gradient(135deg, #00b894, #00cec9); color: #fff; font-weight: 600; border: none; box-shadow: 0 2px 6px rgba(0,184,148,.35);" onclick="openSmartFill({{ group.id }}, '{{ group.date }}', '{{ group.supplier }}')">🧠 智能添加</button>
-                <button type="button" class="btn btn-sm note-btn" style="background:#a29bfe; color:#fff;{% if group.order_note %} box-shadow: 0 0 0 2px #6c5ce7;{% endif %}" data-pk="{{ group.id }}" data-note="{{ group.order_note|e }}" title="{% if group.order_note %}修改备注{% else %}添加备注{% endif %}">📝 备注</button>
-                <button class="btn btn-sm lock-hide" style="background: #6c5ce7; color: white;" onclick="openImageModal({{ group.id }})">📷 上传图片</button>
+            <!-- 紧邻订单号：批量添加 / 备注 / 上传图片
+                 ⚠️ 2026-12-02:lock-hide 从 wrapper 移到各按钮上 ——
+                    wrapper 级 lock-hide 会把「智能添加」一起放行(它必须冻结)。
+                    📝 备注 / 📷 上传图片 加 posted-allow,过账时仍可见。 -->
+            <div style="display: flex; gap: 0.5rem;">
+                <button class="btn btn-sm lock-hide" style="background: linear-gradient(135deg, #00b894, #00cec9); color: #fff; font-weight: 600; border: none; box-shadow: 0 2px 6px rgba(0,184,148,.35);" onclick="openSmartFill({{ group.id }}, '{{ group.date }}', '{{ group.supplier }}')">🧠 智能添加</button>
+                <button type="button" class="btn btn-sm note-btn lock-hide posted-allow" style="background:#a29bfe; color:#fff;{% if group.order_note %} box-shadow: 0 0 0 2px #6c5ce7;{% endif %}" data-pk="{{ group.id }}" data-note="{{ group.order_note|e }}" title="{% if group.order_note %}修改备注{% else %}添加备注{% endif %}">📝 备注</button>
+                <button class="btn btn-sm lock-hide posted-allow" style="background: #6c5ce7; color: white;" onclick="openImageModal({{ group.id }})">📷 上传图片</button>
             </div>
             <!-- 推到最右：删除 / 锁定 -->
             <div style="margin-left: auto; display: flex; gap: 0.5rem;" class="lock-hide">
@@ -1609,11 +1616,17 @@ setTimeout(() => {
             body: JSON.stringify({is_locked: lock})
         })
             .then(function(r) {
-                if (!r.ok) throw new Error('请求失败');
-                return r.json();
+                // ⚠️ **不要抛笼统的「请求失败」** ——
+                //   A6 守卫会对「已扣减库存的订单解锁」返回 403,
+                //   服务端 body 里的「该订单已扣减库存,请先红字冲销后再解锁」
+                //   才是用户唯一看得懂、能照着做的信息,必须原样带到界面上。
+                //   (出货页 toggleLock 已是这个写法,这里对齐)
+                return r.json().catch(function() {
+                    return {success: false, error: '操作失败(HTTP ' + r.status + ')'};
+                });
             })
             .then(function(data) {
-                if (!data.success) { pageToast('操作失败', 'error'); return; }
+                if (!data.success) { pageToast(data.error || '操作失败', 'error'); return; }
                 var dg = document.querySelector('.date-group[data-order-id="' + orderId + '"]');
                 if (dg) {
                     dg.setAttribute('data-locked', data.is_locked ? '1' : '0');

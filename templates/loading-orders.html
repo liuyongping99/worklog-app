@@ -35,6 +35,10 @@
    导致「✓ 点数」「✓ 已核查」徽章在【未锁定】订单上也照常显示。 */
 .date-group[data-locked="0"] .lock-hide { display: inline-block !important; }
 .date-group[data-locked="0"] .lock-show { display: none !important; }
+/* 2026-12-02 过账后放行:该单已扣减库存,但「订单图 / 订单备注」不进账,允许补。
+   ⚠️ 本规则必须排在 .lock-hide 规则之后 —— 两条规则都带 !important、特异性相同,
+      源顺序决定胜负;放错位置放行不生效。 */
+.date-group[data-posted="1"] .posted-allow { display: inline-block !important; }
 .img-count-badge { background: var(--page-accent); color: white; padding: 0.15rem 0.4rem; border-radius: var(--radius-lg); font-size: var(--font-xs); }
 .loading-page .record-table th { font-size: var(--font-sm); }
 .loading-page .record-table td { font-size: var(--font-base); }
@@ -496,7 +500,7 @@
     {% if groups %}
         {% for group in groups %}
         {% set sp = group.stock_post or {} %}
-        <div class="date-group{% if sp.needs_posting %} post-required{% endif %}" data-order-pk="{{ group.order_pk }}" data-locked="{{ '1' if group.is_locked else '0' }}" data-img-cols="{{ group.img_cols | default(3) }}" data-page-node-id="KYRZE35gum9i3ehvcTGEYP">
+        <div class="date-group{% if sp.needs_posting %} post-required{% endif %}" data-order-pk="{{ group.order_pk }}" data-locked="{{ '1' if group.is_locked else '0' }}" data-posted="{{ '1' if sp.has_live_posting else '0' }}" data-img-cols="{{ group.img_cols | default(3) }}" data-page-node-id="KYRZE35gum9i3ehvcTGEYP">
             <div class="group-header" style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem;" data-page-node-id="35UBexSx2RAWvT5yPttT8K">
                 <div style="display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap;" data-page-node-id="fb1E4YW4PWCosbIon1oDI0">
                     <span class="group-date" data-page-node-id="A9HbqfNpvKqYtTo5Urbk8T">{{ group.date }}</span>
@@ -537,8 +541,8 @@
                                 onclick="openStockReverseModal({{ group.order_pk }})">↩ 冲销</button>
                     </span>
                     <button type="button" class="smart-add-btn lock-hide" style="background:#ffeaa7; color:#2d3436; border:none; border-radius:4px; padding:0.3rem 0.6rem; font-size:0.78rem; cursor:pointer;" data-pk="{{ group.order_pk }}" data-date="{{ group.date }}" data-customer="{{ group.customer or '' }}" data-page-node-id="59yFP8Ga1n201w4xLuPYBA">🧠 智能添加</button>
-                    <button type="button" class="note-btn lock-hide" style="background:#a29bfe; color:#fff; border:none; border-radius:4px; padding:0.3rem 0.6rem; font-size:0.78rem; cursor:pointer;{% if group.order_note %} box-shadow: 0 0 0 2px #6c5ce7;{% endif %}" data-pk="{{ group.order_pk }}" data-note="{{ group.order_note|e }}" title="{% if group.order_note %}修改备注{% else %}添加备注{% endif %}" data-page-node-id="8VNFvheHpgPQXiNCF3jDTD">📝 备注</button>
-                    <button type="button" class="upload-btn-sm lock-hide" onclick="openImageModal({{ group.order_pk }})" data-page-node-id="LYDLKAvk9lRJj7WYLJtDkL">📷 图片</button>
+                    <button type="button" class="note-btn lock-hide posted-allow" style="background:#a29bfe; color:#fff; border:none; border-radius:4px; padding:0.3rem 0.6rem; font-size:0.78rem; cursor:pointer;{% if group.order_note %} box-shadow: 0 0 0 2px #6c5ce7;{% endif %}" data-pk="{{ group.order_pk }}" data-note="{{ group.order_note|e }}" title="{% if group.order_note %}修改备注{% else %}添加备注{% endif %}" data-page-node-id="8VNFvheHpgPQXiNCF3jDTD">📝 备注</button>
+                    <button type="button" class="upload-btn-sm lock-hide posted-allow" onclick="openImageModal({{ group.order_pk }})" data-page-node-id="LYDLKAvk9lRJj7WYLJtDkL">📷 图片</button>
                 </div>
                 <div style="display:flex; align-items:center; gap:0.5rem; margin-left:auto;" data-page-node-id="8sMRATcnQhXCsmGVtEVhSL">
                     <button type="button" class="lock-btn lock-hide" onclick="toggleLock({{ group.order_pk }})" data-page-node-id="uYs1DkFC3FWrJAt1p2SIzY">🔒 锁定</button>

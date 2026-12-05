@@ -17,6 +17,10 @@
 .date-group[data-locked="1"] .lock-show { display: inline-block !important; }
 .date-group[data-locked="0"] .lock-hide { display: inline-block !important; }
 .date-group[data-locked="0"] .lock-show { display: none !important; }
+/* 2026-12-02 过账后放行:该单已扣减库存,但「订单图 / 订单备注」不进账,允许补。
+   ⚠️ 本规则必须排在 .lock-hide 规则之后 —— 两条规则都带 !important、特异性相同,
+      源顺序决定胜负;放错位置放行不生效。 */
+.date-group[data-posted="1"] .posted-allow { display: inline-block !important; }
 /* 2026-11-21 阶段 9:扣减状态徽章 + 扣减/冲销按钮容器
    ⚠️ 徽章与按钮**不受 lock-hide / lock-show 控制** —— 锁定前也要看得见(禁用态),
       提示用户先锁定;锁上后按钮自动可用,不用刷新页面。 */
@@ -866,7 +870,7 @@ document.getElementById('voiceInputBtn').addEventListener('click', function () {
             <span class="eod-flags" data-eod-flags>{{ eod.flags_text if eod else '' }}</span>
         </div>
         {% endif %}
-        <div class="date-group{% if sp.needs_posting %} post-required{% endif %}" data-order-id="{{ group.id }}" data-locked="{{ '1' if group.is_locked else '0' }}">
+        <div class="date-group{% if sp.needs_posting %} post-required{% endif %}" data-order-id="{{ group.id }}" data-locked="{{ '1' if group.is_locked else '0' }}" data-posted="{{ '1' if sp.has_live_posting else '0' }}">
             <div class="group-header" data-order-id="{{ group.id }}" data-locked="{{ 1 if group.is_locked else 0 }}">
                 <span class="group-date">📅 {{ group.date }}</span>
                 <span class="group-customer">{{ group.customer }}</span>
@@ -909,9 +913,9 @@ document.getElementById('voiceInputBtn').addEventListener('click', function () {
                     {% endif %}
                 </span>
                 <span class="lock-hide smart-add-btn btn btn-sm" style="background:#ffeaa7; color:#2d3436;" data-pk="{{ group.id }}" data-date="{{ group.date }}" data-customer="{{ group.customer }}">🧠 智能添加</span>
-                <button type="button" class="btn btn-sm note-btn lock-hide" style="background:#a29bfe; color:#fff;{% if group.order_note %} box-shadow: 0 0 0 2px #6c5ce7;{% endif %}" data-pk="{{ group.id }}" data-note="{{ group.order_note|e }}" title="{% if group.order_note %}修改备注{% else %}添加备注{% endif %}">📝 备注</button>
+                <button type="button" class="btn btn-sm note-btn lock-hide posted-allow" style="background:#a29bfe; color:#fff;{% if group.order_note %} box-shadow: 0 0 0 2px #6c5ce7;{% endif %}" data-pk="{{ group.id }}" data-note="{{ group.order_note|e }}" title="{% if group.order_note %}修改备注{% else %}添加备注{% endif %}">📝 备注</button>
                 <button type="button" class="btn btn-sm ai-match-btn lock-hide" data-order-id="{{ group.id }}" style="background:#00b894; color:#fff;" title="整单 OCR + DeepSeek 比对所有行级标签">🤖 AI 匹配</button>
-                <button type="button" class="btn btn-sm lock-hide" style="background:#6c5ce7; color:#fff;" onclick="openImageModal('{{ group.id }}')">📷 图片</button>
+                <button type="button" class="btn btn-sm lock-hide posted-allow" style="background:#6c5ce7; color:#fff;" onclick="openImageModal('{{ group.id }}')">📷 图片</button>
                 {% if order_images.get(group.id) %}
                 <span style="font-size:0.7rem; color:#6c5ce7; margin-left:0.25rem;"> ({{ order_images.get(group.id)|length }})</span>
                 {% endif %}
