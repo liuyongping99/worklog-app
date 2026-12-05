@@ -226,3 +226,32 @@ def test_posted_order_still_blocks_composite_edit(client, operator, biz):
         conn.close()
     assert row['date'] == '2026-12-02', '日期被改了 —— 复合分支没冻住'
     assert row[party_col] == f'{tag}对手方', '对手方被改了 —— 复合分支没冻住'
+
+
+# ── 判据 3 · 已过账 + 锁定 → 订单级图放行 ────────────────────────
+@pytest.mark.parametrize('biz', ['inbound', 'outbound', 'loading'])
+def test_posted_order_allows_order_image(client, operator, biz):
+    oid, _rids, _pid = _posted_order(client, biz, f'订单图放行-{biz}')
+    _tbl, _rec, prefix, _party = BIZ[biz]
+
+    data = {'image': (fake_png_stream(), 'order.png')}
+    r = client.post(f'/api/v1/{prefix}/{oid}/images',
+                    data=data, content_type='multipart/form-data')
+    assert r.status_code == 201, r.get_data(as_text=True)
+
+
+# ── 判据 4 · 未过账 + 锁定 → 订单级图仍冻结（回归护栏）──────────
+@pytest.mark.parametrize('biz', ['inbound', 'outbound', 'loading'])
+def test_locked_but_not_posted_still_blocks_order_image(client, operator, biz):
+    name = f'未过账图-{biz}测试布'
+    _make_product(name, 'A1', base_unit='码')
+    # ⚠️ 对手方名必须与别的用例不同 —— 出货/装柜订单表有 UNIQUE(date, customer, order_num),
+    #    而夹具的 order_num 恒为 1;与上面 order_note 护栏用例同用 '未过账对手方' 会直接 IntegrityError。
+    oid, _rids = _make_order(biz, '2026-12-02', f'未过账图-{biz}对手方',
+                             [(name, 'A1', 10, 'y')])
+    _tbl, _rec, prefix, _party = BIZ[biz]
+
+    data = {'image': (fake_png_stream(), 'order.png')}
+    r = client.post(f'/api/v1/{prefix}/{oid}/images',
+                    data=data, content_type='multipart/form-data')
+    assert r.status_code == 403, r.get_data(as_text=True)

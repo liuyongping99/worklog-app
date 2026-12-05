@@ -865,7 +865,10 @@ def api_v1_loading_orders_upload_image(order_id):
     order = LoadingOrder.get_by_id(order_id)
     if not order:
         return jsonify({'success': False, 'error': '订单不存在'}), 404
-    if order.get('is_locked'):
+    # 2026-12-02 过账后放行:已扣减库存的单仍可补订单级照片(图片不进账)。
+    # 判据 = A6 解锁守卫的同一口径(has_live_posting:还有没被冲销的入账流水)。
+    from blueprints.stock_posting import has_live_posting
+    if order.get('is_locked') and not has_live_posting('loading', order['id']):
         return jsonify({'success': False, 'error': '订单已锁定，无法上传图片'}), 403
 
     upload_dir, date_str = get_helpers_upload_dir()
