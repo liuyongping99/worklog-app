@@ -195,3 +195,7 @@ docs/superpowers/regression/dialog_confirm_*.png
 tools/_crops_qb_*.png
 tools/_qb_backup_path.txt
 tools/_zzb_backup_path.txt
+
+# ===== 2026-12-05 tools 收敛：一次性脚本本地归档（不进仓） =====
+# tools/ 只保留可复用脚本；历史批量导入 / 裁图 / 审计凭证移至 scratchtools/ 本地归档。
+/scratchtools/
