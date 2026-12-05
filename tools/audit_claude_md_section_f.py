@@ -24,6 +24,16 @@ with io.open(DOC, encoding='utf-8') as f:
     lines = f.readlines()
 text = ''.join(lines)
 
+# 2026-12-05：「关键实现细节」§3 的引擎对照表已迁到 关键实现细节.md，
+# 5 条引擎断言改在合并文本上查（其它断言仍只查 CLAUDE.md，避免重复计数）。
+IMPL_DOC = os.path.join(os.path.dirname(DOC), '关键实现细节.md')
+with io.open(IMPL_DOC, encoding='utf-8') as f:
+    text_all = text + f.read()
+ENGINE_ASSERTIONS = {
+    '技术栈 moonshot 引擎', '技术栈 paddleocr 引擎', '技术栈 deepseek 引擎',
+    '技术栈 minimax 引擎', '技术栈 复合引擎',
+}
+
 # (落点名, 判定:正则 or None=只查存在, 期望最少命中数)
 
 
@@ -77,7 +87,7 @@ print('=' * 74)
 print('CLAUDE.md §f 落点完整性自检')
 print('=' * 74)
 for name, pat, least in CHECKS:
-    hits = len(re.findall(pat, text))
+    hits = len(re.findall(pat, text_all if name in ENGINE_ASSERTIONS else text))
     ok = hits >= least
     if not ok:
         fail += 1

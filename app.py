@@ -9,7 +9,7 @@
 - init_db()
 
 各业务模块的端点：
-- blueprints/basic_records.py — 工作经验/错误经验/待办/车辆维护
+- blueprints/basic_records.py — 工作经验/错误经验/待办/车辆维护/消防检查/水电巡查
 - blueprints/info_pages.py — 首页/价格板/通知彩色版/工作流/仓库/计数要点/换单要点/开单要点/当前缺货
 - blueprints/notice.py — 公司通知 + REST API
 - blueprints/products.py — 商品单位/商品类型/产品管理 + REST API

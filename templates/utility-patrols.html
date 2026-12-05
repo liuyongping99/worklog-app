@@ -1,0 +1,665 @@
+{% extends "base.html" %}
+
+{% block content %}
+<style>
+.up-page .card-title { color: #1971c2; border-bottom-color: #d0ebff; }
+.up-page .form-grid {
+    display: grid;
+    grid-template-columns: 140px 1fr 140px 140px;
+    gap: 0.75rem; align-items: end;
+}
+.up-page .form-grid label { display: block; font-weight: 600; font-size: 0.85rem; margin-bottom: 0.25rem; }
+.up-page select, .up-page input, .up-page textarea {
+    width: 100%; padding: 0.4rem 0.6rem;
+    border: 1px solid #dfe6e9; border-radius: 6px;
+    font-size: 0.9rem; background: #fff;
+    box-sizing: border-box;
+}
+.up-page select:focus, .up-page input:focus, .up-page textarea:focus {
+    outline: none; border-color: #1971c2;
+    box-shadow: 0 0 0 2px rgba(25,113,194,0.1);
+}
+.up-page .form-row { margin-top: 0.75rem; }
+.up-page .form-row label { display: block; font-weight: 600; font-size: 0.85rem; margin-bottom: 0.25rem; }
+.up-page .form-row textarea {
+    width: 100%; padding: 0.4rem 0.6rem;
+    border: 1px solid #dfe6e9; border-radius: 6px;
+    font-size: 0.9rem; background: #fff;
+    resize: vertical; min-height: 2.2rem;
+    box-sizing: border-box;
+}
+.up-page .form-hint { font-size: 0.78rem; color: #adb5bd; margin-top: 0.2rem; }
+/* ── 汇总条 ── */
+.up-page .stat-bar {
+    display: flex; gap: 0.75rem; flex-wrap: wrap;
+    margin-bottom: 1rem; align-items: center;
+}
+.up-page .stat-chip {
+    display: inline-flex; align-items: baseline; gap: 0.35rem;
+    padding: 0.35rem 0.8rem; border-radius: 16px;
+    font-size: 0.85rem; font-weight: 600;
+}
+.up-page .stat-chip b { font-size: 1.05rem; }
+.up-page .stat-total { background: #f1f3f5; color: #636e72; }
+.up-page .stat-fault { background: #fff5f5; color: #e03131; }
+.up-page .stat-normal { background: #e8f5e9; color: #27ae60; }
+.up-page .filter-toggle {
+    margin-left: auto; font-size: 0.85rem; color: #636e72;
+    cursor: pointer; user-select: none;
+    padding: 0.35rem 0.8rem; border: 1px solid #dfe6e9;
+    border-radius: 16px; background: #fff;
+}
+.up-page .filter-toggle.on { border-color: #e03131; color: #e03131; background: #fff5f5; }
+/* ── 列表 ── */
+.up-page .up-table { width: 100%; border-collapse: collapse; }
+.up-page .up-table th {
+    background: #f8f9fa; padding: 0.6rem 0.75rem;
+    text-align: left; font-size: 0.82rem; color: #868e96;
+    border-bottom: 2px solid #e9ecef;
+}
+.up-page .up-table td {
+    padding: 0.65rem 0.75rem; border-bottom: 1px solid #f1f3f5;
+    font-size: 0.92rem; vertical-align: top;
+}
+.up-page .up-table tr:hover td { background: #f6fbff; }
+.up-page .up-table tr.row-fault td { background: #fffafa; }
+.up-page .up-table tr.row-fault:hover td { background: #fff2f2; }
+.up-page .date-col { color: #636e72; font-size: 0.88rem; white-space: nowrap; }
+.up-page .loc-badge {
+    background: #f1f3f5; color: #495057;
+    border: 1px solid #dee2e6;
+    padding: 0.2rem 0.6rem; border-radius: 12px;
+    font-weight: 600; font-size: 0.85rem; white-space: nowrap;
+}
+.up-page .reading-cell { font-variant-numeric: tabular-nums; font-weight: 600; color: #1971c2; }
+.up-page .reading-empty { color: #adb5bd; font-weight: 400; }
+.up-page .status-badge {
+    padding: 0.2rem 0.6rem; border-radius: 12px;
+    font-weight: 700; font-size: 0.83rem; white-space: nowrap;
+}
+.up-page .st-fault { background: #fff5f5; color: #e03131; }
+.up-page .st-normal { background: #e8f5e9; color: #27ae60; }
+.up-page .fault-cell { white-space: pre-wrap; word-break: break-word; color: #e03131; font-weight: 600; }
+.up-page .fault-empty { color: #adb5bd; font-weight: 400; }
+.up-page .remark-cell { color: #868e96; font-size: 0.88rem; white-space: pre-wrap; }
+.up-page .remark-cell.has-content { color: #555; }
+.up-page .empty-state { text-align: center; padding: 3rem 1rem; color: #bbb; }
+.up-page .empty-state .icon { font-size: 3.5rem; margin-bottom: 1rem; }
+.up-page .edit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+.up-page .edit-grid label { display: block; font-weight: 600; font-size: 0.85rem; margin-bottom: 0.25rem; }
+.up-page .edit-grid input, .up-page .edit-grid select, .up-page .edit-grid textarea {
+    width: 100%; padding: 0.4rem 0.6rem;
+    border: 1px solid #dfe6e9; border-radius: 6px;
+    font-size: 0.9rem; background: #fff; box-sizing: border-box;
+}
+.up-page .edit-grid textarea { resize: vertical; }
+.up-page .edit-grid input:focus, .up-page .edit-grid select:focus, .up-page .edit-grid textarea:focus {
+    outline: none; border-color: #1971c2;
+    box-shadow: 0 0 0 2px rgba(25,113,194,0.1);
+}
+/* ── 记录下方的图片子行 ── */
+.up-page .up-img-cell { padding: 0.5rem 0.75rem 0.75rem; background: #fcfcfd; }
+.up-page .up-img-head {
+    display: flex; align-items: center; gap: 0.5rem;
+    font-size: 0.78rem; color: #868e96; margin-bottom: 0.4rem;
+}
+.up-page .up-img-count { color: #adb5bd; }
+.up-page .up-img-grid {
+    display: grid; gap: 0.5rem;
+    grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+}
+.up-page .up-img-item {
+    position: relative; aspect-ratio: 1 / 1;
+    border: 1px solid #dfe6e9; border-radius: 6px;
+    overflow: hidden; background: #f1f3f5;
+}
+.up-page .up-img-item img {
+    width: 100%; height: 100%; object-fit: cover;
+    cursor: pointer; display: block;
+}
+.up-page .up-img-del {
+    position: absolute; top: 3px; right: 3px;
+    width: 20px; height: 20px; padding: 0; line-height: 1;
+    background: rgba(214, 48, 49, 0.85); color: #fff;
+    border: none; border-radius: 50%; cursor: pointer;
+    font-size: 0.75rem;
+}
+.up-page .up-img-del:hover { background: #d63031; }
+.up-page .up-img-add {
+    aspect-ratio: 1 / 1;
+    width: 100%; padding: 0;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 0.2rem;
+    border: 1px dashed #ced4da; border-radius: 6px;
+    background: #fff; color: #adb5bd;
+    cursor: pointer; font-size: 1.1rem; user-select: none;
+    font-family: inherit; line-height: 1.2;
+}
+.up-page .up-img-add:hover { border-color: #1971c2; color: #1971c2; background: #f4faff; }
+.up-page .up-img-add-text { font-size: 0.72rem; }
+/* ── 添加图片弹框：粘贴区 + 待上传队列 ── */
+.up-page .up-paste-zone {
+    border: 2px dashed #ced4da; border-radius: 8px;
+    padding: 1.25rem 1rem; text-align: center;
+    background: #fafbfc; cursor: text;
+}
+.up-page .up-paste-zone:focus {
+    outline: none; border-color: #1971c2; background: #f4faff;
+}
+.up-page .up-paste-icon { font-size: 1.8rem; margin-bottom: 0.35rem; }
+.up-page .up-paste-text { font-size: 0.88rem; color: #636e72; line-height: 1.6; }
+.up-page .up-paste-sub { color: #adb5bd; font-size: 0.8rem; }
+.up-page .up-paste-zone .btn { margin-top: 0.6rem; }
+.up-page .up-queue {
+    display: grid; gap: 0.5rem; margin-top: 0.75rem;
+    grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+}
+.up-page .up-queue:empty { display: none; }
+.up-page .up-queue-item {
+    position: relative; border: 1px solid #dfe6e9; border-radius: 6px;
+    overflow: hidden; background: #f8f9fa;
+}
+.up-page .up-queue-item img {
+    width: 100%; aspect-ratio: 1 / 1; object-fit: cover; display: block;
+}
+.up-page .up-queue-name {
+    font-size: 0.7rem; color: #868e96; padding: 0.25rem 0.35rem;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.up-page .up-queue-del {
+    position: absolute; top: 3px; right: 3px;
+    width: 20px; height: 20px; padding: 0; line-height: 1;
+    background: rgba(214, 48, 49, 0.85); color: #fff;
+    border: none; border-radius: 50%; cursor: pointer; font-size: 0.75rem;
+}
+@media (max-width: 640px) {
+    .up-page .form-grid { grid-template-columns: 1fr 1fr; }
+    .up-page .edit-grid { grid-template-columns: 1fr; }
+}
+</style>
+
+<!-- 新增水电巡查记录 -->
+<div class="card up-page">
+    <h2 class="card-title">💧⚡ 记录水电巡查</h2>
+    <form action="/utility-patrols/add" method="POST">
+        <div class="form-grid">
+            <div>
+                <label for="date">日期</label>
+                <input type="date" id="date" name="date" required>
+            </div>
+            <div>
+                <label for="location">巡查部位 / 表位</label>
+                <input type="text" id="location" name="location" placeholder="例如：成品仓 / 车间 / 办公楼">
+            </div>
+            <div>
+                <label for="water_reading">水表度数</label>
+                <input type="number" id="water_reading" name="water_reading" step="0.001" min="0" placeholder="本次读数">
+            </div>
+            <div>
+                <label for="electric_reading">电表度数</label>
+                <input type="number" id="electric_reading" name="electric_reading" step="0.001" min="0" placeholder="本次读数">
+            </div>
+        </div>
+        <div class="form-row">
+            <label for="fault_info">故障信息</label>
+            <textarea id="fault_info" name="fault_info" rows="2" placeholder="例如：3号水表渗漏 / 二楼电箱跳闸（留空表示无故障）"></textarea>
+            <div class="form-hint">度数留空表示本次没抄（不会当成 0）；填了故障信息会自动标记为「有故障」，清空则自动变「正常」。</div>
+        </div>
+        <div class="form-row">
+            <label for="remark">备注</label>
+            <textarea id="remark" name="remark" rows="1" placeholder="可选，补充说明"></textarea>
+        </div>
+        <button type="submit" class="btn btn-primary" style="margin-top:1rem;">💾 保存记录</button>
+    </form>
+</div>
+
+<!-- 巡查台账列表 -->
+<div class="card up-page">
+    <h2 class="card-title">📋 水电巡查台账</h2>
+    <div class="stat-bar">
+        <span class="stat-chip stat-total">共 <b>{{ stats.total }}</b> 次</span>
+        <span class="stat-chip stat-fault">有故障 <b>{{ stats.fault }}</b></span>
+        <span class="stat-chip stat-normal">正常 <b>{{ stats.normal }}</b></span>
+        <span class="filter-toggle" id="upFilterToggle" title="点击只看有故障的记录">🔍 只看有故障</span>
+    </div>
+    {% if records %}
+    <table class="up-table" id="upTable">
+        <thead>
+            <tr>
+                <th style="width:110px;">日期</th>
+                <th style="width:120px;">部位</th>
+                <th style="width:100px;">水表度数</th>
+                <th style="width:100px;">电表度数</th>
+                <th>故障信息</th>
+                <th style="width:84px;">状态</th>
+                <th style="width:14%;">备注</th>
+                <th style="width:80px;">操作</th>
+            </tr>
+        </thead>
+        <tbody>
+        {% for item in records %}
+            <tr class="{% if item.status == 'fault' %}row-fault{% endif %}" data-status="{{ item.status }}">
+                <td class="date-col">{{ item.date }}</td>
+                <td>{% if item.location %}<span class="loc-badge">{{ item.location }}</span>{% else %}—{% endif %}</td>
+                <td class="reading-cell">
+                    {% if item.water_reading is not none %}{{ ('%.3f'|format(item.water_reading)).rstrip('0').rstrip('.') }}{% else %}<span class="reading-empty">—</span>{% endif %}
+                </td>
+                <td class="reading-cell">
+                    {% if item.electric_reading is not none %}{{ ('%.3f'|format(item.electric_reading)).rstrip('0').rstrip('.') }}{% else %}<span class="reading-empty">—</span>{% endif %}
+                </td>
+                <td class="fault-cell">{% if item.fault_info %}{{ item.fault_info }}{% else %}<span class="fault-empty">—</span>{% endif %}</td>
+                <td>
+                    <span class="status-badge {% if item.status == 'fault' %}st-fault{% else %}st-normal{% endif %}">
+                        {{ status_label.get(item.status, item.status) }}
+                    </span>
+                </td>
+                <td class="remark-cell {% if item.remark %}has-content{% endif %}">{{ item.remark or '—' }}</td>
+                <td>
+                    <button type="button" class="btn btn-sm up-edit-btn" title="修改记录"
+                            data-id="{{ item.id }}"
+                            data-date="{{ item.date }}"
+                            data-location="{{ item.location or '' }}"
+                            data-water-reading="{{ '' if item.water_reading is none else item.water_reading }}"
+                            data-electric-reading="{{ '' if item.electric_reading is none else item.electric_reading }}"
+                            data-fault-info="{{ item.fault_info or '' }}"
+                            data-remark="{{ item.remark or '' }}"
+                            data-status="{{ item.status }}">✏️</button>
+                    <form action="/utility-patrols/delete/{{ item.id }}" method="POST" onsubmit="return confirm('确定要删除这条水电巡查记录吗？（其下的图片也会一并删除）');" style="display:inline;">
+                        <button type="submit" class="btn btn-danger btn-sm">🗑️</button>
+                    </form>
+                </td>
+            </tr>
+            <!-- 图片子行：缩略图 + 删除 + 添加图片（显示在该记录下方） -->
+            {% set item_imgs = up_images.get(item.id, []) %}
+            <tr class="up-img-row" data-status="{{ item.status }}">
+                <td colspan="8" class="up-img-cell">
+                    <div class="up-img-wrap" data-record-id="{{ item.id }}">
+                        <div class="up-img-head">
+                            <span>📷 图片（表盘 / 故障现场）</span>
+                            <span class="up-img-count">{{ item_imgs | length }} 张</span>
+                        </div>
+                        <div class="up-img-grid">
+                            {% for img in item_imgs %}
+                            <div class="up-img-item" data-image-id="{{ img.id }}">
+                                <img src="{{ '/upload/' ~ (img.month_dir ~ '/' if img.month_dir else '') ~ img.file_name }}"
+                                     alt="{{ img.original_name or '巡查图片' }}"
+                                     data-preview="{{ '/upload/' ~ (img.month_dir ~ '/' if img.month_dir else '') ~ img.file_name }}">
+                                <button type="button" class="up-img-del" data-image-id="{{ img.id }}" title="删除图片">×</button>
+                            </div>
+                            {% endfor %}
+                            <button type="button" class="up-img-add" title="添加图片（可粘贴截图）" onclick="upOpenUpload(this)">
+                                <span>📷</span>
+                                <span class="up-img-add-text">添加图片</span>
+                            </button>
+                        </div>
+                    </div>
+                </td>
+            </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+    {% else %}
+    <div class="empty-state">
+        <div class="icon">💧⚡</div>
+        <p>暂无水电巡查记录，开始记录第一笔吧！</p>
+    </div>
+    {% endif %}
+</div>
+
+<!-- 修改水电巡查记录弹框 -->
+<div id="upEditModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.5); z-index:9999; align-items:center; justify-content:center;">
+    <div class="card up-page" style="width:94%; max-width:620px; margin:0;">
+        <h2 class="card-title">✏️ 修改水电巡查记录</h2>
+        <form id="upEditForm" method="POST" action="/utility-patrols/edit/0">
+            <div class="edit-grid">
+                <div>
+                    <label for="upEditDate">日期</label>
+                    <input type="date" id="upEditDate" name="date" required>
+                </div>
+                <div>
+                    <label for="upEditLocation">巡查部位 / 表位</label>
+                    <input type="text" id="upEditLocation" name="location">
+                </div>
+                <div>
+                    <label for="upEditWater">水表度数</label>
+                    <input type="number" id="upEditWater" name="water_reading" step="0.001" min="0">
+                </div>
+                <div>
+                    <label for="upEditElectric">电表度数</label>
+                    <input type="number" id="upEditElectric" name="electric_reading" step="0.001" min="0">
+                </div>
+            </div>
+            <div style="margin-top:0.75rem;">
+                <label for="upEditFault" style="display:block;font-weight:600;font-size:0.85rem;margin-bottom:0.25rem;">故障信息</label>
+                <textarea id="upEditFault" name="fault_info" rows="2"></textarea>
+            </div>
+            <div style="margin-top:0.75rem;">
+                <label for="upEditStatus" style="display:block;font-weight:600;font-size:0.85rem;margin-bottom:0.25rem;">状态</label>
+                <select id="upEditStatus" name="status">
+                    <option value="">按故障信息自动判定</option>
+                    <option value="fault">有故障</option>
+                    <option value="normal">正常</option>
+                </select>
+            </div>
+            <div style="margin-top:0.75rem;">
+                <label for="upEditRemark" style="display:block;font-weight:600;font-size:0.85rem;margin-bottom:0.25rem;">备注</label>
+                <textarea id="upEditRemark" name="remark" rows="1"></textarea>
+            </div>
+            <div style="display:flex; gap:0.75rem; justify-content:flex-end; margin-top:1.25rem;">
+                <button type="button" class="btn btn-sm" onclick="upCloseEdit()" style="padding:0.5rem 1rem; background:#e0e0e0; color:#333;">取消</button>
+                <button type="submit" class="btn btn-primary btn-sm">💾 保存修改</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- 添加图片弹框（支持直接粘贴截图 / 多选文件） -->
+<div id="upUploadModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(0,0,0,0.5); z-index:9999; align-items:center; justify-content:center;">
+    <div class="card up-page" style="width:92%; max-width:560px; margin:0;">
+        <h2 class="card-title">📷 添加图片</h2>
+        <div id="upPasteZone" class="up-paste-zone" tabindex="0" title="点击这里，然后按 Ctrl+V 粘贴截图">
+            <div class="up-paste-icon">📋</div>
+            <div class="up-paste-text">在此处按 <b>Ctrl+V</b> 粘贴截图<br><span class="up-paste-sub">或</span></div>
+            <button type="button" id="upPickFiles" class="btn btn-sm">🗂️ 选择文件（可多选）</button>
+            <input type="file" id="upFileInput" accept="image/*" multiple hidden>
+        </div>
+        <div id="upQueue" class="up-queue"></div>
+        <div style="display:flex; gap:0.75rem; justify-content:flex-end; margin-top:1.25rem;">
+            <button type="button" class="btn btn-sm" onclick="upCloseUpload()" style="padding:0.5rem 1rem; background:#e0e0e0; color:#333;">取消</button>
+            <button type="button" id="upUploadSubmit" class="btn btn-primary btn-sm" disabled>💾 上传</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    var today = new Date().toISOString().split('T')[0];
+    document.getElementById('date').value = today;
+
+    /* ── 修改弹框 ─────────────────────────────────────────── */
+    function upOpenEdit(btn) {
+        var f = document.getElementById('upEditForm');
+        f.action = '/utility-patrols/edit/' + btn.dataset.id;
+        document.getElementById('upEditDate').value = btn.dataset.date || '';
+        document.getElementById('upEditLocation').value = btn.dataset.location || '';
+        document.getElementById('upEditWater').value = btn.dataset.waterReading || '';
+        document.getElementById('upEditElectric').value = btn.dataset.electricReading || '';
+        document.getElementById('upEditFault').value = btn.dataset.faultInfo || '';
+        document.getElementById('upEditRemark').value = btn.dataset.remark || '';
+        // 状态默认「按故障信息自动判定」：不改故障信息时，状态随故障信息重新推导；
+        // 想手动覆盖（保留有故障 / 强制正常）时，用户自己在下拉里选。
+        document.getElementById('upEditStatus').value = '';
+        var m = document.getElementById('upEditModal');
+        m.style.display = 'flex';
+    }
+
+    function upCloseEdit() {
+        document.getElementById('upEditModal').style.display = 'none';
+    }
+
+    document.querySelectorAll('.up-edit-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () { upOpenEdit(btn); });
+    });
+
+    /* 点弹框遮罩关闭 */
+    document.getElementById('upEditModal').addEventListener('click', function (e) {
+        if (e.target === this) upCloseEdit();
+    });
+
+    /* 点上传弹框遮罩关闭 */
+    document.getElementById('upUploadModal').addEventListener('click', function (e) {
+        if (e.target === this) upCloseUpload();
+    });
+
+    /* ── 只看有故障筛选 ───────────────────────────────────── */
+    var upToggle = document.getElementById('upFilterToggle');
+    if (upToggle) {
+        upToggle.addEventListener('click', function () {
+            this.classList.toggle('on');
+            var onlyFault = this.classList.contains('on');
+            document.querySelectorAll('#upTable tbody tr[data-status]').forEach(function (tr) {
+                tr.style.display = (onlyFault && tr.dataset.status !== 'fault') ? 'none' : '';
+            });
+        });
+    }
+
+    /* ── 记录图片：上传 / 删除 / 放大预览 ─────────────────────── */
+
+    // 统计并刷新某条记录的图片数量
+    function upUpdateCount(wrap) {
+        var grid = wrap.querySelector('.up-img-grid');
+        var counter = wrap.querySelector('.up-img-count');
+        if (!grid || !counter) return;
+        counter.textContent = grid.querySelectorAll('.up-img-item').length + ' 张';
+    }
+
+    var upUploadWrap = null;   // 当前要上传到哪条记录
+    var upQueue = [];          // 待上传的文件队列
+
+    function upOpenUpload(btn) {
+        upUploadWrap = btn.closest('.up-img-wrap');
+        if (!upUploadWrap) return;
+        upQueue = [];
+        upRenderQueue();
+        document.getElementById('upUploadModal').style.display = 'flex';
+        document.getElementById('upPasteZone').focus();
+    }
+
+    function upCloseUpload() {
+        document.getElementById('upUploadModal').style.display = 'none';
+        upQueue = [];
+        upUploadWrap = null;
+    }
+
+    // 把文件加入队列（同名同大小视为重复，忽略）
+    function upQueueFiles(files) {
+        for (var i = 0; i < files.length; i++) {
+            var f = files[i];
+            if (!f || !f.type || f.type.indexOf('image/') !== 0) continue;
+            var dup = false;
+            for (var j = 0; j < upQueue.length; j++) {
+                if (upQueue[j].name === f.name && upQueue[j].size === f.size) { dup = true; break; }
+            }
+            if (!dup) upQueue.push(f);
+        }
+        upRenderQueue();
+    }
+
+    // 渲染待上传队列（缩略图 + 移除）
+    function upRenderQueue() {
+        var box = document.getElementById('upQueue');
+        box.innerHTML = '';
+        for (var i = 0; i < upQueue.length; i++) {
+            (function (file, idx) {
+                var item = document.createElement('div');
+                item.className = 'up-queue-item';
+
+                var img = document.createElement('img');
+                img.src = URL.createObjectURL(file);
+                img.alt = file.name || '图片';
+                item.appendChild(img);
+
+                var name = document.createElement('div');
+                name.className = 'up-queue-name';
+                name.textContent = file.name || ('图片 ' + (idx + 1));
+                item.appendChild(name);
+
+                var btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'up-queue-del';
+                btn.title = '移除';
+                btn.textContent = '×';
+                btn.onclick = function () {
+                    upQueue.splice(idx, 1);
+                    upRenderQueue();
+                };
+                item.appendChild(btn);
+
+                box.appendChild(item);
+            })(upQueue[i], i);
+        }
+        document.getElementById('upUploadSubmit').disabled = upQueue.length === 0;
+    }
+
+    // 把队列里的文件传到目标记录（不整页刷新，成功后追加缩略图）
+    function upDoUpload(wrap, files) {
+        var recordId = wrap.getAttribute('data-record-id');
+        var fd = new FormData();
+        for (var i = 0; i < files.length; i++) {
+            fd.append('image', files[i], files[i].name || ('photo' + i + '.jpg'));
+        }
+        if (typeof showLoading === 'function') showLoading('上传中...');
+        fetch('/api/v1/utility-patrols/' + recordId + '/images', {
+            method: 'POST',
+            body: fd
+        })
+        .then(function (r) {
+            return r.json().then(function (d) { return { ok: r.ok, data: d }; });
+        })
+        .then(function (res) {
+            if (typeof hideLoading === 'function') hideLoading();
+            if (!res.ok || !res.data || !res.data.success) {
+                alert('上传失败: ' + ((res.data && res.data.error) || '未知错误'));
+                return;
+            }
+            var imgs = res.data.images || [];
+            for (var k = 0; k < imgs.length; k++) upAppendImage(wrap, imgs[k]);
+        })
+        .catch(function (err) {
+            if (typeof hideLoading === 'function') hideLoading();
+            alert('上传失败: ' + err.message);
+        });
+    }
+
+    // 「上传」按钮
+    document.getElementById('upUploadSubmit').addEventListener('click', function () {
+        if (!upUploadWrap || !upQueue.length) return;
+        var wrap = upUploadWrap;
+        var files = upQueue.slice();
+        upCloseUpload();
+        upDoUpload(wrap, files);
+    });
+
+    // 「选择文件」按钮
+    document.getElementById('upPickFiles').addEventListener('click', function (e) {
+        e.stopPropagation();
+        document.getElementById('upFileInput').click();
+    });
+    document.getElementById('upFileInput').addEventListener('change', function () {
+        upQueueFiles(this.files);
+        this.value = '';   // 清空，允许再次选同一张图
+    });
+
+    // 粘贴区点一下就聚焦（用户按 Ctrl+V 才有地方粘）
+    document.getElementById('upPasteZone').addEventListener('click', function (e) {
+        if (e.target && e.target.id === 'upPickFiles') return;
+        this.focus();
+    });
+
+    // 粘贴：剪贴板里的图片直接进队列（弹框开着时才处理）
+    function upHandlePaste(e) {
+        var modal = document.getElementById('upUploadModal');
+        if (!modal || modal.style.display === 'none') return;
+        var dt = e.clipboardData;
+        if (!dt) return;
+        var files = [];
+        if (dt.items && dt.items.length) {
+            for (var i = 0; i < dt.items.length; i++) {
+                if (dt.items[i].kind === 'file' && dt.items[i].type.indexOf('image/') === 0) {
+                    var f = dt.items[i].getAsFile();
+                    if (f) files.push(f);
+                }
+            }
+        }
+        if (!files.length && dt.files && dt.files.length) {
+            for (var k = 0; k < dt.files.length; k++) files.push(dt.files[k]);
+        }
+        if (!files.length) return;
+        e.preventDefault();
+        upQueueFiles(files);
+    }
+    document.addEventListener('paste', upHandlePaste);
+
+    // 追加一张缩略图（插在「添加图片」磁贴之前）
+    function upAppendImage(wrap, img) {
+        var grid = wrap.querySelector('.up-img-grid');
+        if (!grid) return;
+        var addTile = grid.querySelector('.up-img-add');
+
+        var item = document.createElement('div');
+        item.className = 'up-img-item';
+        item.setAttribute('data-image-id', img.id);
+
+        var el = document.createElement('img');
+        el.src = img.url;
+        el.alt = img.original_name || '巡查图片';
+        el.setAttribute('data-preview', img.url);
+        item.appendChild(el);
+
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'up-img-del';
+        btn.setAttribute('data-image-id', img.id);
+        btn.title = '删除图片';
+        btn.textContent = '×';
+        item.appendChild(btn);
+
+        grid.insertBefore(item, addTile);
+        upUpdateCount(wrap);
+    }
+
+    // 删除一张图片（DB 行 + 物理文件一并清掉）
+    //
+    // ⚠️ upDeleteBusy 锁：原生 confirm() 会阻塞页面，用户的连点（双击）会在
+    //    第一次删除完成、网格左移之后落到「下一张图」的 × 上 → 误删两张。
+    var upDeleteBusy = false;
+    function upDeleteImage(imageId, btn) {
+        if (upDeleteBusy) return;
+        if (!confirm('确定要删除这张图片吗？')) return;
+        upDeleteBusy = true;
+        btn.disabled = true;
+        fetch('/api/v1/utility-patrols/images/' + imageId, { method: 'DELETE' })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+            if (data && data.success) {
+                var item = btn.closest('.up-img-item');
+                var wrap = btn.closest('.up-img-wrap');
+                if (item) item.remove();
+                if (wrap) upUpdateCount(wrap);
+            } else {
+                btn.disabled = false;
+                alert('删除失败: ' + ((data && data.error) || '未知错误'));
+            }
+        })
+        .catch(function (err) {
+            btn.disabled = false;
+            alert('删除失败: ' + err.message);
+        })
+        .then(function () { upDeleteBusy = false; });
+    }
+
+    // 事件委托：删除按钮 + 缩略图放大（动态追加的图也自动生效）
+    document.addEventListener('click', function (ev) {
+        if (!ev.target || !ev.target.closest) return;
+        var delBtn = ev.target.closest('.up-img-del');
+        if (delBtn) {
+            ev.preventDefault();
+            upDeleteImage(delBtn.getAttribute('data-image-id'), delBtn);
+            return;
+        }
+        var thumb = ev.target.closest('.up-img-item img');
+        if (thumb) {
+            ev.preventDefault();
+            var src = thumb.getAttribute('data-preview') || thumb.src;
+            if (typeof showImgPreview === 'function') showImgPreview(src);
+            else window.open(src, '_blank');
+        }
+    });
+
+    // Esc 关闭上传弹框
+    document.addEventListener('keydown', function (ev) {
+        if (ev.key !== 'Escape') return;
+        var upModal = document.getElementById('upUploadModal');
+        if (upModal && upModal.style.display !== 'none') upCloseUpload();
+    });
+</script>
+{% endblock %}

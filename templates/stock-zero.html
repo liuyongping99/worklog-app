@@ -202,7 +202,7 @@
   {% if error %}<div class="stkz-error">⚠️ {{ error }}</div>{% endif %}
 
   <div class="stkz-body">
-    <aside class="stkz-side">
+    <aside class="stkz-side" id="stkzSide">
       <div class="stkz-side-title">分类</div>
       <ul class="stkz-tree">
         <li><a href="/stock-zero?{{ qs(ids='', category_id='', page=1) }}" class="{{ 'active' if not category_id else '' }}">全部</a></li>
@@ -350,6 +350,84 @@
 
 <script>
 (function () {
+  // ── 分类树滚动位置保持 ───────────────────────────────────────────
+  // 分类节点 / 筛选 / 分页都是 <a href="/stock-zero?..."> 的整页跳转。
+  // 重载后浏览器只恢复 window 的滚动位置,而左侧 .stkz-side 是独立的
+  // overflow:auto 容器,它的 scrollTop 会被重置成 0 —— 每点一个分类,
+  // 树就弹回根节点顶部。这里在离开前把「目标 URL + 侧栏位置」记进
+  // sessionStorage,新页面只在 URL 精确匹配时才还原,避免从别的页面
+  // 带 ids / category_id 进来时被上一次的残留位置带偏。
+  var SCROLL_KEY = 'worklog.stockZero.scroll';
+  var PAGE_PATH = '/stock-zero';
+  var side = document.getElementById('stkzSide');
+  var pendingHref = null;
+
+  function urlNow() { return location.pathname + location.search; }
+
+  function saveScroll(href) {
+    try {
+      sessionStorage.setItem(SCROLL_KEY, JSON.stringify({
+        href: href,
+        side: side ? side.scrollTop : 0,
+        win: window.pageYOffset || 0
+      }));
+    } catch (e) { /* 存储被禁时不阻断页面,退化为原来的行为 */ }
+  }
+
+  if (side) {
+    var rec = null;
+    try { rec = JSON.parse(sessionStorage.getItem(SCROLL_KEY) || 'null'); } catch (e) {}
+    if (rec && rec.href === urlNow()) {
+      // 从分类 / 筛选 / 分页链接点回来 → 回到点击之前的位置
+      side.scrollTop = Number(rec.side) || 0;
+      var wy = Number(rec.win) || 0;
+      if (wy > 0) {
+        // 浏览器自带的 scrollRestoration 可能晚一步把页面拉回顶部
+        var raf = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 0); };
+        raf(function () { window.scrollTo(0, wy); });
+      }
+    } else {
+      // 首次进入 / 从别的页面带 category_id 进来 → 让当前分类落在可视区。
+      // 只调容器的 scrollTop,不用 scrollIntoView(那会连带滚动整个页面)。
+      var act = side.querySelector('.stkz-tree a.active');
+      if (act) {
+        var sr = side.getBoundingClientRect(), ar = act.getBoundingClientRect();
+        if (ar.top < sr.top) side.scrollTop -= (sr.top - ar.top) + 8;
+        else if (ar.bottom > sr.bottom) side.scrollTop += (ar.bottom - sr.bottom) + 8;
+      }
+    }
+
+    // 站内链接(分类节点 / 筛选 / 分页):带上目标 URL,新页面才能精确对上
+    document.addEventListener('click', function (e) {
+      var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+      if (!a || a.origin !== location.origin || a.pathname !== PAGE_PATH) return;
+      pendingHref = a.pathname + a.search;
+      saveScroll(pendingHref);
+    }, true);
+
+    // GET 表单(搜索):把表单序列化成目标 URL
+    document.addEventListener('submit', function (e) {
+      var f = e.target;
+      if (!f || String(f.method || 'get').toLowerCase() !== 'get') return;
+      try {
+        var u = new URL(f.getAttribute('action') || PAGE_PATH, location.href);
+        u.search = '';
+        new URLSearchParams(new FormData(f)).forEach(function (v, k) {
+          u.searchParams.set(k, v);
+        });
+        if (u.pathname === PAGE_PATH) {
+          pendingHref = u.pathname + u.search;
+          saveScroll(pendingHref);
+        }
+      } catch (err) { /* 构造不出来就交给 pagehide 兜底 */ }
+    }, true);
+
+    // 刷新 / 地址栏改 URL 等没有 click 的场景:记住当前位置
+    window.addEventListener('pagehide', function () {
+      if (!pendingHref) { saveScroll(urlNow()); }
+    });
+  }
+
   var WH = {{ (warehouse.id if warehouse else 1) | tojson }};
   var PRESELECT = {{ preselected | tojson }};
 

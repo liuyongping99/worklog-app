@@ -225,6 +225,57 @@ def _init_db_impl(conn):
     except sqlite3.OperationalError:
         pass
 
+    # 水电巡查记录（2026-12-03 新增）
+    # 抄表台账：日期 / 部位 / 水表度数 / 电表度数 / 故障信息 / 状态 / 备注
+    # 度数 REAL 且可空：没抄=NULL，抄了 0=0.0，不做隐式 0 填充
+    # status 由 models/utility_patrol.py 按「故障信息是否为空」推导，DB 侧只存不校验
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS utility_patrols (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            date TEXT NOT NULL,
+            location TEXT DEFAULT '',
+            water_reading REAL,
+            electric_reading REAL,
+            fault_info TEXT DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'normal',
+            remark TEXT DEFAULT '',
+            user_id INTEGER,
+            created_at TEXT NOT NULL,
+            updated_at TEXT
+        )
+    ''')
+    try:
+        cursor.execute(
+            'CREATE INDEX IF NOT EXISTS idx_utility_patrols_date '
+            'ON utility_patrols(date)'
+        )
+        cursor.execute(
+            'CREATE INDEX IF NOT EXISTS idx_utility_patrols_status '
+            'ON utility_patrols(status)'
+        )
+    except sqlite3.OperationalError:
+        pass
+
+    # 水电巡查记录图片（2026-12-03 新增）
+    # 与 fire_check_images 同款：存相对路径(month_dir + file_name) 而非绝对盘符路径
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS utility_patrol_images (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            record_pk INTEGER NOT NULL,
+            file_name TEXT NOT NULL,
+            month_dir TEXT NOT NULL DEFAULT '',
+            original_name TEXT,
+            created_at TEXT NOT NULL
+        )
+    ''')
+    try:
+        cursor.execute(
+            'CREATE INDEX IF NOT EXISTS idx_utility_patrol_images_record_pk '
+            'ON utility_patrol_images(record_pk)'
+        )
+    except sqlite3.OperationalError:
+        pass
+
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS shipping_orders (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

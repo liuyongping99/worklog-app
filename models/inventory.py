@@ -365,6 +365,7 @@ class ProductStock:
 
         返回字段:
             product_id / product_code / product_name / specification / base_unit
+            aux_unit (商品主数据里的「1支=N码」,库存页第二路换算依据)
             category_id / category_name / status
             quantity           内部累计(product_stock.quantity,没建行时为 0)
             is_tracking         1=已启用 0=未启用
@@ -372,7 +373,7 @@ class ProductStock:
             tracking_started_at / updated_at
         """
         sql = ['''SELECT p.product_id, p.product_code, p.product_name, p.specification,
-                         p.base_unit, p.category_id, p.status,
+                         p.base_unit, p.aux_unit, p.category_id, p.status,
                          pc.category_name,
                          COALESCE(ps.quantity, 0)                AS quantity,
                          COALESCE(ps.is_tracking, 0)             AS is_tracking,

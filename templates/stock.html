@@ -217,7 +217,7 @@
               <th>规格</th>
               <th>单位</th>
               <th style="text-align:right;">当前仓库存</th>
-              <th style="text-align:right;" title="按码卖商品：库存码数 ÷ 每支码数；未配置码基的商品显示 —">换算支数</th>
+              <th style="text-align:right;" title="库存码数 ÷ 每支码数：优先读 product_units 码基；按支算无纺布读商品 aux_unit 的「1支=N码」；都没配置显示 —">换算支数</th>
               <th>状态</th>
               <th style="text-align:right;" class="stk-internal-col">内部累计</th>
               <th class="stk-internal-col">更新时间</th>
@@ -238,7 +238,7 @@
                 {{ r.display_quantity }}{{ ' ' ~ r.base_unit if r.base_unit else '' }}
               </td>
               <td class="num stk-pieces-col">
-                {% if r.pieces_hint %}<span title="{{ r.ypp }}码/支">{{ r.pieces_hint }}</span>
+                {% if r.pieces_hint %}<span title="{% if r.pieces_basis %}{{ '%g'|format(r.pieces_basis) }}码/支 · {% endif %}{{ r.pieces_source }}">{{ r.pieces_hint }}</span>
                 {% else %}<span class="stk-muted">—</span>{% endif %}
               </td>
               <td>

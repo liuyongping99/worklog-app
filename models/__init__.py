@@ -7,6 +7,7 @@ from ._db import get_db, DB_PATH
 from ._init import init_db
 from .basic import WorkLog, ErrorLog, TodoItem, VehicleMaintenance, VehicleMaintenanceImage
 from .fire_check import FireCheck, FireCheckImage
+from .utility_patrol import UtilityPatrol, UtilityPatrolImage
 from .notice import Notice, NoticeImage
 from .orders import (
     ShippingOrder, ShippingRecord, ShippingImage, PlacementImage,
@@ -32,6 +33,7 @@ __all__ = [
     'get_db', 'DB_PATH', 'init_db',
     'WorkLog', 'ErrorLog', 'TodoItem', 'VehicleMaintenance', 'VehicleMaintenanceImage',
     'FireCheck', 'FireCheckImage',
+    'UtilityPatrol', 'UtilityPatrolImage',
     'Notice', 'NoticeImage',
     'ShippingOrder', 'ShippingRecord', 'ShippingImage', 'PlacementImage',
     'InboundOrder', 'InboundRecord', 'InboundImage', 'InboundPlacementImage',

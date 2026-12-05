@@ -507,7 +507,7 @@ REST:`GET` / `POST` / `DELETE /api/v1/shipping-orders/daily-check`。表 `daily_
 | `moonshot` | `MoonshotEngine` (kimi-k2.6) | 云端视觉 | 手写单据、复杂排版,图片直接识别 |
 | `paddleocr` | `PaddleOCREngine` | 本地 CPU | 免费离线 OCR,打印单据效果好 |
 | `deepseek` | `DeepSeekEngine` (v4-flash) | 云端结构化 | PaddleOCR 文字 → LLM → JSON |
-| `minimax` | `MiniMaxEngine` (MiniMax-M3) | 云端多模态 | DeepSeek 截断时的自动 fallback |
+| `minimax` | `MiniMaxEngine` (MiniMax-M3) | 云端多模态 | DeepSeek 截断时的自动 fallback（API 可调，前端弹窗不暴露） |
 | `paddleocr_minimax` | `PaddleOCRMiniMaxEngine` | 复合(**前端默认**) | PaddleOCR 抽字 → MiniMax 结构化,失败自动降级 DeepSeek |
 
 **三档退化预处理**(`ocr_preprocess_kind(product_name)` 判定):
@@ -581,7 +581,7 @@ REST:`GET` / `POST` / `DELETE /api/v1/shipping-orders/daily-check`。表 `daily_
 
 ### 6.13 基础记录 / 人员车辆 + 登录
 
-**基础记录**:`/experience` 工作经验 · `/errorlog` 错误经验 · `/todolist` 待办 · `/vehicle-maintenance` 车辆维护(可改记录 + 每条挂多张图片)· `/fire-checks` 消防检查(状态按「遗留事项是否为空」自动推导,避免「填了遗留事项却标成已闭环」)。
+**基础记录**:`/experience` 工作经验 · `/errorlog` 错误经验 · `/todolist` 待办 · `/vehicle-maintenance` 车辆维护(可改记录 + 每条挂多张图片)· `/fire-checks` 消防检查(状态按「遗留事项是否为空」自动推导,避免「填了遗留事项却标成已闭环」)· `/utility-patrols` 水电巡查(日期 / 水表度数 / 电表度数 / 故障信息 / 多张图片;度数留空=NULL 不填 0,状态按「故障信息是否为空」自动推导)。
 
 **登录闸门**:`_require_login` 保护除了 `/static` `/api/` `/m/` `/upload/` 之外的所有页面。`/api/*` 自行返回 401,由前端引导跳转。
 

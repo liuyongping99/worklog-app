@@ -41,6 +41,7 @@ REST(写库,阶段 9 · 出货 / 装柜扣减):
 """
 import csv
 import io
+import re
 from datetime import datetime
 
 from flask import (Blueprint, Response, abort, current_app, jsonify,
@@ -257,6 +258,27 @@ def _parse_stock_query(only_tracking=_UNSET, product_ids=None):
     }
 
 
+# 「按支算无纺布」分类（category_code=020407, id=122）。
+# 该分类 product_units 没启用码基（is_usingyardforcounting=0），每支码数记在
+# product.aux_unit（1支=310码 … 1支=38码，19 行格式全部干净）。
+# 拍板范围（2026-12-04）：只在库存页展示层补这一路换算依据，
+#   · 不动运单页的 YPP 口径、不回写 product_units 主数据
+#   · 其它分类哪怕 aux_unit 长得一样也不启用（全库 840 行，其中 88 行格式脏）
+AUX_UNIT_PIECE_CATEGORY_ID = 122
+
+# 严格整串匹配：只认「1支=N码」，kg / 张 / 米 / 截断串一律不猜
+_AUX_UNIT_PIECE_RE = re.compile(r'^\s*1\s*支\s*=\s*(\d+(?:\.\d+)?)\s*码\s*$')
+
+
+def _aux_unit_yards_per_piece(aux_unit):
+    """解析「1支=N码」→ 码/支；格式不干净（1支=36kg=750码 / 550.038:）→ 0，不猜。"""
+    m = _AUX_UNIT_PIECE_RE.match(aux_unit or '')
+    if not m:
+        return 0.0
+    value = float(m.group(1))
+    return value if value > 0 else 0.0
+
+
 def _fetch_stock_rows(params, limit=None, offset=None):
     """按参数取库存行,并把「内部累计」合并进去。
 
@@ -280,11 +302,38 @@ def _fetch_stock_rows(params, limit=None, offset=None):
     for r in rows:
         r['internal_total'] = totals.get(int(r['product_id']), 0.0)
         r['is_tracking_label'] = '已启用' if r.get('is_tracking') else '未启用'
-        # 「换算支数」列：只认 product_units 的码基配置，不按 base_unit 分流
+        # 「换算支数」列：主线仍只认 product_units 的码基配置，不按 base_unit 分流
         ypp = get_ypp(r.get('product_name'), r.get('specification') or '',
                       units_cache=units_cache)
-        r['ypp'] = ypp
-        r['pieces_hint'] = pieces_equivalent(r.get('display_quantity'), ypp)
+        r['ypp'] = ypp                  # 既有 API 字段语义不变：始终是 product_units 的值
+        is_aux_cat = int(r.get('category_id') or 0) == AUX_UNIT_PIECE_CATEGORY_ID
+        basis = ypp
+        source = 'product_units 码基'
+        hint = ''
+        # 优先级：YPP 码基 > 「库存单位即支」> aux_unit 的「1支=N码」> 不适用。
+        # ⚠️ base_unit 只在「该分类 + 完全没配 YPP」时才看一眼 —— 有 YPP 的历史行
+        #    （unit='支' 实为码数）仍走 YPP，绝不按 unit 分流。
+        if ypp > 0:
+            hint = pieces_equivalent(r.get('display_quantity'), ypp)
+        elif is_aux_cat and (r.get('base_unit') or '').strip() == '支':
+            # 02040701 库存单位本身就是「支」：数量即支数，不做除法
+            # （71 支 ≠ 0支+71码，虽然它的 aux_unit 也写着 1支=850.340136码）。
+            try:
+                qty = float(r.get('display_quantity') or 0)
+            except (TypeError, ValueError):
+                qty = None
+            hint = '' if qty is None else (
+                '%d支' % int(qty) if qty == int(qty) else '%s支' % qty)
+            source = '库存单位即支'
+        elif is_aux_cat:
+            # 第二路：仅按支算无纺布、且没配 YPP 时，读主数据 aux_unit 的「1支=N码」
+            aux_basis = _aux_unit_yards_per_piece(r.get('aux_unit'))
+            if aux_basis > 0:
+                basis, source = aux_basis, 'product.aux_unit'
+                hint = pieces_equivalent(r.get('display_quantity'), basis)
+        r['pieces_basis'] = basis
+        r['pieces_source'] = source
+        r['pieces_hint'] = hint
     return rows
 
 
