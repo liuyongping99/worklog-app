@@ -168,3 +168,61 @@ def test_posted_order_allows_doc_number(client, operator, biz):
     r = client.patch(f'/api/v1/{prefix}/{oid}', json={'doc_number': 'TD-20261202-001'})
     assert r.status_code == 200, r.get_data(as_text=True)
     assert r.get_json()['doc_number'] == 'TD-20261202-001'
+
+
+# ── 护栏 · 单据编号在「锁定但未过账」时仍必须 403 ─────────────────
+# 与 test_locked_but_not_posted_still_blocks_order_note 同款:doc_number 的
+# 冻结侧分支若被「顺手清理」掉(误以为它跟 order_note 一样该放行),
+# 没人测就会一路绿灯放行 —— 未过账的单也去改单据编号。
+@pytest.mark.parametrize('biz', ['inbound', 'outbound', 'loading'])
+def test_locked_but_not_posted_still_blocks_doc_number(client, operator, biz):
+    name = f'未过账单据编号-{biz}测试布'
+    _make_product(name, 'A1', base_unit='码')
+    # ⚠️ 对手方名必须与别的用例不同 —— 三张订单表都有 UNIQUE(date, customer, order_num),
+    #    而夹具的 order_num 恒为 1,撞名会直接 IntegrityError。
+    oid, _rids = _make_order(biz, '2026-12-02', f'未过账单据编号-{biz}对手方',
+                             [(name, 'A1', 10, 'y')])
+    _tbl, _rec, prefix, _party = BIZ[biz]
+
+    r = client.patch(f'/api/v1/{prefix}/{oid}', json={'doc_number': 'TD-不该写进去'})
+    assert r.status_code == 403, r.get_data(as_text=True)
+    assert '锁定' in r.get_json()['error']
+
+
+# ── 护栏 · 复合分支(备注 + 客户/供应商(+日期))过账后仍必须 403 ────
+# ⚠️ 这条守的是设计文档 §4.2 的不变量:「后端不依赖前端自觉」。
+#   复合分支与被放行的单字段分支隔着几十行、且**共用 'order_note' 这个 key** ——
+#   将来有人调换分支顺序、或把复合分支里的 is_locked 检查删掉,
+#   就会**静默放开**过账单上的日期/客户/供应商改动(账实不符);
+#   而且因为前端(Task 5)在过账态只发 {order_note},这条路径在页面上根本看不出来。
+#
+# 三页的复合形状不同(不能照抄):
+#   出货 order_note + customer + date / 入库 order_note + supplier + date / 装柜 order_note + customer
+COMPOSITE_PAYLOAD = {
+    'inbound':  {'order_note': '复合分支应被拒', 'supplier': '新供应商', 'date': '2026-12-03'},
+    'outbound': {'order_note': '复合分支应被拒', 'customer': '新客户', 'date': '2026-12-03'},
+    'loading':  {'order_note': '复合分支应被拒', 'customer': '新客户'},
+}
+
+
+@pytest.mark.parametrize('biz', ['inbound', 'outbound', 'loading'])
+def test_posted_order_still_blocks_composite_edit(client, operator, biz):
+    tag = f'复合冻结-{biz}'
+    oid, _rids, _pid = _posted_order(client, biz, tag)
+    tbl, _rec, prefix, party_col = BIZ[biz]
+
+    r = client.patch(f'/api/v1/{prefix}/{oid}', json=COMPOSITE_PAYLOAD[biz])
+    assert r.status_code == 403, r.get_data(as_text=True)
+    # 文案必须是**复合分支**的「订单已锁定，无法修改」——
+    # 单字段分支的文案是「…无法修改备注」/「…无法修改单据编号」,据此能区分命中了哪个分支
+    assert r.get_json()['error'] == '订单已锁定，无法修改'
+
+    # 再验一次「数据真的没动」—— 403 之外,账实一致才是判据
+    conn = _conn()
+    try:
+        row = conn.execute(
+            f'SELECT date, {party_col} FROM {tbl} WHERE id = ?', (oid,)).fetchone()
+    finally:
+        conn.close()
+    assert row['date'] == '2026-12-02', '日期被改了 —— 复合分支没冻住'
+    assert row[party_col] == f'{tag}对手方', '对手方被改了 —— 复合分支没冻住'
