@@ -1485,9 +1485,15 @@ window.STOCK_BIZ = {
 
     // === 订单备注功能 ===
     var currentNoteOrderPk = null;
+    var currentNotePosted = false;   // 2026-12-02:该单是否「已扣减库存」(过账态)
 
     function openNoteModal(orderPk, orderDate, orderCustomer, currentNote) {
         currentNoteOrderPk = orderPk;
+        // 2026-12-02 过账态:只允许改订单备注 —— 日期/客户禁掉(它们进账,改要红字冲销)
+        var groupEl = document.querySelector('.date-group[data-order-id="' + orderPk + '"]');
+        currentNotePosted = !!(groupEl && groupEl.getAttribute('data-posted') === '1');
+        document.getElementById('noteDateInput').disabled = currentNotePosted;
+        document.getElementById('noteCustomerInput').disabled = currentNotePosted;
         // orderDate 来自 group-header 文本，可能带前缀 "📅 "，剥掉
         var dateOnly = (orderDate || '').replace(/^📅\s*/, '').trim();
         document.getElementById('noteModal').classList.add('show');
@@ -1502,6 +1508,9 @@ window.STOCK_BIZ = {
     function closeNoteModal() {
         document.getElementById('noteModal').classList.remove('show');
         currentNoteOrderPk = null;
+        currentNotePosted = false;
+        document.getElementById('noteDateInput').disabled = false;
+        document.getElementById('noteCustomerInput').disabled = false;
         document.getElementById('noteTextarea').value = '';
         document.getElementById('noteCustomerInput').value = '';
         document.getElementById('noteDateInput').value = '';
@@ -1516,10 +1525,15 @@ window.STOCK_BIZ = {
         var noteText = document.getElementById('noteTextarea').value.trim();
         var customerText = document.getElementById('noteCustomerInput').value.trim();
         var dateText = document.getElementById('noteDateInput').value.trim();
-        if (!customerText) { pageToast('客户名称不能为空', 'warn'); return; }
-        if (!dateText) { pageToast('出货日期不能为空', 'warn'); return; }
-
-        var payload = {order_note: noteText, customer: customerText, date: dateText};
+        var payload;
+        if (currentNotePosted) {
+            // 过账态:只发 order_note —— 后端的「备注+客户+日期」复合分支保持 403
+            payload = {order_note: noteText};
+        } else {
+            if (!customerText) { pageToast('客户名称不能为空', 'warn'); return; }
+            if (!dateText) { pageToast('出货日期不能为空', 'warn'); return; }
+            payload = {order_note: noteText, customer: customerText, date: dateText};
+        }
 
         fetch('/api/v1/shipping-orders/' + currentNoteOrderPk, {
             method: 'PATCH',

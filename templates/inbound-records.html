@@ -1260,9 +1260,15 @@ function deleteImage(imageId, orderPk) {
 
 // === 订单备注功能 ===
 var currentNoteOrderPk = null;
+var currentNotePosted = false;   // 2026-12-02:该单是否「已过账」(过账态)
 
 function openNoteModal(orderPk, orderDate, orderCustomer, currentNote) {
     currentNoteOrderPk = orderPk;
+    // 2026-12-02 过账态:只允许改订单备注 —— 日期/供应商禁掉(它们进账,改要红字冲销)
+    var groupEl = document.querySelector('.date-group[data-order-id="' + orderPk + '"]');
+    currentNotePosted = !!(groupEl && groupEl.getAttribute('data-posted') === '1');
+    document.getElementById('noteDateInput').disabled = currentNotePosted;
+    document.getElementById('noteCustomerInput').disabled = currentNotePosted;
     // orderDate 取自 group-date 文本, 去掉可能的前缀只留 YYYY-MM-DD
     var dateOnly = (orderDate || '').replace(/^📅\s*/, '').trim();
     document.getElementById('noteModal').classList.add('show');
@@ -1277,6 +1283,9 @@ function openNoteModal(orderPk, orderDate, orderCustomer, currentNote) {
 function closeNoteModal() {
     document.getElementById('noteModal').classList.remove('show');
     currentNoteOrderPk = null;
+    currentNotePosted = false;
+    document.getElementById('noteDateInput').disabled = false;
+    document.getElementById('noteCustomerInput').disabled = false;
     document.getElementById('noteTextarea').value = '';
     document.getElementById('noteCustomerInput').value = '';
     document.getElementById('noteDateInput').value = '';
@@ -1291,10 +1300,15 @@ function saveNote() {
     var noteText = document.getElementById('noteTextarea').value.trim();
     var customerText = document.getElementById('noteCustomerInput').value.trim();
     var dateText = document.getElementById('noteDateInput').value.trim();
-    if (!customerText) { pageToast('供应商不能为空', 'warn'); return; }
-    if (!dateText) { pageToast('入库日期不能为空', 'warn'); return; }
-
-    var payload = {order_note: noteText, supplier: customerText, date: dateText};
+    var payload;
+    if (currentNotePosted) {
+        // 过账态:只发 order_note —— 后端的「备注+供应商+日期」复合分支保持 403
+        payload = {order_note: noteText};
+    } else {
+        if (!customerText) { pageToast('供应商不能为空', 'warn'); return; }
+        if (!dateText) { pageToast('入库日期不能为空', 'warn'); return; }
+        payload = {order_note: noteText, supplier: customerText, date: dateText};
+    }
 
     fetch('/api/v1/inbound-orders/' + currentNoteOrderPk, {
         method: 'PATCH',
