@@ -1103,7 +1103,7 @@ def get_stock_status_bulk(order_ids, spec=None):
        会打出同样多个请求(还带 N 次建连)。这里一次连接查完,O(1) 次查询。
 
     返回 {order_id: {posted, skipped, pending, total,
-                     has_posting, is_reversed, can_reverse,
+                     has_posting, is_reversed, can_reverse, has_live_posting,
                      posting_required, is_complete, needs_posting}}
 
     口径与 `get_stock_status` 完全一致:
@@ -1111,6 +1111,7 @@ def get_stock_status_bulk(order_ids, spec=None):
       · skipped = 未解决的跳过行数(resolved=0)
       · pending = 总行数 − posted − skipped
       · can_reverse = 还有**没被冲销**的正向流水(A6 守卫同一口径:流水为准)
+      · has_live_posting = 同 can_reverse,单独取名给前端当「已过账」判据(2026-12-02)
       · posting_required = created_at >= POSTING_REQUIRED_FROM(按创建时间,非业务日期)
       · is_complete = 至少入一行 + pending=0 + skipped=0;已冲销仍算曾完整过账
       · needs_posting = posting_required 且未完整过账 → 页面红标提示(不拦流程)
@@ -1204,6 +1205,9 @@ def get_stock_status_bulk(order_ids, spec=None):
             'has_posting': bool(statuses),
             'is_reversed': any(s == 'reversed' for s in statuses),
             'can_reverse': bool(has_live),
+            # 2026-12-02:显式暴露「还欠一笔账」判据(与 A6 守卫同款)。
+            # 前端用它决定「过账单放行按钮」的显隐,避免用 can_reverse 的语义绕路。
+            'has_live_posting': bool(has_live),
             'posting_required': required,
             'is_complete': is_complete,
             'needs_posting': bool(required and not is_complete),

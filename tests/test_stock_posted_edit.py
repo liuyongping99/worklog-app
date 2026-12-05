@@ -178,8 +178,10 @@ def test_posted_order_allows_doc_number(client, operator, biz):
 def test_locked_but_not_posted_still_blocks_doc_number(client, operator, biz):
     name = f'未过账单据编号-{biz}测试布'
     _make_product(name, 'A1', base_unit='码')
-    # ⚠️ 对手方名必须与别的用例不同 —— 三张订单表都有 UNIQUE(date, customer, order_num),
-    #    而夹具的 order_num 恒为 1,撞名会直接 IntegrityError。
+    # ⚠️ 对手方名必须与别的用例不同 —— 新建库 DDL 里 shipping_orders 带
+    #    UNIQUE(date, customer, order_num)(models/_init.py),而夹具的 order_num 恒为 1,
+    #    撞名会直接 IntegrityError。生产库与新建库 DDL 可能已漂移,所以**不管哪张表有,
+    #    一律用唯一对手方名最省事**。
     oid, _rids = _make_order(biz, '2026-12-02', f'未过账单据编号-{biz}对手方',
                              [(name, 'A1', 10, 'y')])
     _tbl, _rec, prefix, _party = BIZ[biz]
@@ -229,15 +231,62 @@ def test_posted_order_still_blocks_composite_edit(client, operator, biz):
 
 
 # ── 判据 3 · 已过账 + 锁定 → 订单级图放行 ────────────────────────
+# biz -> 订单级图片表(三张表的订单外键列都叫 order_pk:出货/入库/装柜一致,
+# 已用 PRAGMA table_info 核过,别照抄成 id)
+IMG_TBL = {
+    'inbound':  'inbound_images',
+    'outbound': 'shipping_images',
+    'loading':  'loading_order_images',
+}
+
+
+def _stock_snapshot(pid):
+    """读「账务侧」当前值 —— 用来证明补图对库存的影响为 0(Global Constraint 1)。
+
+    返回 (stock_ledger 行数, stock_ledger SUM(quantity), product_stock 该 SKU 的 quantity)。
+    """
+    conn = _conn()
+    try:
+        n, total = conn.execute(
+            'SELECT COUNT(*), COALESCE(SUM(quantity), 0) FROM stock_ledger').fetchone()
+        row = conn.execute(
+            'SELECT quantity FROM product_stock WHERE product_id = ?', (pid,)).fetchone()
+    finally:
+        conn.close()
+    return int(n), float(total), (float(row['quantity']) if row else None)
+
+
 @pytest.mark.parametrize('biz', ['inbound', 'outbound', 'loading'])
 def test_posted_order_allows_order_image(client, operator, biz):
-    oid, _rids, _pid = _posted_order(client, biz, f'订单图放行-{biz}')
+    oid, _rids, pid = _posted_order(client, biz, f'订单图放行-{biz}')
     _tbl, _rec, prefix, _party = BIZ[biz]
+
+    before = _stock_snapshot(pid)
+    conn = _conn()
+    try:
+        imgs_before = conn.execute(
+            f'SELECT COUNT(*) FROM {IMG_TBL[biz]} WHERE order_pk = ?', (oid,)).fetchone()[0]
+    finally:
+        conn.close()
 
     data = {'image': (fake_png_stream(), 'order.png')}
     r = client.post(f'/api/v1/{prefix}/{oid}/images',
                     data=data, content_type='multipart/form-data')
     assert r.status_code == 201, r.get_data(as_text=True)
+    assert r.get_json().get('image_id'), '响应应带回 image_id —— 只看 201 证明不了图真的落库'
+
+    conn = _conn()
+    try:
+        imgs_after = conn.execute(
+            f'SELECT COUNT(*) FROM {IMG_TBL[biz]} WHERE order_pk = ?', (oid,)).fetchone()[0]
+    finally:
+        conn.close()
+    assert imgs_after == imgs_before + 1, '订单级图片应真的多出一行'
+
+    # ⭐ Global Constraint 1:补图**完全不进过账路径**,账务影响必须为 0。
+    #   补图是最容易违反它的地方(将来有人给上传端点挂「顺手同步」逻辑),
+    #   所以这里前后对比钉死。
+    assert _stock_snapshot(pid) == before, '补图动了库存表 —— 账务影响必须为 0'
 
 
 # ── 判据 4 · 未过账 + 锁定 → 订单级图仍冻结（回归护栏）──────────
@@ -245,8 +294,10 @@ def test_posted_order_allows_order_image(client, operator, biz):
 def test_locked_but_not_posted_still_blocks_order_image(client, operator, biz):
     name = f'未过账图-{biz}测试布'
     _make_product(name, 'A1', base_unit='码')
-    # ⚠️ 对手方名必须与别的用例不同 —— 出货/装柜订单表有 UNIQUE(date, customer, order_num),
-    #    而夹具的 order_num 恒为 1;与上面 order_note 护栏用例同用 '未过账对手方' 会直接 IntegrityError。
+    # ⚠️ 对手方名必须与别的用例不同 —— 新建库 DDL 里 shipping_orders 带
+    #    UNIQUE(date, customer, order_num)(models/_init.py),而夹具的 order_num 恒为 1;
+    #    与上面 order_note 护栏用例同用 '未过账对手方' 会直接 IntegrityError。
+    #    生产库与新建库 DDL 可能已漂移,所以**不管哪张表有,一律用唯一对手方名最省事**。
     oid, _rids = _make_order(biz, '2026-12-02', f'未过账图-{biz}对手方',
                              [(name, 'A1', 10, 'y')])
     _tbl, _rec, prefix, _party = BIZ[biz]
@@ -255,3 +306,34 @@ def test_locked_but_not_posted_still_blocks_order_image(client, operator, biz):
     r = client.post(f'/api/v1/{prefix}/{oid}/images',
                     data=data, content_type='multipart/form-data')
     assert r.status_code == 403, r.get_data(as_text=True)
+    # 文案也得断言 —— 否则端点哪天因为别的原因(鉴权/上游新增校验)返回 403,
+    # 这条护栏会**绿着但什么都没守住**。
+    assert '锁定' in r.get_json()['error']
+
+
+# ── 判据 5 · 批量状态接口暴露 has_live_posting ─────────────────────
+@pytest.mark.parametrize('biz', ['inbound', 'outbound', 'loading'])
+def test_bulk_status_exposes_has_live_posting(client, operator, biz):
+    """前端靠这个字段决定按钮显隐,必须与单笔 has_live_posting() 同口径。"""
+    from blueprints.stock_posting import (get_stock_status_bulk, has_live_posting,
+                                          SPEC_INBOUND, SPEC_OUTBOUND, SPEC_LOADING)
+
+    oid, _rids, _pid = _posted_order(client, biz, f'批量状态-{biz}')
+
+    spec = {'inbound': SPEC_INBOUND, 'outbound': SPEC_OUTBOUND, 'loading': SPEC_LOADING}[biz]
+    bulk = get_stock_status_bulk([oid], spec)
+    assert oid in bulk, '批量接口应返回该订单的状态'
+
+    # 前端判据 = 批量接口的字段 = 单笔判据
+    assert bulk[oid]['has_live_posting'] is True
+    assert bulk[oid]['can_reverse'] is True          # 两者同值
+    assert has_live_posting(biz, oid) is True
+
+    # 未过账的订单 → False
+    name = f'批量未过账-{biz}测试布'
+    _make_product(name, 'A1', base_unit='码')
+    # ⚠️ 对手方名必须唯一(理由同上:order_num 恒为 1 + 可能存在的 UNIQUE(date, customer, order_num))
+    oid2, _r2 = _make_order(biz, '2026-12-02', f'批量未过账-{biz}对手方',
+                            [(name, 'A1', 10, 'y')])
+    bulk2 = get_stock_status_bulk([oid2], spec)
+    assert bulk2[oid2]['has_live_posting'] is False
