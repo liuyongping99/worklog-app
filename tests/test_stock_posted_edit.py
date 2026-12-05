@@ -109,6 +109,28 @@ def _post(client, biz, oid):
     return data
 
 
+@pytest.fixture(autouse=True)
+def _isolate_upload_dirs(tmp_path, monkeypatch):
+    """把上传落盘根目录全部指向临时目录。
+
+    否则测试会真写进项目根的 upload/<月>/ 和 E:\\BAK\\upload\\<月>\\
+    (backup_to_ebak 会同步一份)—— 那是用户的备份目录,且 upload 受
+    「只增不删」铁律保护,测试没法自己清理。每跑一次全量就多一批垃圾文件。
+    """
+    from blueprints import _helpers as helpers
+    from blueprints import upload as upload_bp
+
+    tmp_root = tmp_path / 'upload_root'
+    tmp_ebak = tmp_path / 'ebak'
+    for d in (tmp_root, tmp_ebak):
+        d.mkdir(parents=True, exist_ok=True)
+
+    # 三个常量都是在函数调用时读模块全局 → monkeypatch 生效
+    monkeypatch.setattr(helpers, 'BASE_DIR', str(tmp_root))
+    monkeypatch.setattr(helpers, 'EBAK_UPLOAD_ROOT', str(tmp_ebak))
+    monkeypatch.setattr(upload_bp, 'BASE_DIR', str(tmp_root))
+
+
 @pytest.fixture
 def operator(client):
     """造一个文员并给 client 挂上登录态(改账类 API 需要 current_operator)。"""
@@ -151,7 +173,8 @@ def test_posted_order_allows_order_note(client, operator, biz):
 def test_locked_but_not_posted_still_blocks_order_note(client, operator, biz):
     name = f'未过账-{biz}测试布'
     _make_product(name, 'A1', base_unit='码')
-    oid, _rids = _make_order(biz, '2026-12-02', '未过账对手方', [(name, 'A1', 10, 'y')])
+    oid, _rids = _make_order(biz, '2026-12-02', f'未过账-{biz}对手方',
+                             [(name, 'A1', 10, 'y')])
     _tbl, _rec, prefix, _party = BIZ[biz]
 
     r = client.patch(f'/api/v1/{prefix}/{oid}', json={'order_note': '不该写进去'})
@@ -243,17 +266,26 @@ IMG_TBL = {
 def _stock_snapshot(pid):
     """读「账务侧」当前值 —— 用来证明补图对库存的影响为 0(Global Constraint 1)。
 
-    返回 (stock_ledger 行数, stock_ledger SUM(quantity), product_stock 该 SKU 的 quantity)。
+    返回 (stock_ledger 行数, stock_ledger SUM(quantity),
+           stock_postings 行数, product_stock 该 SKU 的 quantity)。
+
+    ⚠️ 四张表全查:Global Constraint 1 点名了 stock_ledger / stock_postings /
+    product_stock,漏一张这个断言就不 airtight。
+    ⚠️ product_stock 按 (product_id, warehouse_id) 过滤 —— schema 是
+    UNIQUE(warehouse_id, product_id),多仓落地后不加 warehouse_id 会悄悄变弱。
     """
     conn = _conn()
     try:
         n, total = conn.execute(
             'SELECT COUNT(*), COALESCE(SUM(quantity), 0) FROM stock_ledger').fetchone()
+        postings = conn.execute('SELECT COUNT(*) FROM stock_postings').fetchone()[0]
         row = conn.execute(
-            'SELECT quantity FROM product_stock WHERE product_id = ?', (pid,)).fetchone()
+            'SELECT quantity FROM product_stock '
+            'WHERE product_id = ? AND warehouse_id = 1', (pid,)).fetchone()
     finally:
         conn.close()
-    return int(n), float(total), (float(row['quantity']) if row else None)
+    return (int(n), float(total), int(postings),
+            (float(row['quantity']) if row else None))
 
 
 @pytest.mark.parametrize('biz', ['inbound', 'outbound', 'loading'])
