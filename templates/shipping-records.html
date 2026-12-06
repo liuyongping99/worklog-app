@@ -1502,7 +1502,11 @@ window.STOCK_BIZ = {
         document.getElementById('noteDateInput').value = dateOnly || '';
         document.getElementById('noteModalOrderInfo').textContent = '📦 ' + (orderDate || '') + ' ' + (orderCustomer || '');
         document.getElementById('noteModalTitle').textContent = currentNote ? '✏️ 修改订单' : '📝 订单详情';
-        setTimeout(function() { document.getElementById('noteCustomerInput').focus(); }, 50);
+        // 过账态下客户/日期是 disabled(对 disabled 元素 focus 是空操作)→ 光标改落备注框
+        setTimeout(function() {
+            (currentNotePosted ? document.getElementById('noteTextarea')
+                               : document.getElementById('noteCustomerInput')).focus();
+        }, 50);
     }
 
     function closeNoteModal() {

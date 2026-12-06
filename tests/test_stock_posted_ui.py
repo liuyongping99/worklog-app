@@ -43,6 +43,15 @@ def test_group_root_has_data_posted(name):
         f'{name} 模板的 data-posted 必须写成 {DATA_POSTED_EXPR} —— '
         '直接渲染布尔值会得到 "True"，[data-posted="1"] 永不匹配'
     )
+    # 必须挂在 **group 根标签本身**上：前端是
+    #   querySelector('.date-group[data-order-id=…]').getAttribute('data-posted')
+    # 挪到子元素上 → 根标签取到 null → 放行与过账态判断整个死掉,而这条断言仍会绿。
+    m = re.search(
+        r'<div[^>]*class="[^"]*\bdate-group\b[^"]*"[^>]*'
+        + re.escape(DATA_POSTED_EXPR),
+        src,
+    )
+    assert m, f'{name} 模板的 data-posted 必须写在 class 含 date-group 的那个根标签上'
 
 
 @pytest.mark.parametrize('name', ['shipping', 'inbound', 'loading'])

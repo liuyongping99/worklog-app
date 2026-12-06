@@ -15,18 +15,21 @@ const PAGES = [
     file: 'shipping-records.html',
     groupAttr: 'data-order-id',
     counterpart: 'noteCustomerInput',   // 过账时要禁掉的「客户」输入框
+    nonPostedKeys: ['order_note', 'customer', 'date'],
   },
   {
     name: 'inbound',
     file: 'inbound-records.html',
     groupAttr: 'data-order-id',
     counterpart: 'noteCustomerInput',   // 入库页复用同一个 id（内容是供应商）
+    nonPostedKeys: ['order_note', 'supplier', 'date'],
   },
   {
     name: 'loading',
     file: 'loading-orders.html',
     groupAttr: 'data-order-pk',
     counterpart: 'noteCustomerInput',   // 装柜页只有客户+备注（无日期）
+    nonPostedKeys: ['order_note', 'customer'],
   },
 ];
 
@@ -47,7 +50,7 @@ function extractFunc(src, name) {
 const errors = [];
 function check(cond, msg) { if (!cond) errors.push(msg); }
 
-// ── 每页跑 4 个 case ──────────────────────────────────────────
+// ── 每页跑 5 个 case ──────────────────────────────────────────
 for (const page of PAGES) {
   const src = fs.readFileSync(
     path.join(__dirname, '..', 'templates', page.file), 'utf8');
@@ -109,11 +112,14 @@ for (const page of PAGES) {
   }
 
   // ── Case 2: 过账单 → 只发 order_note ──
+  // ⚠️ 对手方输入框必须填**非空**值:openNoteModal 本来就会把它填上,清空等于测了一个
+  //    真实页面不会出现的状态 —— 那样装柜页「过账态仍泄漏 customer」的写法也能拿到单字段 body。
   doc.getElementById('noteTextarea').value = '新备注';
-  doc.getElementById(page.counterpart).value = '';
+  doc.getElementById(page.counterpart).value = '测试客户';
+  window.__lastFetch = null;
   window.saveNote();
-  // saveNote 在「客户为空」时会提前 return(非过账态的校验) → 没发 fetch。
-  // 这里兜底成 {} 让断言给出可读信息,而不是让脚本崩在 TypeError 上把前面的 errors 吞掉。
+  // saveNote 提前 return 时没发 fetch → 兜底成 {} 让断言给出可读信息,
+  // 而不是让脚本崩在 TypeError 上把前面攒的 errors 吞掉。
   const body1 = window.__lastFetch ? window.__lastFetch.body : {};
   check(Object.keys(body1).length === 1 && body1.order_note === '新备注',
     `${page.name}: 过账单只能提交 {order_note},实际 ${JSON.stringify(body1)}`);
@@ -130,6 +136,22 @@ for (const page of PAGES) {
   check(window.currentNotePosted === false, `${page.name}: 非过账单的 currentNotePosted 应为 false`);
   check(doc.getElementById(page.counterpart).disabled === false,
     `${page.name}: 非过账单不该禁掉输入框`);
+
+  // ── Case 5: 非过账单 → payload 形状一字未改(精确 key 集合)──
+  // 「非过账态行为不变」是 task 的硬要求,而每张普通单走的都是这条路 ——
+  // 只断言 Case 4 的话,else 分支里悄悄少发一个 date 也照样全绿。
+  doc.getElementById('noteTextarea').value = '新备注';
+  doc.getElementById(page.counterpart).value = '测试客户';
+  if (page.name !== 'loading') {
+    // 装柜页没有 noteDateInput,别去引用它
+    doc.getElementById('noteDateInput').value = '2026-12-02';
+  }
+  window.__lastFetch = null;
+  window.saveNote();
+  const body5 = window.__lastFetch ? window.__lastFetch.body : {};
+  const keys5 = Object.keys(body5).sort().join(',');
+  check(keys5 === page.nonPostedKeys.slice().sort().join(','),
+    `${page.name}: 非过账单必须提交 {${page.nonPostedKeys.join(', ')}},实际 ${JSON.stringify(body5)}`);
 }
 
 if (errors.length) {
@@ -137,4 +159,4 @@ if (errors.length) {
   errors.forEach(e => console.error('   ' + e));
   process.exit(1);
 }
-console.log('✅ stock_posted_note_check 通过（三页 × 4 case）');
+console.log('✅ stock_posted_note_check 通过（三页 × 5 case）');
