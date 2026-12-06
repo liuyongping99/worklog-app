@@ -1543,13 +1543,8 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 - [x] ~~**腊光纸（0108）行没有行级图片入口**~~ — 已完成（2026-10-08）：`_is_copy_paper_item` 并入 `_is_no_ai_match_item`（0105-0108 单一谓词），PC 标签 🖼️ 按钮按 `is_no_ai_match` 渲染、移动端隐藏拍照识别改出「📷 标签」+ 徽章「标签图」
 - [x] ~~**`_is_no_ai_match_item` 与 `_is_copy_paper_item` 重复查库**~~ — 已完成（2026-10-08）：两个谓词合并为 `_is_no_ai_match_item` 单一入口（0105-0108），`_is_copy_paper_item` 已彻底移除（代码/文档 0 引用），`classify_record` 调用次数从每行 2 次降到 1 次
 - [x] ~~**明细导入接口不返回 mismatch 标志（概述 §f 的"导入即校验"闭环）**~~ — 已完成（2026-10-09）：`_helpers.annotate_import_validation()` + `summarize_import_validation()` 新增，三页 `records/batch` 端点在插入后调用并回传 `mismatch`/`piece_mismatch`/`qty_invalid`/`unit_hint`/`piece_hint`/`mismatch_detail` + 顶层 `validation`；前端三页 build 函数改走 `readImportFlags()`（**服务端优先**）+ `notifyImportValidation()` 弹汇总。**拍板不落库**（mismatch 由备注+数量完全决定，刷新现算）。验证：`tools/verify_import_validation.py`（14 用例 + 零漂移）+ `_http.py`（三页端到端全绿，临时数据零残留）+ `_js.js`（前端 29/29）
-- [x] ~~**upload 目录纳入每日备份**~~ — 已完成（2026-10-28 上线，2026-11-06 复核）：脚本 `tools/backup_upload_dir.py` + Windows 计划任务 **`FengYuan_Upload_Daily_Backup`**（每天 23:45，SYSTEM / StartWhenAvailable，120 分钟超时）。11/05 23:45 实跑：7,249 文件 / 2,233 MB / 0 错误 / `RESULT: OK`，`LastTaskResult=0`
-- [ ] **`E:\BAK_upload` 的 `--keep 7` 已把事故基线 `upload_20261028` 裁掉**（2026-11-06 复核）：`prune()` 用 `shutil.rmtree` **硬删**（不可恢复），E 盘现只剩 `upload_20261102`～`upload_20261105` 四个快照。**基线数据未丢**：`D:\BAK\upload_20261028_1120` 仍有 7,141 文件 / 2.2 GB。E 盘剩余 315 GB，按 ~2.2 GB/天 × 满 7 份 ≈ 15 GB，空间安全；要不要把 `--keep` 调大留更长历史，由用户拍板
-- [ ] ⚠️ **每日快照实际是「增量」，单日目录不能独立恢复**（2026-11-24 复核；用户当日拍板 **「先不改代码」**）：`tools/backup_upload_dir.py:169-191` 拿**前一天的快照**当基准，未变文件 `continue` 不写进新快照 → 每天目录只含「相对前一天变化」的文件，文件数在 ~2200 / ~8000 间交替（实测 11/18~11/23 = 7975 / 2212 / 8011 / 2404 / 8194 / 2536；源目录 10778 文件 / 2.91 GB），任意**连续两天**合并才 ≈ 完整。§2897 写的「每日一份完整快照」与实现不符。
-      - 连带风险：`--verify` 只比「源 → 当天快照」会**误报几千个缺失**；`prune()` 硬删最老快照时，其中独有的文件不可恢复（上一条 2026-11-06 已裁掉事故基线）。11/24 白天 `upload_20261117` 已不在（现存 18~23 共 6 份，非 AI 删除）。
-      - 容量账（2026-11-24 实测）：现状 6 份 **8.61 GB**；改「每天真·全量物理复制」= 2.91 × 7 = **20.4 GB** —— 用户指出会撑爆，**已否决**；改**硬链接完整快照**（每天目录含全部文件名，同卷 NTFS 硬链接复用未变文件，物理只占当天增量 ~0.55 GB）≈ 2.91 + 6×0.55 = **6.2 GB**，比现状还省且删旧快照不丢数据。E 盘 461.9 GB / 剩 307.8 GB / NTFS。
-      - 归属：`E:\BAK_upload` 由 Windows 计划任务 **`FengYuan_Upload_Daily_Backup`** 使用（每天 23:45、SYSTEM，执行 `python tools\backup_upload_dir.py --dst E:\BAK_upload --keep 7`），**不是 WorkBuddy automation**；日志 `D:\BAK\logs\upload_backup_YYYY-MM-DD.log`；11/23 23:45:45 实跑 `LastTaskResult=0` / 0 错误 / 漏跑 0。易混淆：`backup_to_ebak()` 同步单份到 **`E:\BAK\upload`**（另一个目录）。
-      - 候选口径：① 硬链接完整快照（空间反降、可单日恢复，需另补历史增量快照的链式合并恢复工具）② **零空间改动**：不动备份方式，只补链式合并恢复脚本 + 修 `--verify` 误报 + 修 `prune` 删前独有文件检查 ③ 保持现状。**当前结论：`tools/backup_upload_dir.py` 保持原样，仅登记，待用户想清楚再定**。
+- [x] ~~**upload 目录纳入每日备份**~~ — 已于 2026-12-06 整体下线，改为上传时实时双写 `E:\BAK\upload`（15 个入口全覆盖，见备份约定节）。原 `tools/backup_upload_dir.py` + `E:\BAK_upload` + `FengYuan_Upload_Daily_Backup` 均已删除/注销，不要再引用
+- [x] ~~**`E:\BAK_upload` 快照链问题（增量不完整 / `--verify` 误报 / `prune` 硬删）**~~ — 2026-12-06 全天线整体下线，问题随之消失：`tools/backup_upload_dir.py` 与测试删除、6 份历史快照移入回收站（删除前 3 份大目录经核实 100% 被实时副本覆盖）、`FengYuan_Upload_Daily_Backup` 注销。改用 `backup_to_ebak()` 实时双写到 `E:\BAK\upload`，无快照链、无 `--verify` 误报、无 `prune`。凭证：`D:\BAK\ebak_upload_*_20261206*.json`
 - [ ] **`D:\worklog-app` 根目录散落 3 个库文件**（2026-11-06 复核）：`worklog.db.bak_20260926_112321`、`worklog.db.bak_20260926_141116`、`worklog_20261028_2330.db`，与真库 `worklog.db` 同目录 → 恢复时容易拿错。属破坏性操作，待用户点头后移到 `D:\BAK\`
 - [ ] ⚠️ **生产库 `product` 表的悬空外键 —— 「产品管理」新增商品当前是坏的**（2026-11-17 阶段 3 实测发现）：`product.weight_category_id → product_weight_categories(id) ON DELETE SET NULL`，而 `product_weight_categories` **全代码库零命中**（当前 `models/_init.py` 的 DDL 里也没有）→ `PRAGMA foreign_keys=ON` 下 `INSERT INTO product` 报 `no such table: main.product_weight_categories` → **应用新增商品 API 返回 HTTP 500**（建档脚本走裸连接，不受影响，所以问题一直藏着）。**根因与阶段 1.6 那三个 bug 同一类**：存量库与当前 DDL 漂移（阶段 1.6 是「全新库缺列」，这次是老库**多**了一条指向空表的 FK；`CREATE TABLE IF NOT EXISTS` 对已存在的表**不会重建**，所以一直躺着）。**修法已备好**：`tools/fix_product_dangling_fk.py`（默认**演练**，`--apply` 才落库）—— 重建 `product` 表、逐列逐行原样搬运、只摘掉「父表不存在」的 FK 子句、索引/触发器/行数/AUTOINCREMENT 计数全部复原、**列本身保留**（`weight_category_id` 全代码库零引用，但删列是另一件事）。**已在生产库副本上验证**：悬空外键归零 / 1600 行逐列零差异 / `INSERT INTO product` 恢复 / 其它表索引未受影响。⚠️ 落库前先备份 `python D:\BAK\_backup_now.py pre_fix_product_dangling_fk`，**待用户拍板**
 - [ ] **pytest 全量基线水位**（2026-11-06 实测，`487 s`）：`37 failed / 858 passed / 4 skipped / 8 errors`。**全是存量欠账，与 2026-11-06 新增的消防检查功能无关**（该功能专项 9/9 全绿）。根因分组：① `ocr_engine` 无 `_enhance_wrinkle_label` 方法而测试在等它（`test_clahe_preprocessing` 7 + `test_paddleocr_wrinkle_param` 6）② CLAHE 性能预算 P95 14.5 s ≫ 300 ms（`test_compare_rows_wrinkle`）③ 测试与模板/前端实现漂移（`test_product_row_alignment` 4 + `test_inbound_verify_warning` 1 + `test_shipping_row_cell_count` 1）④ 页面请求没带 session → 拿到 302 登录跳转（`test_mobile_*` 8）⑤ fixture 缺失导致 ERROR（`test_compare_prompt_order575` 4 + `test_validation_rules` 4）。要治得按组来，不是一把梭
@@ -1582,11 +1577,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
       而登录是「选人即登录」无密码，`POST /m/stock-count/identity` 让任何人能写 `session.operator_id` → **账本可被未授权改写**，
       且 `audit_log` 记的是**被冒用的人名**。三个选项按成本排序：① 撤防火墙规则只本机用（1 分钟）② 给 `/m/*` 加共享口令（半天）
       ③ 启用 `staff.login_name` / `staff.password_hash`（**列已存在**，1~2 天）→ 建议 ② 先止血、③ 择期做
-- [ ] 🔴 **【备份】`upload` 每日快照是「增量」不是「完整」** —— `tools/backup_upload_dir.py:169-191` 拿**前一天**快照当基准，
-      未变文件 `continue` 不写进新快照 → 任意**单日目录**不能独立恢复（须连续两天合并才≈完整）；
-      `--verify` 只比「源→当天」会**误报几千个缺失**；`prune()` 硬删最老快照时其中独有文件不可恢复。
-      旧文案「每日一份完整快照」与实现不符。**建议改硬链接完整快照**：同卷 NTFS 硬链接，每天目录含全部文件名、
-      物理只占当天增量（估 2.91 + 6×0.55 ≈ **6.2 GB**，比现状 8.61 GB 更省），删旧快照不丢独有文件（**需另补链式合并恢复工具**）
+- [x] ~~**【备份】`upload` 每日快照是「增量」不是「完整」**~~ — 2026-12-06 下线整条快照线解决：改为上传时实时双写 `E:\BAK\upload`（15 入口全覆盖），不再有快照链 / `--verify` / `prune`。详见备份约定节
 - [ ] 🔴 **【CI】无 CI + 33 条 pytest 长期红灯** —— 全量基线 33 failed / 1227 passed / 4 skipped / 8 errors
       （2026-11-23 记录；失败项全是 OCR/CLAHE/移动端渲染类既有欠账）。每次改造都靠「人工比对 failed 数」防回归，
       阶段 8/9 各花了一整轮。**建议加一个 GitHub Actions workflow**：只跑 `python -m pytest tests/ -q` + 断言 `failed ≤ 33`，
@@ -2002,7 +1993,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 1. **别给生产目录建 junction**（尤其是在会被递归删除的临时目录里）。要共享数据，用**复制**或**符号链接到只读副本**。
 2. **Windows 上 `git worktree remove --force` 会跟随目录联接删到目标**（同理 `rm -rf`、`shutil.rmtree` 对 junction 也危险）。
 3. **元数据（账本）没了就只剩雕刻** —— 所以**备份要覆盖图片，不只是 `.db`**（见下方备份约定新增的 upload 目录条款）。
-4. **数据库里"引用但文件已丢"的行要定期体检**：`tools/backup_upload_dir.py --verify` 就是干这个的。
+4. **数据库里"引用但文件已丢"的行要定期体检**：现在走**实时备份副本对账** —— 比对 `upload\` 与 `E:\BAK\upload\` 的同名文件集合（原 `tools/backup_upload_dir.py --verify` 已于 2026-12-06 下线）。
    实测本次体检发现 **2026-09 还有 1,480 张断链图**（早于本次事故，说明历史上也丢过）。
 
 ### 12. ⚠️ 文档里写一个**项目里并不存在**的框架名，比不写更危险（2026-11-26 · 全面体检时发现）
@@ -2187,27 +2178,24 @@ Copy-Item "D:\worklog-app\worklog.db" "D:\BAK\worklog_$(Get-Date -Format 'yyyyMM
 >
 > 备份脚本已就位：`D:\BAK\_backup_now.py`（一键备份，固定 `src=D:\worklog-app\worklog.db`）+ `D:\BAK\_verify_backup.py`（一致性校验）+ `D:\BAK\_list_tables.py`（表清单）+ `D:\BAK\_daily_backup.py`（每日自动备份 wrapper）。
 
-### upload 图片目录备份（2026-10-28 起 · 踩坑点 11 的直接补救）
+### upload 图片目录备份（2026-12-06 起：纯实时双写，无定时快照）
 
-**为什么必须补**：此前备份约定**只覆盖 `.db`**，`upload/` 下 3 GB 图片从来没备份过 —— 一次误删就彻底没了，
+**为什么必须备份**：此前备份约定**只覆盖 `.db`**，`upload/` 下 3 GB 图片从来没备份过 —— 一次误删就彻底没了，
 而恢复时 MFT 记录已被复用、USN 日志已轮转、无卷影副本，四条元数据途径全断（详见「踩坑点 11」）。
 
-**脚本**：`tools/backup_upload_dir.py`（增量复制 + 每日快照 + 旧快照清理 + 日志 + `--verify` 体检）
+**现行方案**：上传时由 `blueprints/_helpers.py:backup_to_ebak()` 同步复制一份到 `E:\BAK\upload\<YYYY-MM>\<同名>`，
+best-effort（E 盘不可写只记 warning，不阻塞上传），同名已存在则跳过（幂等）。
+**15 个调用点**：`basic_records.py` 3 / `inbound.py` 4 / `loading.py` 4 / `shipping.py` 4 / `point_count.py` 1（2026-12-06 补齐）。
+回归测试 `tests/test_point_count_ebak.py`。
 
-```powershell
-# 手动跑一次（备份到 E:，与源盘不同物理盘 —— 同盘备份挡不住磁盘故障）
-python tools\backup_upload_dir.py --dst "E:\BAK_upload" --keep 7
-
-# 只校验最新快照与源目录是否一致（不写入）→ 顺带查出"DB 引用但文件已丢"的断链
-python tools\backup_upload_dir.py --verify
-```
+**已下线（2026-12-06，不要再引用）**：`tools/backup_upload_dir.py` 与 `tests/test_backup_upload_dir.py` 已删除；
+`E:\BAK_upload` 6 份历史快照已移入回收站；Windows 计划任务 `FengYuan_Upload_Daily_Backup` 已注销。
+删除前凭证在 `D:\BAK\ebak_upload_*_20261206*.json`。**`E:\BAK_upload` 路径现在不存在。**
 
 **约定**：
 
-- 目标盘用 **`E:`**（`D:` 是源盘，同盘备份对磁盘故障无意义）；快照目录 `E:\BAK_upload\upload_YYYYMMDD\`
-- 保留 **7 天**，每日一份完整快照（增量：只拷新增/变化的文件）
-- 日志：`D:\BAK\logs\upload_backup_YYYY-MM-DD.log`
-- **脚本不会自己注册计划任务** —— 每天自动跑需自行加一条 Windows 计划任务（与 `FengYuan_DB_Daily_Backup` 同风格，23:30 之后执行）
+- 目标盘用 **`E:`**（`D:` 是源盘，同盘备份挡不住磁盘故障）；镜像目录 `E:\BAK\upload\<YYYY-MM>\`，与源 `upload\` 同构
+- 无保留期、无清理任务：文件随上传实时追加；删除源图不会自动删备份（保留历史副本）
 - ⚠️ **恢复期间禁止往 `D:` 写入任何东西**（日志、备份、编译产物都算）—— 写入会覆盖空闲簇里的待恢复数据
 
 

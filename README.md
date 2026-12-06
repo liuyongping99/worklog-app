@@ -721,9 +721,9 @@ python -m pytest tests/ -v
    而登录是「选人即登录」无密码,`POST /m/stock-count/identity` 让任何能连到局域网的人改账本,
    且 `audit_log` 记的是**被冒用的人名**。处置三选一:① 撤防火墙规则只本机用 ② 给 `/m/*` 加共享口令
    ③ 启用 `staff.login_name` / `password_hash`(**列已存在**)
-2. **🔴 `upload` 每日快照是「增量」不是「完整」**:`tools/backup_upload_dir.py` 拿前一天快照当基准,
-   未变文件不写进新快照 → 任意**单日目录不能独立恢复**,`--verify` 会误报几千个缺失。
-   建议改**硬链接完整快照**(空间反降,且删旧快照不丢独有文件)
+2. **✅ `upload` 已改为上传实时双写 E:\BAK\upload**(2026-12-06):原每日快照脚本/计划任务/`E:\BAK_upload` 全部下线,
+   15 个上传入口全覆盖(含补齐的点数页),无快照链与恢复歧义。剩余风险:双写是 best-effort,E 盘不可写时只记 warning,
+   需靠对账 `upload\` vs `E:\BAK\upload\` 发现缺口
 3. **🔴 无 CI + pytest 长期红灯**:全量基线 33 failed / 8 errors,每次改造只能靠「人工比对 failed 数」防回归。
    建议加一个 GitHub Actions workflow 跑 pytest + 断言 `failed ≤ 33`,把基线钉成闸门
 4. **任务流 M2**:打码抢单池 `coding-claim` / `coding-done` / `coding-release` 当前 501 占位;

@@ -42,7 +42,7 @@ from models import PointCountSession, PointCountImage
 from blueprints._helpers import (
     save_base64_image, save_uploaded_file,
     apply_user_rotation, check_uploaded_image, validate_image_content,
-    get_upload_dir,
+    get_upload_dir, backup_to_ebak,
 )
 from blueprints.ocr_log import set_log_context
 
@@ -302,6 +302,9 @@ def api_upload_image(session_id: int):
         validate_image_content(filepath)
     except ValueError as e:
         return jsonify({'success': False, 'error': str(e)}), 400
+
+    # 同步备份一份到 E:\BAK\upload（best-effort，失败不阻塞上传）
+    backup_to_ebak(filepath)
 
     original_name = ''
     if request.is_json:
