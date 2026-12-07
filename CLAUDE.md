@@ -171,7 +171,7 @@ worklog-app/
 │   ├── stock_zero.py       # 蓝图：⭐/stock-zero 归零页 + 3 个 REST 端点（270 行，含 bp+bp_api 两个 Blueprint；归零 / 停用 / 重新启用纠错）★ 2026-11-20
 │   └── audit.py            # 蓝图：OCR 事件审计页 + 聚合/钻取/CSV（132 行）★
 ├── templates/              # 60 个 Jinja2 模板（50 主目录 + 10 mobile/）
-│   ├── base.html           # 公共布局 + 导航 + Tailwind + 顶栏头像（454 行）
+│   ├── base.html           # 公共布局 + 导航 + 顶栏头像（实测行数见文件；样式为手写语义 CSS，无 Tailwind）
 │   ├── _record_image_script.html # 共享行级图片 JS（1,185 行，31 具名 function + 5 箭头函数 + 3 个 window 导出，三订单共用）
 │   ├── _smart_add_modal.html    # 共享智能添加弹框（1,741 行）
 │   ├── _image_upload_modal.html # 共享图片上传弹框（432 行）
@@ -469,23 +469,18 @@ worklog-app/
 
 数据源是 `_helpers.find_ypp_mismatches(records, units_cache)` —— 与概述 §f / §12 的「导入即校验」**同一套判定口径**（内部转调 `check_remark`），区别只是：§f 是**逐行导入当场提示**，这个页是**事后批量扫描 + focus 跳转复查**。改判定逻辑时两处必须同步。
 
-### 30. ⚠️ 生产库 `product` 表的悬空外键（2026-11-17 阶段 3 发现，待修）
+### 30. ✅ 生产库 `product` 表的悬空外键（2026-11-17 发现 → 2026-12-07 对账确认已修）
 
-生产库 `product` 表带一条外键 `weight_category_id → product_weight_categories(id)`，  
-而 `product_weight_categories` **在整个代码库里根本不存在**（grep 全库零命中，当前 `models/_init.py` 的 DDL 里也没有）。  
-→ `PRAGMA foreign_keys=ON` 下 `INSERT INTO product` 直接报 `no such table: main.product_weight_categories`  
-→ **「产品管理」页新增商品这条路径当前是坏的**。
+> **已修（2026-12-07 只读实测）**：当前 `product` DDL 只剩 `FOREIGN KEY (category_id)`，指向已 DROP 的 `product_weight_categories` 的 FK 子句已不在；`weight_category_id INTEGER` 列保留但无 FK。把生产库 `backup()` 到 `:memory:`、`PRAGMA foreign_keys=ON` 下 `INSERT INTO product` **成功**。以下为历史问题记录，供回溯，勿再按「当前是坏的」处理。
 
-**根因与阶段 1.6 那三个 bug 同一类**：存量库结构与当前 DDL 漂移。阶段 1.6 是「全新库缺列」，  
-这次反过来 —— 老库**多**了一条指向空表的 FK。`CREATE TABLE IF NOT EXISTS` 对已存在的表**不会重建**，  
-所以这条 FK 一直躺着，只有真往 `product` 插行才会炸。
+**历史问题**：生产库 `product` 表曾带一条外键 `weight_category_id → product_weight_categories(id)`，  
+而 `product_weight_categories` **在整个代码库里根本不存在**（2026-10-14 `DROP TABLE`）。  
+→ 当时 `PRAGMA foreign_keys=ON` 下 `INSERT INTO product` 报 `no such table: main.product_weight_categories`  
+→ 那时「产品管理」页新增商品确实是坏的。
 
-**修法**：`tools/fix_product_dangling_fk.py`（默认**演练**，`--apply` 才落库）  
-—— 重建 `product` 表，逐列逐行原样搬运，只把「父表不存在」的 FK 子句摘掉；  
-索引 / 触发器 / 行数 / AUTOINCREMENT 计数全部复原，**列本身保留**（`weight_category_id` 全代码库零引用，  
-但删列是另一件事，不在本次范围）。
+**根因**：存量库结构与当前 DDL 漂移。阶段 1.6 是「全新库缺列」，这次反过来 —— 老库**多**了一条指向空表的 FK。`CREATE TABLE IF NOT EXISTS` 对已存在的表**不会重建**，所以这条 FK 一直躺着。
 
-⚠️ 落库前先备份：`python D:\BAK\_backup_now.py pre_fix_product_dangling_fk`
+**修复产物形态**：重建 `product` 表摘掉父表不存在的 FK 子句；索引 / 触发器 / 行数 / AUTOINCREMENT 计数复原，`weight_category_id` 列保留（全代码库零引用，删列是另一件事）。修复脚本 `tools/fix_product_dangling_fk.py`（默认演练）曾备好，但**实际落库时点与操作记录未找到**（历史 memory 最后一次提及是 11-14「未完成」）。
 
 ### 31. ⚠️ `init_db()` 的写事务边界（2026-11-17 阶段 3 引入，已修）
 
@@ -1328,8 +1323,8 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
   - **任务流**（下拉）— 任务列表、新建任务、打码抢单池、人员档案、车辆档案
   - **订单操作** — 装柜订单 / 出货记录 / 入库记录 / 综合查找（4 个单链）
   - **⚖️ YPP 核查**（下拉）— 出货 / 入库 / 装柜三页 YPP 规则冲突核查
-- 样式以 Tailwind CSS 为主，共享自定义 CSS 在 `static/css/app.css`（807 行）
-- 移动端样式独立在 `static/css/mobile.css`（416 行）
+- 样式为**手写语义 CSS**（本项目无 Tailwind，详见本文「技术栈」段 2026-11-26 更正）；共享样式 `static/css/app.css`（2026-12-07 实测 929 行）
+- 移动端样式独立在 `static/css/mobile.css`（2026-12-07 实测 438 行）
 - 共享 JS 工具函数在 `static/js/common.js`
 - 每个模板底部用 `<script>` 内联实现交互 + `<script src="...">` 引入专项 JS
 - 共享 include 关系（2026-10-28 实测 grep）：
@@ -1373,7 +1368,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 
 参考 `/staff` / `/vehicles` / `/piece-conversions` 的实现：
 
-- 模板用 Tailwind 表单
+- 模板用手写语义 CSS 的表单（无 Tailwind，可复用现有 `.form-*` / `btn` 类）
 - 提交用 POST + flash + redirect（传统风格）
 - 软删 + 启用切换
 - 在 `models/` 下新建模型，在 `blueprints/` 下新建蓝图
@@ -1545,23 +1540,23 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 - [x] ~~**明细导入接口不返回 mismatch 标志（概述 §f 的"导入即校验"闭环）**~~ — 已完成（2026-10-09）：`_helpers.annotate_import_validation()` + `summarize_import_validation()` 新增，三页 `records/batch` 端点在插入后调用并回传 `mismatch`/`piece_mismatch`/`qty_invalid`/`unit_hint`/`piece_hint`/`mismatch_detail` + 顶层 `validation`；前端三页 build 函数改走 `readImportFlags()`（**服务端优先**）+ `notifyImportValidation()` 弹汇总。**拍板不落库**（mismatch 由备注+数量完全决定，刷新现算）。验证：`tools/verify_import_validation.py`（14 用例 + 零漂移）+ `_http.py`（三页端到端全绿，临时数据零残留）+ `_js.js`（前端 29/29）
 - [x] ~~**upload 目录纳入每日备份**~~ — 已于 2026-12-06 整体下线，改为上传时实时双写 `E:\BAK\upload`（15 个入口全覆盖，见备份约定节）。原 `tools/backup_upload_dir.py` + `E:\BAK_upload` + `FengYuan_Upload_Daily_Backup` 均已删除/注销，不要再引用
 - [x] ~~**`E:\BAK_upload` 快照链问题（增量不完整 / `--verify` 误报 / `prune` 硬删）**~~ — 2026-12-06 全天线整体下线，问题随之消失：`tools/backup_upload_dir.py` 与测试删除、6 份历史快照移入回收站（删除前 3 份大目录经核实 100% 被实时副本覆盖）、`FengYuan_Upload_Daily_Backup` 注销。改用 `backup_to_ebak()` 实时双写到 `E:\BAK\upload`，无快照链、无 `--verify` 误报、无 `prune`。凭证：`D:\BAK\ebak_upload_*_20261206*.json`
-- [ ] **`D:\worklog-app` 根目录散落 3 个库文件**（2026-11-06 复核）：`worklog.db.bak_20260926_112321`、`worklog.db.bak_20260926_141116`、`worklog_20261028_2330.db`，与真库 `worklog.db` 同目录 → 恢复时容易拿错。属破坏性操作，待用户点头后移到 `D:\BAK\`
-- [ ] ⚠️ **生产库 `product` 表的悬空外键 —— 「产品管理」新增商品当前是坏的**（2026-11-17 阶段 3 实测发现）：`product.weight_category_id → product_weight_categories(id) ON DELETE SET NULL`，而 `product_weight_categories` **全代码库零命中**（当前 `models/_init.py` 的 DDL 里也没有）→ `PRAGMA foreign_keys=ON` 下 `INSERT INTO product` 报 `no such table: main.product_weight_categories` → **应用新增商品 API 返回 HTTP 500**（建档脚本走裸连接，不受影响，所以问题一直藏着）。**根因与阶段 1.6 那三个 bug 同一类**：存量库与当前 DDL 漂移（阶段 1.6 是「全新库缺列」，这次是老库**多**了一条指向空表的 FK；`CREATE TABLE IF NOT EXISTS` 对已存在的表**不会重建**，所以一直躺着）。**修法已备好**：`tools/fix_product_dangling_fk.py`（默认**演练**，`--apply` 才落库）—— 重建 `product` 表、逐列逐行原样搬运、只摘掉「父表不存在」的 FK 子句、索引/触发器/行数/AUTOINCREMENT 计数全部复原、**列本身保留**（`weight_category_id` 全代码库零引用，但删列是另一件事）。**已在生产库副本上验证**：悬空外键归零 / 1600 行逐列零差异 / `INSERT INTO product` 恢复 / 其它表索引未受影响。⚠️ 落库前先备份 `python D:\BAK\_backup_now.py pre_fix_product_dangling_fk`，**待用户拍板**
-- [ ] **pytest 全量基线水位**（2026-11-06 实测，`487 s`）：`37 failed / 858 passed / 4 skipped / 8 errors`。**全是存量欠账，与 2026-11-06 新增的消防检查功能无关**（该功能专项 9/9 全绿）。根因分组：① `ocr_engine` 无 `_enhance_wrinkle_label` 方法而测试在等它（`test_clahe_preprocessing` 7 + `test_paddleocr_wrinkle_param` 6）② CLAHE 性能预算 P95 14.5 s ≫ 300 ms（`test_compare_rows_wrinkle`）③ 测试与模板/前端实现漂移（`test_product_row_alignment` 4 + `test_inbound_verify_warning` 1 + `test_shipping_row_cell_count` 1）④ 页面请求没带 session → 拿到 302 登录跳转（`test_mobile_*` 8）⑤ fixture 缺失导致 ERROR（`test_compare_prompt_order575` 4 + `test_validation_rules` 4）。要治得按组来，不是一把梭
+- [x] ~~**`D:\worklog-app` 根目录散落 3 个库文件**~~ — 2026-12-07 对账：`os.path.exists` 实测 3 个文件（`worklog.db.bak_20260926_112321` / `worklog.db.bak_20260926_141116` / `worklog_20261028_2330.db`）**均已不在根目录**，判定已移走，红灯关闭
+- [x] ~~⚠️ **生产库 `product` 表的悬空外键 —— 「产品管理」新增商品当前是坏的**~~ — **2026-12-07 对账：已修，红灯关闭**。实测证据（只读，未动生产库）：① 当前 `product` DDL 只剩 `FOREIGN KEY (category_id) REFERENCES product_categories(id)`，**指向已 DROP 的 `product_weight_categories` 的 FK 子句已不在**；`weight_category_id INTEGER` 列保留但无 FK（符合旧修复脚本「只摘 FK、列保留」的产物形态）。② 用 `sqlite3.backup()` 把生产库载入 `:memory:`、`PRAGMA foreign_keys=ON` 下 `INSERT INTO product (product_code, product_name, category_id) VALUES (...)` **成功**（旧状态下必报 `no such table: main.product_weight_categories`）。③ 表仍有 50 张 / `integrity_check=ok`。**修复时点与操作记录未在日志中找到**（历史 memory 最后一次提及是 2026-11-14「未完成」）—— 谁在何时落库不明，但当前库状态已是修好的，不要再按「待拍板」处理。下方 §30 与「踩坑点」的旧描述同步标注失效。
+- [ ] **pytest 全量基线水位**（⚠️ 数字已多次漂移，2026-12-07 对账）：最新有据可查的完整基线是 2026-12-03 实测 `33 failed / 1286 passed / 3 skipped / 8 errors`（commit `88a0edb`）；本行旧值 `37 failed / 858 passed / 4 skipped / 8 errors`（2026-11-06）已作废，下方 CI 条的 `33/1227/4/8`（11-23）也非最新。**本次对账未重跑全量**（并发抢库会让失败数虚高，见「回归测试」段的并发警示），要刷新请串行实测。根因分组（2026-11-06 归类，可能已有部分修复）：① `ocr_engine` 无 `_enhance_wrinkle_label` 方法而测试在等它（`test_clahe_preprocessing` 7 + `test_paddleocr_wrinkle_param` 6）② CLAHE 性能预算 P95 14.5 s ≫ 300 ms（`test_compare_rows_wrinkle`）③ 测试与模板/前端实现漂移（`test_product_row_alignment` 4 + `test_inbound_verify_warning` 1 + `test_shipping_row_cell_count` 1）④ 页面请求没带 session → 拿到 302 登录跳转（`test_mobile_*` 8）⑤ fixture 缺失导致 ERROR（`test_compare_prompt_order575` 4 + `test_validation_rules` 4）。注意 12-06 的 API key 懒加载修复已让 `test_compare_prompt_order575` 从「靠顺序蒙混」变成稳定跳过。要治得按组来，不是一把梭
 
-- [ ] **DB 里"引用但文件已丢"的断链图要治本**（2026-10-28 体检发现 **3,142 张**：2026-10 1,655 + **2026-09 1,480** + 2026-07/06 各若干）。九月那批**不是本次事故造成的**，说明历史上也丢过 —— 需查清是"删明细只删文件不删行"还是别的路径导致，并补上自动清理/自愈逻辑
+- [ ] **DB 里"引用但文件已丢"的断链图要治本**（2026-12-07 对账刷新：实测 **2,691 张**，DB 引用图片路径 11,011 条；10-28 旧值 3,142 已过期，期间下降主要是 `E:\BAK\upload` 实时双写补齐了一部分副本，但**断链本身未自愈**）。按月份归因需重跑体检脚本。九月那批**不是 10-28 事故造成的**，说明历史上也丢过 —— 需查清是"删明细只删文件不删行"还是别的路径导致，并补上自动清理/自愈逻辑
 - [ ] **引擎白名单 4 处重复**：`ocr_engine._VALID_ENGINES` 已是唯一真源，但 shipping / inbound / loading 三个 `ai-recognize` 端点各自硬编码了一份 5 元组 → 下次加引擎要改 4 处。建议蓝图改 `from blueprints.ocr_engine import _VALID_ENGINES`（或把 `_` 前缀去掉暴露成 `VALID_ENGINES`）
 - [ ] **`PaddleOCRMiniMaxEngine` 靠私有方法 + 第二份 PaddleOCR 模型**：`DeepSeekEngine.__init__` 里 `self._ocr_engine = PaddleOCREngine()` 是新建实例而非 `get_ocr_engine('paddleocr')` 单例，复合引擎复用它的 `_ocr_image` 后，`paddleocr` + `paddleocr_minimax` 同进程会加载两份 PaddleOCR 模型。建议把 `DeepSeekEngine.__init__` 改成取单例
 - [ ] **整单 `ai-match` 全单被过滤时返回误导性 400**：`records` 过滤后为空 → `ocr_text` 空 → 返回「没有可识别的行级图片」，实际语义是「本单全部明细都跳过 AI 比对」。建议在过滤后加早退分支给明确文案
 - [x] ~~**恢复 5 位真实人员**~~ — 已完成（2026-11-07）：从 `D:\BAK\worklog_20260718_1432_M1_complete_final.db` 恢复 阿海(2471/司机/男/1998-02-18) / 阿祥(2472/调度/男/1988-10-06) / 刘会(2473/文员/女/2000-05-10) / 阿荒(2474/打码/男/1997-04-05) / 调试员(2475/调度)。**沿用备份里的原始 id**（2471-2475 当前无人引用，插入不动 `sqlite_sequence`=6269，保留原始 created_at）；阿海原 `vehicle_id=405` 指向的车在 7 月就已删除 → **置 NULL**，避免悬空外键。恢复前已备份 `D:\BAK\worklog_20261107_0828_before_restore_staff.db`。登录页 `/login` 已能选到这 5 人，`/staff` 档案页正常显示
 - [ ] **`staff` 表 49 行测试残留待清理**（id 6220-6268：`test`×2 / `verify` / `verify2` / `smoke-tester`×42 / `portal-tester`×2 / `veh-tester`，全部 `is_active=1`）→ 建议精确 id 软删（`is_active=0`）或物理删，**先备份 `D:\BAK\`**。注意：`veh-tester`(6220) 是当前浏览器会话的操作员，删前先换登录身份
-- [ ] **入库 placement 已投入使用但覆盖面很小**（`inbound_images(source='placement')` 17 张图 / `inbound_placement_marks` 仅 15 行、覆盖 2 张图）→ 建议真机再走一遍上传+点数验收
+- [ ] **入库 placement 已投入使用但覆盖面仍小**（2026-12-07 对账刷新：`inbound_images(source='placement')` **28 张图**（旧值 17）/ `inbound_placement_marks` **65 行**（旧值 15）→ 有增长但相对 `inbound_images` 总 1,161 张仍低）→ 建议真机再走一遍上传+点数验收
 - [x] ~~**装柜拷贝纸/腊光纸前端无入口**~~ — 已完成（2026-10-15）：`loading_orders()` + `mobile_loading_order()` 调 `_enrich_no_ai_label_for_item` 富化 `is_no_ai_match` / `has_label_image` / `label_images`（预注入 `record_imgs_cache` 绕开 helper 内部 fallback 到 `ShippingImage` 的坑）；`templates/loading-orders.html` 操作列加普通 �️ 守卫 `not is_no_ai_match` + 新增 🖼️ 标签按钮（图区追加 `source='copy_paper_label'` 二级循环渲染）；`templates/mobile/loading-order.html` 加 `is_no_ai_match` 分支（徽章「标签图」/ 隐藏拍照识别 / 新增「📷 标签」按钮 + 缩略图 + fetch 脚本）；引入 `static/js/no_ai_label.js`，并修 `_image_upload_modal.html` `_copyPaperUploadSource` → `_noAiLabelUploadSource` 变量名错位(2026-10-09 rename 漏改,导致出货页此前也是半通)
 - [ ] **2026-10-09 `copy_paper` → `no_ai_label` rename 残留二次扫尾**（2026-10-17）：上一条修过一波（变量名/后端逻辑），但 CSS 选择器 + 模板水印文案没扫干净，直到 2026-10-17 用户报出货页「日本纸标签图上传后没红框」才暴露：① `templates/shipping-records.html:210` 红框 CSS 选择器仍写 `.copy-paper-label-btn` → 改成 `.no-ai-label-btn`（漏改导致出货页上传标签图后红框不生效）② 两页「统一按钮尺寸」CSS 选择器列表漏 `.no-ai-label-btn`（漏改导致免 AI 比对标签图按钮比普通图按钮大）③ 两页「标签图水印」硬编码 "拷贝纸标签" / "标签图"，而不是显示该 record 的 `品名 · 规格`（漏改导致 0105-0108 行上传后看不出是哪条明细）。三处都已修，但**入库页**没接免 AI 比对入口（`copy-paper-images` 端点都缺，见上一条），意味着上述三类残留一旦入库页接入口，还会再出现一次；扫尾时一并核对入库页 CSS 选择器 / 水印文案是否同步改对
 - [ ] **入库页对齐出货/装柜免 AI 比对标签图**：`inbound.py` 缺 `POST /api/v1/inbound-orders/records/<rid>/copy-paper-images` 端点 + `inbound-records.html` 普通 �️ 无 `is_no_ai_match` 守卫 + `mobile/inbound-order.html` 缺标签按钮/缩略图/fetch 脚本;工作量可沿用本次装柜改完归纳的标准模式(后端 copy-paper-images 端点 + 前端双按钮 + mobile handler + enrich helper,单页对齐)
 - [ ] **`product_row_utils.js` 只被装柜页引用**（出货/入库内联复制了同名函数）→ 要么给三页都挂上，要么明确放弃共享
 - [x] ~~**车辆维护记录只能增删、不能改；也没有图片**~~ — 已完成（2026-11-02）：新增 `vehicle_maintenance_images` 表 + 2 个图片端点（上传多张 / 删图）+ `POST /vehicle-maintenance/edit/<id>` 改记录；页面每条记录下方加「图片子行」（缩略图网格 + 计数 + 「📷 添加图片」磁贴），点磁贴开「添加图片」弹框（**支持 Ctrl+V 直接粘贴截图** + 多选文件 + 待上传队列）；删记录级联删图。详见 [关键实现细节.md §26](关键实现细节.md)
-- [ ] 推送本地 commits 到 GitHub（需先开梯子，见 [[GitHub 需要梯子]]）
+- [x] ~~推送本地 commits 到 GitHub~~ — 2026-12-07 对账：`git status -sb` = `## main...origin/main`（无 ahead/behind），本地 `main` / `origin/main` / GitHub `refs/heads/main` 三方一致；12-06 已 push 至 `5b6b72a`。当前通道 `git push origin main` 正常（curl 的 TLS 失败≠GitHub 被墙，见 [[GitHub 需要梯子]]）
 - [x] ~~D 盘数据库备份~~ — 常态执行，脚本 `D:\BAK\_backup_now.py` + `D:\BAK\_verify_backup.py`（最近一份 `worklog_20260927_1927.db`，校验 MATCH）
 - [ ] task_flow.py 中 `coding-claim`/`coding-done`/`coding-release` 三个端点 501 占位 → M2 实现
 - [ ] OCR Label Profile Registry（`config/ocr_profiles.json`，4 个 profile）—— 当前在 feature 分支，待合并
@@ -1582,7 +1577,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
       （2026-11-23 记录；失败项全是 OCR/CLAHE/移动端渲染类既有欠账）。每次改造都靠「人工比对 failed 数」防回归，
       阶段 8/9 各花了一整轮。**建议加一个 GitHub Actions workflow**：只跑 `python -m pytest tests/ -q` + 断言 `failed ≤ 33`，
       把基线钉成闸门；再把 33 条修掉或标 `xfail` 写清原因 → 红灯归零才有信息量
-- [ ] 🟡 **【拆分】`blueprints/ocr_engine.py` 已 4,065 行** —— 五引擎 + 三档预处理 + 后处理安全网 + mock 兼容全在一个模块。
+- [ ] 🟡 **【拆分】`blueprints/ocr_engine.py` 已 4,095 行**（2026-12-07 实测；旧值 4,065 已漂移，含未提交的 API key 懒加载改动） —— 五引擎 + 三档预处理 + 后处理安全网 + mock 兼容全在一个模块。
       **连带技术债**：引擎白名单 `ocr_engine._VALID_ENGINES` 是唯一真源，但 shipping / inbound / loading 三个
       `ai-recognize` 端点**各自硬编码了一份 5 元组** → **加新引擎要改 4 处**。建议拆成 `ocr/engines/*` + `ocr/preprocess/*`，
       白名单只在 `__init__` 导出一份
@@ -1594,16 +1589,16 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
       ⚠️ **顺带修掉一个真 bug**：原 CDN 的 `@techstark/opencv-js@4.10.0` **该版本不存在** →
       移动端糊图检测一直静默失效（`typeof cv === 'undefined'` 放行兜底），现已真正生效。
       ⚠️ `static/vendor/` 当前**未被 git 跟踪**（`?? static/vendor/`）→ 提交时记得 `git add`（9.9 MB 单文件，注意仓库体积）
-- [ ] 🟡 **【文档】`/stock-ledger`（📜 库存流水页）从未写进 CLAUDE.md** —— 模板 + 端点 + 测试都已存在
+- [x] ~~🟡 **【文档】`/stock-ledger`（📜 库存流水页）从未写进 CLAUDE.md**~~ — 2026-12-07 对账：已写进，本文件 2494 行有独立段落（端点 `blueprints/stock.py:340` / 模板 166 行 / 测试 `test_stock_ledger_page.py`），且 304 行简表已收录 `stock_ledger` 表。红灯关闭
       （`templates/stock-ledger.html` 166 行 / `blueprints/stock.py:340` / `tests/test_stock_ledger_page.py`），
       却在「路由结构」「重要文件参考」「目录结构」三处都缺席 → 已于 2026-11-26 补入 §39，**下次新增页面记得三处同改**
 - [x] ~~🟢 **【卫生】仓库根目录有历史残留**~~ —— 2026-11-26 已归位：**24 项**移到 `D:\BAK\worklog_cleanup_20261126_1924\`（含 2 份旧 `.bak`、2 份 db 备份 + shm/wal、日志、4 张装柜截图、2 张 dialog 截图、2 个诊断目录、`output/`），归档后 sha256 清单见该目录 `ARCHIVED_SHA256.txt`；`.gitignore` 补 `output/` / `tools/_diag_*/` / `tools/_dialog_confirm_*.html` / `docs/superpowers/regression/dialog_confirm_*.png`。
       ⚠️ `NUL` **物理移不走**（Windows 保留设备名，safe-delete 也拒；实测真实 2088 字节只在 `\\?\` 扩展路径可见），由既有 `/NUL` 规则覆盖；`_inline_check.db` 被 `tools/check_inline_script_tags.py:33` 引用属活文件、未动；`patch_lines.txt` / `scratchpad.md` 早已在忽略规则内；`node_modules/` 是项目零构建的既有目录、未动。（⚠️ **`upload/` 里的任何文件一律不许动**，见踩坑点 11）
-- [ ] 🟡 **【库存覆盖】灰度上线进度：90 / 1,914 个 SKU**（2026-11-26 实测；`product_stock` 102 行，其中 90 已启用 / 12 停用）——
+- [ ] 🟡 **【库存覆盖】灰度上线进度（2026-12-07 对账刷新）：582 / 2,119 个 SKU**（`product_stock` **612 行**，其中 `is_tracking=1` **582** / `is_tracking=0` 30；11-26 旧值 90/1,914、102 行已过期）——
       尚未进入体系的 1,812 个 SKU 在库存页一律显示「未启用」。**要扩大覆盖只能走「盘点」或「归零」**
       （不能直接改 `is_tracking`，否则余额没有可信基线）。盘点单支持 4 种范围，勾选后可批量建单。
       ⚠️ 这个数字会随使用漂移，判断前先查 `product_stock` / `stock_count_items` 的实测值。
-- [ ] 🟢 **【文档口径】CLAUDE.md 的「技术栈」段曾写着「Tailwind CSS」，实测本项目根本没在用** —— 已于 2026-11-26 更正。
+- [x] ~~🟢 **【文档口径】CLAUDE.md 的「技术栈」段曾写着「Tailwind CSS」，实测本项目根本没在用**~~ — 2026-11-26 更正技术栈段；**2026-12-07 对账补扫**清掉正文残留 3 处（目录树 `base.html` 注释 / 功能地图样式说明 / 新增管理功能表单说明），现全文 Tailwind 字样只在「更正说明 / 踩坑记录」里作为反例出现。红灯关闭
       教训见下方「踩坑点 12」
 - [x] ~~蓝图数量命名口径统一~~ — 已完成（2026-09-29）：全文统一为「18 个蓝图文件 / 19 个 Blueprint 实例 / 27 个 .py」
 
@@ -1985,7 +1980,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 | Windows 卷影副本 | ❌ D: 完全没有卷影副本 |
 | 空闲空间簇雕刻 | ⚠️ 只能捞回**无主**图片（无文件名），需靠 DB 里残留的 OCR 原文反查 |
 
-**能用的救命稻草**：`ocr_match_event.ocr_text` 里存着每张图的 **OCR 原文**（DB 里 3,142 张断链图中有 777 张带原文），
+**能用的救命稻草**：`ocr_match_event.ocr_text` 里存着每张图的 **OCR 原文**（2026-10-28 事故体检时 3,142 张断链图中有 777 张带原文；12-07 实测断链已降至 2,691 张，带原文比例未重测），
 这才让「雕刻出的残图 → OCR → 文本比对 → 反查原文件名」成为可能。
 
 **教训**：
@@ -2230,7 +2225,7 @@ Get-Content "D:\BAK\logs\backup_$(Get-Date -Format 'yyyy-MM-dd').log" -Tail 20
 
 **保留策略**：D 盘容量充足，**不主动清理**——保留历史快照作为时间机器；用户主动说"清理旧的"才动手（必须用 `mavis-trash`，不许 `Remove-Item -Force`）。项目目录下的临时备份保留至少 1 份作近期参考即可，不需要全量同步到 D 盘。
 >
-> 当前 `D:\BAK` 已有 87 份备份（约 440 MB），按每天 19 MB 估算年增约 7 GB，D 盘余量 240 GB+，**暂不需要清理**。
+> 2026-12-07 实测刷新：`D:\BAK` 下 `worklog_*.db` 共 **124 份**（标准命名 `worklog_YYYYMMDD_HHMM.db` 46 份 + 带后缀的历史/专项快照 78 份）；旧值「87 份约 440 MB」已过期。当前逐日备份约 23 MB/份，D 盘余量充足，**暂不需要清理**。
 
 ---
 
@@ -2263,8 +2258,8 @@ Get-Content "D:\BAK\logs\backup_$(Get-Date -Format 'yyyy-MM-dd').log" -Tail 20
 
 ### C. 三个必须记住的硬约束（本次踩出来的）
 
-- ⚠️ **`product` 表有悬空外键**：`models/_init.py:1084-1088` 在 2026-10-14 `DROP TABLE product_weight_categories`，但 `product.weight_category_id` 列上的 `REFERENCES ... ON DELETE SET NULL` 子句留在 DDL 里（当时 SQLite 不支持 DROP COLUMN）。该列全表为 NULL，语义上永不触发，**但 `PRAGMA foreign_keys=ON` 时 SQLite 准备语句仍解析目标表 → 任何 INSERT / DELETE 都报 `no such table: main.product_weight_categories`**。应用 `get_db()` 显式开 FK（`models/_db.py:18`）⇒ **页面「新增商品」「删除商品」目前都是坏的**，`Product.delete()` / `DELETE /api/v1/products/<id>` 也一样。
-  - 本次处置：维护连接 `PRAGMA foreign_keys = OFF`，前置断言「`weight_category_id` 非 NULL 行数=0」+「`voice_phrase_mapping` 引用=0」+ 演练通过；**不改 schema、不改应用连接**。真正修要重建 `product` 表（去掉 FK 子句），须单独授权。
+- ✅ **`product` 表悬空外键已修（2026-12-07 对账确认；以下含历史背景）**：2026-10-14 `DROP TABLE product_weight_categories` 后，`product.weight_category_id` 上的 `REFERENCES ... ON DELETE SET NULL` 曾留在 DDL 里，导致 `PRAGMA foreign_keys=ON` 下任何 INSERT / DELETE 报 `no such table: main.product_weight_categories`。**当前库已无此 FK 子句**：DDL 只剩 `FOREIGN KEY (category_id)`，列保留但无引用；内存副本 `FK=ON` 下 INSERT 成功（详见 §30）。「新增商品 / 删除商品目前都是坏的」的表述**已失效**。
+  - 历史处置（当时）：维护连接 `PRAGMA foreign_keys = OFF`，前置断言「`weight_category_id` 非 NULL 行数=0」+「`voice_phrase_mapping` 引用=0」+ 演练通过；**不改 schema、不改应用连接**。真正修复的落库时点未记录，但结果已生效。
 - **外部 sqlite 工具默认 `foreign_keys=OFF`**：绕开应用手工删不会触发 `ON DELETE CASCADE`，以后 `voice_phrase_mapping` 有数据就会留孤儿。要删就走应用连接或手工 `PRAGMA foreign_keys=ON`。
 - **时间戳口径**：新行走实际库 DDL 的 `DEFAULT CURRENT_TIMESTAMP`（**UTC**），历史行是本地时间；`models/_init.py` 里写的是 `datetime('now','localtime')`，与实际库不一致。属既存 schema 差异，写入时不要擅自「修正」。
 
