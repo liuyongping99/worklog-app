@@ -889,7 +889,14 @@ window.STOCK_BIZ = {
 {% include '_record_image_script.html' %}
 </script>
 <script src="{{ url_for('static', filename='js/product_row_utils.js') }}"></script>
-<script src="/static/js/loading_placement_count.js"></script>
+{# 2026-12-09: 摆放图计数 JS 抽为三页共用 static/js/placement_count.js。
+   原来这里是装柜专用副本 static/js/loading_placement_count.js(已删除),
+   它与公共版在「期望值口径 / 散码显隐 / API 前缀」三处分叉,现已统一。
+   API 前缀由 window.PLACEMENT_API 决定(公共模块靠它切业务)。 #}
+<script>
+window.PLACEMENT_API = '/api/v1/loading-orders';
+</script>
+<script src="/static/js/placement_count.js"></script>
 {# 2026-10-15: 装柜对齐出货 — 免 AI 比对标签图(0105-0108)按钮逻辑(openNoAiLabelUpload / 删除按钮监听) #}
 <script src="{{ url_for('static', filename='js/no_ai_label.js') }}"></script>
 <script>

@@ -56,34 +56,44 @@ class JsdomPlacementMatchToggleTests(unittest.TestCase):
         and shutil.which('node') is not None,
         '需要 node + tests/placement_match_toggle_check.js 才能跑',
     )
-    def test_loading_placement_count_js_has_same_fix(self):
-        """loading_placement_count.js 的 updatePlacementMatch 也必须包含同样的修复(防止双 js 不同步)。"""
-        loading_src_path = Path('static', 'js', 'loading_placement_count.js')
-        self.assertTrue(loading_src_path.exists(),
-                        'loading_placement_count.js 必须存在')
-        loading_src = loading_src_path.read_text(encoding='utf-8')
+    def test_only_one_placement_js_implementation(self):
+        """三页必须共用**一份**摆放图 JS —— 双份实现就会再次分叉。
+
+        这条测试原先叫 test_loading_placement_count_js_has_same_fix:
+        它守的是「装柜那份副本必须含和出货版同样的修复」,用静态比对防双 JS 不同步。
+        2026-12-09 摆放图计数 JS 抽为三页共用一份(static/js/placement_count.js),
+        装柜专用副本已删除 → 「双份不同步」这个风险从**结构上**消失了,
+        所以断言改成:旧副本不存在 + 公共那一份含同样的修复。
+        """
+        legacy_path = Path('static', 'js', 'loading_placement_count.js')
+        self.assertFalse(legacy_path.exists(),
+                         'loading_placement_count.js 必须已删除(三页共用一份实现,'
+                         '两份就会再次分叉)')
+        shared_src_path = Path('static', 'js', 'placement_count.js')
+        self.assertTrue(shared_src_path.exists(), 'placement_count.js 必须存在')
+        shared_src = shared_src_path.read_text(encoding='utf-8')
         # 抽 updatePlacementMatch 函数体
         import re
         m = re.search(
             r'function\s+updatePlacementMatch\s*\([^)]*\)\s*\{',
-            loading_src,
+            shared_src,
         )
-        self.assertIsNotNone(m, 'loading_placement_count.js 必须定义 updatePlacementMatch')
+        self.assertIsNotNone(m, 'placement_count.js 必须定义 updatePlacementMatch')
         start = m.end()
         depth = 1
         i = start
-        while i < len(loading_src) and depth > 0:
-            if loading_src[i] == '{':
+        while i < len(shared_src) and depth > 0:
+            if shared_src[i] == '{':
                 depth += 1
-            elif loading_src[i] == '}':
+            elif shared_src[i] == '}':
                 depth -= 1
             i += 1
-        fn_body = loading_src[start:i]
+        fn_body = shared_src[start:i]
         # 必须包含 .placement-badge 处理 + 「btn 存在才补建」的判断
         self.assertIn('.placement-badge', fn_body,
-                      'loading_placement_count.js updatePlacementMatch 必须包含 .placement-badge 处理')
+                      'placement_count.js updatePlacementMatch 必须包含 .placement-badge 处理')
         self.assertIn('!serverBadge && td && btn', fn_body,
-                      'loading_placement_count.js updatePlacementMatch 必须包含「btn 存在才补建」的判断(防外层条件不满足时误创建徽章)')
+                      'placement_count.js updatePlacementMatch 必须包含「btn 存在才补建」的判断(防外层条件不满足时误创建徽章)')
 
 
 if __name__ == '__main__':

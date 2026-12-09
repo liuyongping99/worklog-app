@@ -1324,7 +1324,8 @@
 
 
 {# 2026-09-15: 让 placement_count.js 知道当前页的 API 前缀(否则弹框操作调错端点 404)。
-    默认值是 /api/v1/shipping-orders,入库页必须显式覆盖。#}
+    2026-12-09: placement_count.js 已是三页共用模块,出货/装柜页也改成显式设置,
+    避免「谁忘了设就默认打出货端点」的隐患。#}
 <script>
 window.PLACEMENT_API = {{ api_prefix | tojson }};
 </script>

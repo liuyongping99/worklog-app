@@ -139,9 +139,22 @@ def _app_py_files():
 
 
 def _tools_py_files():
-    d = os.path.join(ROOT, 'tools')
-    return [os.path.join(d, fn) for fn in sorted(os.listdir(d))
-            if fn.endswith('.py') and fn not in SCAN_SKIP and not fn.startswith('_tmp_')]
+    """建档脚本所在目录（tools/ + scratchtools/）里的 .py。
+
+    2026-12-09 commit 23eec37「一次性建档/校验脚本归档到 scratchtools/」
+    把 _insert_qb/_insert_zzb/_insert_324 等建档脚本从 tools/ 移到了 scratchtools/
+    （脚本本体仍入库，只是不在 tools/ 里了）。
+    「INSERT INTO product」在建档脚本里仍然存在，只是换了目录 —— 扫描范围必须
+    跟着走，否则「扫到的建档 INSERT 太少」会误报成扫描范围失效。
+    """
+    out = []
+    for sub in ('tools', 'scratchtools'):
+        d = os.path.join(ROOT, sub)
+        if not os.path.isdir(d):
+            continue
+        out += [os.path.join(d, fn) for fn in sorted(os.listdir(d))
+                if fn.endswith('.py') and fn not in SCAN_SKIP and not fn.startswith('_tmp_')]
+    return out
 
 
 def _sql_constants(path):
@@ -413,6 +426,8 @@ def test_build_scripts_insert_without_retired_columns():
     # 2026-12-05:commit a122384「收敛一次性脚本至本地归档」把 406 个一次性脚本/数据文件
     # 移到了本地 scratchtools/(不入仓),tools/ 里的「INSERT INTO product」从 60+ 降到 16
     # —— 阈值随之下调。语义不变:扫到的建档 INSERT 太少 → 说明扫描范围失效了。
+    # 2026-12-09:commit 23eec37 又把建档脚本本身从 tools/ 归档到 scratchtools/
+    #   → 扫描范围扩到 tools/ + scratchtools/(共 16 条),阈值 12 仍然成立。
     assert checked >= 12, '扫到的建档 INSERT 太少（%d），扫描范围可能失效' % checked
     assert not offenders, '建档脚本还在写退役列：%s' % offenders
 

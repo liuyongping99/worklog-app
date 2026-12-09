@@ -73,7 +73,7 @@
 - **更新日期**：2026-12-05（实测口径 15:59，只读连接）。
 - **当前口径**：SQLite / WAL，`user_version=2`；**50 张表**（49 业务 + 1 临时）、**67 个索引**（53 显式 + 14 隐式 autoindex）、**0 个视图**。表行数已同步到本文件简表，口径变更跑对账脚本刷新。
 - **何时读**：查字段 / 类型 / 索引 / 外键、跨表约定（图片绝对路径、定点整数 ×10000、流水只追加、文本快照、YPP）时读它；批量维护 SOP 仍在本文件末。
-- **刷新流程**：`python tools/_compare_database_md.py`（只读对账）→ `python tools/_sync_database_md_snapshots.py`（按实测写回）→ 重跑对账确认 0 漂移。⚠️ `tools/_audit_claude_md.py` 只打印事实、不写文档，且会 `create_app()` 触发 `init_db()`（写操作），别当刷新命令用。
+- **刷新流程**：`python scratchtools/_compare_database_md.py`（只读对账）→ `python scratchtools/_sync_database_md_snapshots.py`（按实测写回）→ 重跑对账确认 0 漂移。⚠️ `scratchtools/_audit_claude_md.py` 只打印事实、不写文档，且会 `create_app()` 触发 `init_db()`（写操作），别当刷新命令用。
 
 ## 后端接口文档索引（[`后端接口.MD`](后端接口.MD)）
 
@@ -81,7 +81,7 @@
 - **更新日期**：2026-12-05（按代码实测刷新）。
 - **当前口径**：**303 个端点方法 / 301 条 rule**、26 个 Blueprint 实例 / 22 个蓝图文件；页面路由 73 条（含 `/m/*`），REST API 规则 156 条。
 - **何时读**：查接口方法 / 参数 / 业务口径 / 注意事项、三页同构与主键隔离约定时读它；新增或改接口先对齐文首「接口设计原则」10 条。
-- **刷新流程**：`python tools/_help_page_inventory.py`（AST + 一次性空库的 `url_map`，不碰生产库，推荐）；`python tools/_audit_claude_md.py` 会触发建表，慎用。⚠️ 端点数是会腐烂的快照，改完端点顺手刷一次。
+- **刷新流程**：`python scratchtools/_help_page_inventory.py`（AST + 一次性空库的 `url_map`，不碰生产库，推荐）；`python scratchtools/_audit_claude_md.py` 会触发建表，慎用。⚠️ 端点数是会腐烂的快照，改完端点顺手刷一次。
 
 
 ## 开发命令
@@ -208,8 +208,7 @@ worklog-app/
 │   ├── css/app.css（807） / css/mobile.css（416） / css/point-count.css（104）
 │   ├── js/common.js（267，公共工具）
 │   ├── js/product_row_utils.js（665，商品行工具：件数换算/校验/mismatch/行内编辑/汇总；**三页共用**，2026-12-05 出货/入库接入）★
-│   ├── js/placement_count.js（744，出货+入库共用摆放图计数）★
-│   ├── js/loading_placement_count.js（768，装柜专用摆放图计数）★
+│   ├── js/placement_count.js（805，摆放图计数：**三页共用**，2026-12-09 装柜并入）★
 │   ├── js/no_ai_label.js（68，免 AI 比对标签图上传，不做 OCR；**出货 + 装柜页引入**）★
 │   ├── js/voice_input.js（285）
 │   ├── js/point-count.js（313） / point-count-list.js（79）
@@ -221,7 +220,7 @@ worklog-app/
 ├── log/                     # 业务日志（log/YYYYMM/ 按天分文件，OCR/AI 落盘）
 ├── logging_setup.py        # 日志初始化（166 行）：trace_id ContextVar + 线程上下文传播 + 日志格式
 ├── tests/                  # 测试套件（145 个 .py = 顶层 142 + tests/regression/ 3；另有 14 个 jsdom 渲染脚本 + fixtures/ 5 组图片素材）
-├── tools/                  # 可复用工具脚本（39 个 .py + 3 个 .js：顶层 30 + recovery/ 9；含路径迁移/校验/回归验证/CLAUDE.md 审计/红章白名单覆盖率审计/前端逻辑验证/库存体检与对账/建档脚本字段退役改造器）。一次性脚本一律放 scratchtools/（gitignored），不放此处。
+├── tools/                  # 主程序引用的工具代码（35 个 .py + 3 个 .js：顶层 26 + recovery/ 9）——被 app/blueprints/models/tests 真实 import 或点名配套的运行时工具（库存对账/结构体检/FK 修复/数量双模/刷新守门等）。一次性代码 + CLAUDE.md 维护工具（审计/对账/快照刷新/建档）一律放 scratchtools/（gitignored），不放此处。
 ├── docs/
 │   ├── 功能亮点.md         # ⭐面向人的功能介绍（8 大亮点 + 实测数据 + 适合谁/不适合谁），2026-11-26
 │   └── superpowers/       # 设计文档：specs/（20）+ plans/（19）+ e2e/ + regression/（截图）
@@ -245,7 +244,7 @@ worklog-app/
 
 > 库：`worklog.db`（SQLite / WAL，`user_version=2`）。**50 张表** = 49 业务表 + 1 临时表 `_cleanup_safety_2026_07_30`；**67 索引**（53 显式 + 14 个 UNIQUE 隐式 autoindex）/ 0 视图。
 >
-> ⚠️ **行数是活库快照，会随使用漂移** —— 以 `python tools/_audit_claude_md.py` 实测为准（**2026-12-05 已刷新**）；下表为当日实测值。
+> ⚠️ **行数是活库快照，会随使用漂移** —— 以 `python scratchtools/_audit_claude_md.py` 实测为准（**2026-12-05 已刷新**）；下表为当日实测值。
 > §39 的「48 张表 / 64 索引」是 2026-11-26 历史快照，此后新增 `utility_patrols` / `utility_patrol_images`。
 >
 > 📘 **每个表的字段、索引、外键、业务口径与注意事项集中写在 [`database.md`](database.md)**（按域分组，含订单三表通用模式、摆放图计数、库存账务、OCR 事件字段、跨表约定）。批量维护 SOP 见本文末「商品档案批量维护 SOP」。
@@ -459,7 +458,7 @@ worklog-app/
 
 - `readImportFlags(rec)` —— **优先消费服务端字段**，仅当 `mismatch`/`piece_mismatch`/`qty_invalid` 三者全 `undefined` 时才回退页面本地 JS 重算（防旧端点/异常降级）。这是「导入那一刻」与「刷新后」结论一致的关键。
 - `importFlagPrefix()` / `applyImportFlagClass()` / `importFlagTitle()` —— 序号列图标 + 行底色 + hover 提示，三页共用，优先级 `qty_invalid > warn > info`（与后端 Jinja 模板一致）。
-- `notifyImportValidation()` + `showImportToast()` —— 导入后弹一次汇总（只报有问题的情况，全对得上时不打扰）。⚠️ **不复用 `showToast`**：`placement_count.js` / `loading_placement_count.js` 里的 `showToast` 都在 IIFE 内部、不挂 `window`，三页全局取不到，故自建。
+- `notifyImportValidation()` + `showImportToast()` —— 导入后弹一次汇总（只报有问题的情况，全对得上时不打扰）。⚠️ **不复用 `showToast`**：`placement_count.js`（三页共用）里的 `showToast` 在 IIFE 内部、不挂 `window`，三页全局取不到，故自建。
 - 三页 build 函数改为读 `flags`：`buildShippingRecordRow`（共享模板，出货）/ `buildInboundRecordRow`（`inbound-records.html:1847`）/ `buildLoadingRecordRow`（`loading-orders.html:1314`）；`unit_hint` / `piece_hint` 也优先用服务端值。
 - 入库页补了 `invalidQtyIcon()`（原先缺，三页图标语义现已统一：⚠️ 数量异常 / ❌ 数量对不上 / 💡 轻微偏差）。
 
@@ -1263,8 +1262,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
   - ⚠️ **图标函数仍各页本地保留**：`mismatchIcon` / `invalidQtyIcon` / `applyInvalidQtyClass` 各页口径不同（出货=❌/💡 + ❌，入库=❌/💡 + ⚠️，装柜=⚠️/ℹ️ + ⚠️）——那是各页既有的**可见口径**，不属重构范围，未统一。守门测试 `tests/test_product_row_utils_shared.py` 会锁住这一点。
   - ⚠️ **汇总行布局**：出货 / 入库 = `row-after-table`（表格之后的 `div.summary-row`），装柜 = `tbody-tr`（tbody 内的 `tr.summary-row`）。入库页本地函数名叫 `recalcInboundSummary`（对外名不变）。
   - 行为契约由 `tests/render_product_row_summary.js`（jsdom）+ `tests/test_product_row_utils_shared.py` 锁住。
-- `static/js/placement_count.js`（744 行）—— 出货 + 入库共用摆放图：上传/展示/点击计数/撤销/卸货/手动支数/散码
-- `static/js/loading_placement_count.js`（768 行）—— 装柜专用摆放图。⚠️ 早期文档称「与上者约 90% 重复、仅 API 前缀不同」，**现已反超** `placement_count.js`（768 > 744），两边各自演进出独立功能，不再是简单前缀差异
+- `static/js/placement_count.js`（805 行）—— **三页共用**摆放图：上传/展示/点击计数/撤销/卸货/手动支数/散码。2026-12-09 起装柜并入（`loading_placement_count.js` 已删除），详见 §41
 - `static/js/no_ai_label.js`（68 行）—— 免 AI 比对标签图上传（**不做 OCR/AI**；2026-10-09 由 `copy_paper.js` 改名而来，出货 + 装柜两页引入）
 - `static/js/voice_input.js`（285 行）—— 语音录入弹框逻辑
 - `static/js/point-count.js`（313 行） / `point-count-list.js`（79 行）—— 独立点数
@@ -1342,8 +1340,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
   | `_record_image_script.html`                                                 | ✅  | ✅  | ✅                |
   | `_placement_count_modal.html`                                               | ✅  | ✅  | ✅                |
   | `_voice_input_modal.html`                                                   | ✅  | —  | —                |
-  | `static/js/placement_count.js`                                              | ✅  | ✅  | —（装柜用 loading 版） |
-  | `static/js/loading_placement_count.js`                                      | —  | —  | ✅（经清点弹框）         |
+  | `static/js/placement_count.js`                                              | ✅  | ✅  | ✅（2026-12-09 统一）   |
   | `static/js/no_ai_label.js`                                                  | ✅  | —  | ✅                |
   | `static/js/product_row_utils.js`                                            | ✅  | ✅  | ✅                |
   | ✅ 2026-12-05 三页全部接入共享商品行工具（此前出货/入库内联复制同名函数）。**图标函数仍各页本地保留**（各页可见口径不同，未统一）。 |    |    |                  |
@@ -1573,7 +1570,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 - [ ] 入库/装柜**缺 `/re-ocr` 端点**（出货页独占）→ 若需三页一致可补
 - [ ] 入库页**缺 copy-paper 上传端点**（出货/装柜已有）
 - [ ] **商品编号已接 入库 + 出货 两页**（入库 2026-11-13 / 出货 2026-11-14，均改独立列，见 [关键实现细节.md §28](关键实现细节.md)）；**装柜页 `/loading-orders` 与移动端 `templates/mobile/inbound-order.html` 仍未接**。接的时候复用 `Product.get_code_lookup()` + `Product.match_code()`，渲染走独立 `<td class="product-code-cell">`（别内嵌进 `.spec-cell`，会污染其 `textContent`）；目标页若用 `buildShippingRecordRow` 插行，按表头 `th.product-code-col` 补 td，同时同步所有 `tds[n]` 索引与规格 `th.spec-cell`；未匹配占位按页面需求选 `—` 或钩子 `window.productCodeMissingHtml`
-- [ ] 重复代码：`placement_count.js`(744) 与 `loading_placement_count.js`(768) 早期称约 90% 重复，但后者已反超 → 需重新评估哪些差异是有意为之，再决定是否参数化成单文件
+- [x] ~~重复代码：`placement_count.js` 与 `loading_placement_count.js` 两份摆放图计数实现~~ —— ✅ **2026-12-09 已合并为一份公共模块**（见 §41）：装柜副本删除，三页统一引 `static/js/placement_count.js`，API 前缀走 `window.PLACEMENT_API`
 
 **2026-11-26 全面体检新增（详见文末「§39 2026-11-26 全面体检」）**：
 
@@ -2019,7 +2016,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
   参见「关键实现细节」§38（护栏会随数据自愈）：**凡是「当前是什么状态」的描述，都要当成快照并定期重刷**。
 - 关键机制都得配一个**守门脚本**，否则下次又会腐烂且没人发现：
   `tools/check_inline_script_tags.py`（内联 JS 语法）、`tools/check_product_integrity.py`（商品档案）、
-  `tools/_audit_claude_md.py`（路由 / 表行数对账）。
+  `scratchtools/_audit_claude_md.py`（路由 / 表行数对账）。
 
 ### 13. ⚠️ 守门脚本的**正则**也会腐烂 —— 断言写成「排版敏感」就会一直误报（2026-11-26 · 全面体检时发现）
 
@@ -2326,7 +2323,7 @@ Get-Content "D:\BAK\logs\backup_$(Get-Date -Format 'yyyy-MM-dd').log" -Tail 20
 ## §39 2026-11-26 全面体检 · 功能与技术栈现状（Claude Code 实测）
 
 > **本节是权威现状快照。** 上面各章节内嵌的「行数 / 表数 / 端点数」都是**历史快照**，会腐烂；
-> 2026-11-26 的实测值**以本节为准**。刷新方式：`python tools/_audit_claude_md.py`
+> 2026-11-26 的实测值**以本节为准**。刷新方式：`python scratchtools/_audit_claude_md.py`
 > （⚠️ 该脚本会 `create_app()`，连带触发 `init_db()` 建表/迁移并向 `log/` 落盘；只想读行数用只读连接）。
 >
 > **触发原因**：阶段 9 收尾后做了一次「功能 + 技术栈」整体评估（用户要求）。结论摘要：
@@ -2452,7 +2449,7 @@ OCR 五引擎 + 三档预处理（form_nolines / glare / redstamp）· 摆放图
    三个 `ai-recognize` 端点**各自硬编码了一份 5 元组** → **加新引擎要改 4 处**（已知技术债，见「待办」）。
 3. **前端一致性** —— ✅ `product_row_utils.js`（665 行）**三页已统一引入**（2026-12-05，出货/入库/装柜）；
    但**页面 JS 仍全内联在模板里**（`shipping-records.html` 2,643 行 / `inbound-records.html` 2,420 / `loading-orders.html` 1,956）；
-   `placement_count.js`(723) vs `loading_placement_count.js`(747) 已反超、两套各自演化；
+   ✅ 摆放图计数 JS 已三页统一（2026-12-09，`placement_count.js` 805 行，API 走 `window.PLACEMENT_API`）；
    页面 JS **全内联在模板里** → 只能靠 jsdom 抽出来测。
 4. **无 CI / 无容器化 / 无版本化发布** —— pytest 全靠手工跑，防回归靠「人工比对 failed 数」；
    回滚 = 停 5050 → 备份覆盖 `worklog.db` → 清 `-wal`/`-shm` → 重启；**回滚不涉及上传目录**。
@@ -2703,4 +2700,80 @@ gray  = ['0.8-黑色']
   （断言「版本演进历史锚点没被动过」）当场红。
 - **修法**：注释里**保留 "baseline" 英文词**并写明为什么必须留。
   → 凡是「防回归哨兵」类断言，锚点字面量**不能随手改写**；改注释前先看有没有测试在守它。
+
+## §41 三页共用化 · 第 1 层：摆放图计数 JS（2026-12-09）
+
+**背景**：出货 / 入库 / 装柜 三页的「摆放图计数」原先是**两份**实现 ——
+`static/js/placement_count.js`（744 行，出货+入库共用，API 前缀走 `window.PLACEMENT_API`）
+与 `static/js/loading_placement_count.js`（768 行，装柜专用，API 前缀硬编码）。
+两份归一化后相似度 81%，但已**各自演化**，在 4 个地方分叉。
+
+### 41.1 合并前实测到的 4 处分叉
+
+| # | 分叉点 | 出货/入库版 | 装柜版 | 后果 | 本轮处置 |
+|---|---|---|---|---|---|
+| 1 | API 前缀 | `window.PLACEMENT_API`（可配） | 硬编码 `/api/v1/loading-orders` | 装柜改 API 要动文件本身 | 统一走 `window.PLACEMENT_API`，三页都显式设置 |
+| 2 | 散码入口显隐 | `currentHasLoose ? '' : 'none'` ✅ | `hl ? '' : 'none'` ❌ **逻辑反了** | 桶/令/张 类（无散码）装柜**反而显示**散码按钮 | 统一到出货/入库版的正确口径 → 装柜 bug 顺带修掉 |
+| 3 | 期望值来源 | 前端 `parseRemark` 重算 | 读服务端 dataset | **前端口径与服务端不同**（见 41.2） | 统一读服务端 dataset → 出货/入库的徽章不再与服务端打架 |
+| 4 | 弹框记录名 | 有 `fillRecordName()` | **没有** | 装柜弹框顶部记录名永远是「—」 | 公共模块带 `fillRecordName` → 装柜自动补上 |
+
+### 41.2 分叉 3 背后的真问题：前端口径 ≠ 服务端口径
+
+服务端真源（`_helpers.py`，三页统一调用）：
+- `compute_placement_expected_zhi(remark, quantity, unit)` → 「支」= Σ「N支」(**不剥离乘法项**)；
+  备注无支数且 unit ∈ {支,令,张,桶} → 用 quantity 兜底
+- `parse_loose_yards(remark)` → 「散码」先抠掉「X支*Yy」/「Yy*X支」乘法项再累加
+
+前端原实现（`parseRemark`）：
+- 「支」：**整段剥掉乘法项** → 「105支*32y+37y」里的 **105 支也一起丢了**
+- 「散码」：口径 ✅ 与后端一致
+- **没有**「备注无支 → quantity 兜底」这条规则
+
+→ 同一个备注，前端显示「备注无支」、服务端显示「✓ 支 105 = 备注 105」，**徽章打架**；
+桶/令/张 类（备注不写支数）的行，前端永远拿不到期望值。
+
+**本轮处置**：前端期望值**优先读服务端已算好的** dataset
+（`.placement-record-block` 上的 `data-expected-zhi` / `data-has-zhi` /
+`data-expected-sanma` / `data-has-sanma`，三页模板都渲染）；
+该记录还没有 block 时（第一次上传摆放图）才用前端镜像规则兜底，
+且镜像规则已改成与服务端一致（含 quantity 兜底 + **原始单位**判定 ——
+`data-count-unit` 会把 'y'/'件' 映射成 '支'，而服务端 `is_countable_unit('y')=False`，
+用计数单位判定会多兜底一次）。
+
+### 41.3 本轮改动清单
+
+- `static/js/placement_count.js`（744 → **805 行**）—— 改成三页公共模块
+  - 新增 `readExpectedFromBlock()` / `computeExpectedZhi()` / `COUNTABLE_UNITS`
+  - `parseRemark()` 的「支」口径对齐后端
+  - API 前缀去掉「默认打出货端点」的兜底 → **漏配时可见失败(404)，而不是默默打到别的业务**
+- `static/js/loading_placement_count.js` —— **已删除**（可恢复删除，mavis-trash）
+- `templates/loading-orders.html` —— 改引公共文件 + 设 `window.PLACEMENT_API`
+- `templates/shipping-records.html` —— 显式设 `window.PLACEMENT_API`
+- `templates/inbound-records.html` —— 注释更新（本来就已设）
+- `templates/_placement_count_modal.html` / `templates/_smart_add_modal.html` —— 注释更新
+- `tests/test_placement_count_shared.py`（**新建**，23 条）—— 结构契约 + **前端口径 == 后端口径**逐案对照
+- `tests/placement_expected_parity.js`（**新建**）—— 抽出前端解析函数与 Python 后端对拍
+- `tests/test_placement_match_toggle.py` —— 原「装柜副本必须有同样修复」改成「旧副本必须已删除 + 公共那一份含该修复」
+
+### 41.4 守门
+
+`tests/test_placement_count_shared.py` 23 条：
+- 三页引同一份 JS / 不引旧副本 / 旧副本文件已删除
+- 三页都显式设 `window.PLACEMENT_API`，值与页面对应
+- 公共 JS 里不硬编码任何业务前缀 + `node --check` 过
+- 共用弹框 15 个必需 id 齐全 + 三页都 include 它
+- 三页都渲染服务端期望值 dataset
+- **口径对拍**：10 组 (备注, 数量, 单位) 案，前端 `parseRemark`+`computeExpectedZhi`
+  的结果必须与 Python `_helpers.compute_placement_expected_zhi` / `parse_loose_yards` 完全一致
+- `COUNTABLE_UNITS` 必须与后端 `_COUNTABLE_UNITS` 集合相同
+
+### 41.5 后续（同一场共用化的第 2、3 层）
+
+| 层 | 内容 | 量 | 风险 |
+|---|---|---|---|
+| 2 · 后端端点参数化 | 18 组端点对相似度 75–99%（`ocr-detail` 99%：82 行只差 3 处） | ≈599 行 | 中（业务规则有真差异，需逐个核对） |
+| 3 · 模板内联 JS | 备注弹框 + 订单头 15 个同名函数 | ≈124 行/页（可省 ≈248 行） | 低 |
+
+⚠️ **不该共用的**（产品口径，不是重复）：装柜不注入自适应提示词、
+`is_no_ai_match` 的 400 拦截差异、各页 `mismatchIcon`/`invalidQtyIcon` 口径。
 

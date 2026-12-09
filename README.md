@@ -106,7 +106,7 @@ worklog-app/
 │   └── mobile/  8 个移动端子页(出货/入库/装柜 + 点数,2026-08-09 上线)
 ├── static/                        css/app.css (785) / css/mobile.css / css/point-count.css
 │                                  js/common.js (149) / js/voice_input.js (282)
-│                                  js/placement_count.js (529) / js/point-count.js
+│                                  js/placement_count.js (805,三页共用) / js/point-count.js
 │                                  js/point-count-list.js / js/mobile_*.js (5 个)
 ├── upload/YYYY-MM/                用户上传图片(2026-08 时 ~6,000+ 张)
 ├── log/YYYYMM/                    业务日志(按天分文件,OCR/AI 落盘)
@@ -280,7 +280,7 @@ worklog-app/
 | align 复制至出货 | — | ✅(`align` API) | — |
 | 库存扣减 | ✅ 阶段 9 | ✅ 阶段 3 | ✅ 阶段 9 |
 
-> 三页共用 `_placement_count_modal.html` 清点弹框;装柜用 `loading_placement_count.js`,出货/入库共用 `placement_count.js`。
+> 三页共用 `_placement_count_modal.html` 清点弹框 + `static/js/placement_count.js`(2026-12-09 统一为一份,API 前缀走 `window.PLACEMENT_API`)。
 > 摆放图的图片表与标记表**三页各自独立**(主键隔离),端点结构完全同构。
 
 **统一 OCR pipeline**(`blueprints/ocr_pipeline.py`,2026-08-19 抽取,三订单共用):
@@ -606,7 +606,7 @@ REST:`GET` / `POST` / `DELETE /api/v1/shipping-orders/daily-check`。表 `daily_
 
 **前端模块**(`static/js/` 13 个文件,共 4,825 行):
 - 共享:`common.js`(267 行,工具函数 + 页内确认框)
-- 摆放图:`placement_count.js`(744 行,出货+入库共用)/ `loading_placement_count.js`(768 行,装柜专用)
+- 摆放图:`placement_count.js`(805 行,**三页共用**;2026-12-09 合并装柜专用副本)
 - 免 AI 比对标签图:`no_ai_label.js`(68 行,出货 + 装柜)
 - 独立点数:`point-count.js`(313 行) + `point-count-list.js`
 - 语音:`voice_input.js`(285 行)
@@ -736,7 +736,7 @@ python -m pytest tests/ -v
 7. **入库页对齐免 AI 比对标签图**:缺 `copy-paper-images` 端点 + 前端守卫 + 移动端标签按钮(出货 / 装柜已有)
 8. **前端一致性**:✅ `product_row_utils.js`(665 行)三页已统一引入(2026-12-05);
    ⚠️ 但页面 JS 仍全内联在模板里(`shipping-records.html` 2,643 / `inbound-records.html` 2,420 / `loading-orders.html` 1,956 行);
-   `placement_count.js`(723)与 `loading_placement_count.js`(747)已各自演化、不再是简单前缀差异
+   ✅ 摆放图计数 JS 已三页统一(`placement_count.js` 805 行,2026-12-09);后端同构端点(≈599 行)与模板内联 JS(≈124 行/页)仍待共用
 9. **引擎白名单 4 处重复**:`ocr_engine._VALID_ENGINES` 是唯一真源,但三个 `ai-recognize` 端点
    **各自硬编码了一份 5 元组** → 加新引擎要改 4 处
 10. **语音短语映射**:`voice_phrase_mapping` 表仍 0 行,实际靠 RapidFuzz 兜底;等用户多次「确认候选」后才会累积

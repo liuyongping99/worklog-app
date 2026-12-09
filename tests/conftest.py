@@ -1,17 +1,26 @@
-"""Pytest 配置: 让测试用独立的 worklog_test.db, 不污染生产数据.
+"""Pytest 配置: 让测试用独立的测试库, 不污染生产数据.
 
 行为:
-- 第一个测试开始前: 从 worklog.db 复制一份到 worklog_test.db (保留 schema)
-- 整个测试 session 期间: WORKLOG_DB=worklog_test.db
-- 最后一个测试结束后: 删 worklog_test.db (清理)
+- 第一个测试开始前: 从 worklog.db 复制一份到 worklog_test_<pid>.db (保留 schema)
+- 整个测试 session 期间: WORKLOG_DB=worklog_test_<pid>.db
+- 最后一个测试结束后: 删掉本 session 的测试库 (清理)
 
-如果想保留测试 db 方便调试, 设环境变量 KEEP_TEST_DB=1.
+⭐ 测试库**按进程唯一**(worklog_test_<pid>.db), 不是固定的 worklog_test.db。
+  原因: 同一台机器上可能同时有另一个 session 在跑 pytest。固定名会让两个
+  session 抢同一个库 —— 后一个在 pytest_configure 里整体覆盖复制、在
+  pytest_unconfigure 里删掉, 前一个 session 脚下的库凭空消失, 表现为
+  一堆「像真回归」的红(no such table / product_categories 为空 / 明细找不到)。
+  这在 docs/2026-11-27-试运行复盘与改进方向.md 与 CLAUDE.md §32 都记过。
+  唯一化后各 session 各用各的库, 并发互不干扰。
+
+如果想保留测试 db 方便调试, 设环境变量 KEEP_TEST_DB=1(文件名带 pid, 看名字找)。
 """
 import os
 import re
 import shutil
 import sqlite3
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -19,7 +28,12 @@ import pytest
 # 项目根目录
 ROOT = Path(__file__).resolve().parent.parent
 PROD_DB = ROOT / 'worklog.db'
-TEST_DB = ROOT / 'worklog_test.db'
+# 测试库按进程唯一 —— 见文件头 docstring 的「为什么不是固定名」。
+# 想指定固定路径调试时设 WORKLOG_TEST_DB。
+TEST_DB = Path(os.environ.get('WORKLOG_TEST_DB')
+               or (ROOT / ('worklog_test_%d.db' % os.getpid())))
+# 上一次 session 崩溃留下的孤儿测试库(超过 6 小时视为无主), 启动时顺手清掉。
+_STALE_TEST_DB_SECONDS = 6 * 3600
 
 # 库存账本 4 表 8 列（与 models/qty.py:QTY_COLUMNS 一致）。
 # 生产库自 2026-11-25 起是 x10000 定点 INTEGER (user_version=2)；
@@ -98,8 +112,24 @@ def _normalize_test_db_to_real(path):
         conn.close()
 
 
+def _cleanup_stale_test_dbs():
+    """清掉上一次崩溃留下的孤儿测试库（worklog_test_*.db）。
+
+    只删**超过 6 小时**的 —— 并行 session 正在用的库一定是新的，
+    不会误删别人的脚下的库。
+    """
+    now = time.time()
+    for p in ROOT.glob('worklog_test_*.db*'):
+        try:
+            if p.is_file() and (now - p.stat().st_mtime) > _STALE_TEST_DB_SECONDS:
+                p.unlink()
+        except OSError:
+            pass
+
+
 def pytest_configure(config):
     """Pytest 启动时执行一次。"""
+    _cleanup_stale_test_dbs()
     if not PROD_DB.exists():
         # 生产 db 不存在 — 让测试用自己的 schema 初始化
         TEST_DB.touch()
@@ -111,6 +141,8 @@ def pytest_configure(config):
             _normalize_test_db_to_real(TEST_DB)
     # 让 _db.py 优先用这个
     os.environ['WORKLOG_DB'] = str(TEST_DB)
+    if os.environ.get('KEEP_TEST_DB'):
+        print('[conftest] 保留测试库: %s' % TEST_DB)
     # 关键: _db.py 在 import 时就读取了 DB_PATH, 重设 env var 不会生效.
     # 必须 reload _db 模块, 让它重新读 env var.
     if 'models._db' in sys.modules:

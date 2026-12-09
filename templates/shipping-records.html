@@ -2634,7 +2634,11 @@ if (typeof bindReOcrButtons === 'function') bindReOcrButtons();
 })();
 </script>
 
-{# 2026-08-15: 摆放图计数功能(上传/展示/点击计数/撤销) #}
+{# 2026-08-15: 摆放图计数功能(上传/展示/点击计数/撤销)
+   2026-12-09: 抽为三页共用(出货/入库/装柜),API 前缀由 window.PLACEMENT_API 决定 #}
+<script>
+window.PLACEMENT_API = '/api/v1/shipping-orders';
+</script>
 <script src="/static/js/placement_count.js"></script>
 <script src="/static/js/no_ai_label.js"></script>
 

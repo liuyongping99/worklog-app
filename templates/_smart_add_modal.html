@@ -234,8 +234,8 @@ function doBatchAdd(items, imgData) {
 // ── 导入校验汇总提示(2026-10-09,概述 §f)──────────────────────────
 // 让「导入即校验」不只是行底色,还要弹一次明确的汇总:用户刚导入完就能知道
 // 这批里有没有对不上的行,不用眼睛扫红/粉底色。
-// ⚠️ 不复用 showToast —— placement_count.js / loading_placement_count.js 里的
-//    showToast 都在 IIFE 内部,不挂 window,三页全局都取不到。这里自建轻量 toast。
+// ⚠️ 不复用 showToast —— placement_count.js(三页共用)里的
+//    showToast 在 IIFE 内部,不挂 window,三页全局都取不到。这里自建轻量 toast。
 var _importToastTimer = null;
 function showImportToast(msg, ms) {
     var el = document.getElementById('_importToast');

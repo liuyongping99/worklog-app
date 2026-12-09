@@ -1,13 +1,29 @@
-// placement_count.js — 出货页「摆放图」计数功能
+// placement_count.js — 「摆放图」计数功能(**出货 / 入库 / 装柜 三页共用**)
 // 依赖: common.js 的 escHtml
 // 2026-08-15: 在「支」类商品的辅助单位提示右侧提供摆放图按钮;
-//   上传的摆放图存 shipping_images(source='placement'),与 OCR 图隔离;
+//   上传的摆放图存 <订单>images(source='placement'),与 OCR 图隔离;
 //   点击任意位置计 1 支,数字为固定可读尺寸,「撤销」可连续撤销。
+//
+// 2026-12-09: 抽为三页公共模块。
+//   背景:原先有两份几乎一样的实现 —— 本文件(出货+入库共用,API 前缀走
+//   window.PLACEMENT_API)与 static/js/loading_placement_count.js(装柜专用副本,
+//   API 前缀硬编码)。两份在「期望值口径」上分叉(见下),已统一到服务端口径。
+//   用法:每页 include 本文件**之前**先设 window.PLACEMENT_API:
+//       出货 /static/js/placement_count.js → '/api/v1/shipping-orders'
+//       入库 /static/js/placement_count.js → '/api/v1/inbound-orders'
+//       装柜 /static/js/placement_count.js → '/api/v1/loading-orders'
+//   弹框 HTML 三页共用 templates/_placement_count_modal.html。
 (function () {
     'use strict';
-    // 2026-08-26:make API base configurable so this script can serve shipping,
-    // loading and inbound pages. Default still /api/v1/shipping-orders.
-    var API = (typeof window !== 'undefined' && window.PLACEMENT_API) || '/api/v1/shipping-orders';
+    // 2026-08-26:API base 可配置 → 本文件可同时服务 出货/入库/装柜 三页。
+    //   每页在 include 本文件**之前**设 window.PLACEMENT_API(见文件头用法)。
+    // 2026-12-09:去掉「默认打出货前缀」的兜底 —— 漏配时宁可 404(看得见的故障),
+    //   也不要默默打到另一个业务的端点(那是数据事故)。
+    //   漏配由守门测试 tests/test_placement_count_shared.py 拦住。
+    var API = (typeof window !== 'undefined' && window.PLACEMENT_API) || '';
+    if (!API && typeof console !== 'undefined' && console.error) {
+        console.error('[placement_count.js] 未设置 window.PLACEMENT_API —— 摆放图相关请求会失败');
+    }
     var currentCountImageId = null;     // 计数弹框当前 image
     var currentRecordId = null;         // 计数弹框当前 image 所属 record(用于读累计/目标)
     var currentLooseCount = 0;          // 当前图散码数量(持久化到库)
@@ -50,22 +66,55 @@
     function el(id) { return document.getElementById(id); }
     function clamp01(v) { return Math.max(0, Math.min(1, v)); }
     // 备注栏分别解析「支」(Σ N支)与「散码」(Σ Ny,可多个累加),与清点结果分开比较
-    // 2026-10-09: 散码解析改为先抠掉「X支*Yy」/「Yy*X支」乘法项再累加;
-    //   与 Python 后端 _helpers.parse_loose_yards 口径一致 — 避免把
-    //   「105支*32y+37y」里的 32y(每支码数)误算进散码。
+    //
+    // ⚠️ 口径必须与 Python 后端一致,否则前端徽章和服务端徽章会打架:
+    //   _helpers.compute_placement_expected_zhi → 「支」= Σ「N支」,**不剥离乘法项**
+    //       (「105支*32y」里的 105 支照样是支数目标)
+    //   _helpers.parse_loose_yards             → 「散码」先抠掉「X支*Yy」/「Yy*X支」
+    //       乘法项再累加(105支*32y+37y → 散码 37,不是 69)
+    // 2026-10-09: 散码口径已对齐后端。
+    // 2026-12-09: 「支」口径同步对齐后端 —— 原实现整段剥掉乘法项,
+    //   连「105支」也一起丢了 → 前端显示「备注无支」而服务端显示「✓ 支 105」。
     function parseRemark(remarkText) {
         var t = remarkText || '';
         var zhi = 0, hasZhi = false, m, re;
-        re = /(\d+(?:\.\d+)?)\s*[yY码]\s*\*\s*(\d+)\s*支/g;
-        t = t.replace(re, '');
-        re = /(\d+)\s*支\s*\*\s*(\d+(?:\.\d+)?)\s*[yY码]/g;
-        t = t.replace(re, '');
+        // 支:与后端 compute_placement_expected_zhi 同口径(不剥离乘法项)
         re = /(\d+)\s*支/g;
         while ((m = re.exec(t)) != null) { zhi += parseFloat(m[1]); hasZhi = true; }
+        // 散码:先抠乘法项(与后端 parse_loose_yards 同口径),剩下的 [Yy] 才算散码
+        var s = t;
+        s = s.replace(/(\d+(?:\.\d+)?)\s*[yY码]\s*\*\s*(\d+)支/g, '');
+        s = s.replace(/(\d+)支\s*\*\s*(\d+(?:\.\d+)?)\s*[yY码]/g, '');
         var san = 0, hasSan = false;
         re = /(\d+(?:\.\d+)?)\s*[yY码]/g;
-        while ((m = re.exec(t)) != null) { san += parseFloat(m[1]); hasSan = true; }
+        while ((m = re.exec(s)) != null) { san += parseFloat(m[1]); hasSan = true; }
         return { zhi: zhi, hasZhi: hasZhi, san: san, hasSan: hasSan };
+    }
+
+    // 期望支数/散码的**唯一真源在服务端**(_helpers.compute_placement_expected_zhi /
+    // _helpers.parse_loose_yards),服务端已把结果写进 .placement-record-block 的 dataset。
+    // 优先读 dataset → 与服务端逐字一致,不会出现「前端说备注无支、服务端说有支」。
+    function readExpectedFromBlock(block) {
+        if (!block || !block.hasAttribute('data-expected-zhi')) return null;
+        return {
+            zhi: parseFloat(block.getAttribute('data-expected-zhi')) || 0,
+            hasZhi: block.getAttribute('data-has-zhi') === '1',
+            san: parseFloat(block.getAttribute('data-expected-sanma')) || 0,
+            hasSan: block.getAttribute('data-has-sanma') === '1'
+        };
+    }
+    // 镜像 _helpers.compute_placement_expected_zhi 的兜底分支:
+    //   备注无支数 且 单位可数(支/令/张/桶) → 用 quantity 当期望值。
+    //   ⚠️ 单位要用**原始单位**(tr .unit-cell),不是计数单位 data-count-unit ——
+    //      data-count-unit 把 'y'/'件' 也映射成 '支',而服务端 is_countable_unit('y')=False。
+    var COUNTABLE_UNITS = ['支', '令', '张', '桶'];
+    function computeExpectedZhi(expected, quantityText, rawUnit) {
+        var p = expected || { zhi: 0, hasZhi: false, san: 0, hasSan: false };
+        if (p.hasZhi) return p;
+        if (COUNTABLE_UNITS.indexOf((rawUnit || '').trim()) < 0) return p;
+        var q = parseFloat(quantityText);
+        if (q > 0) { p.zhi = q; p.hasZhi = true; }
+        return p;
     }
     // 单类对比角标:label 为单位名(支/令/张)或「散」
     function oneCompareBadge(label, actual, expected, hasExpected) {
@@ -76,8 +125,10 @@
     }
     // 返回支(或令/张)、散码两个独立对比角标的 HTML
     // 2026-09-09: unit/hasLoose 参数化 — 拷贝纸/日本纸无散码,只显示主单位角标
-    function compareBadgesHtml(zhiTotal, sanmaTotal, remarkText, unit, hasLoose) {
-        var p = parseRemark(remarkText);
+    // 2026-12-09: 第 3 参改为「已算好的期望值对象」(不再传备注原文)——
+    //   期望值必须与服务端同源,取法见 readExpectedFromBlock / computeExpectedZhi。
+    function compareBadgesHtml(zhiTotal, sanmaTotal, expected, unit, hasLoose) {
+        var p = expected || { zhi: 0, hasZhi: false, san: 0, hasSan: false };
         var mainBadge = oneCompareBadge(unit || '支', zhiTotal, p.zhi, p.hasZhi);
         if (!hasLoose) return mainBadge;
         return mainBadge + oneCompareBadge('散', sanmaTotal, p.san, p.hasSan);
@@ -153,7 +204,16 @@
         });
         // 支与支累加、散码与散码累加,分别与备注中的支、散码分开比较
         var remarkText = recTr ? (recTr.querySelector('.remark-cell') || {}).textContent || '' : '';
-        var cmpHtml = compareBadgesHtml(total, looseTotal, remarkText, unit, hasLoose);
+        // 期望值:优先用服务端算好的(existing block 的 dataset)——
+        //   该记录还没有 block 时(第一次上传摆放图,页面加载时服务端没渲染 block),
+        //   才按后端同一规则在前端兜底算一遍。
+        var expected = readExpectedFromBlock(existing);
+        if (!expected) {
+            var qtyText = recTr ? (recTr.querySelector('.qty-cell') || {}).textContent || '' : '';
+            var rawUnit = recTr ? (recTr.querySelector('.unit-cell') || {}).textContent || '' : '';
+            expected = computeExpectedZhi(parseRemark(remarkText), qtyText, rawUnit);
+        }
+        var cmpHtml = compareBadgesHtml(total, looseTotal, expected, unit, hasLoose);
 
         var html = '<div class="placement-record-head">'
             + '<span class="placement-record-name">' + escHtml(recName) + (recSpec ? ' · ' + escHtml(recSpec) : '') + '</span>'
@@ -184,12 +244,13 @@
         block.className = 'placement-record-block';
         block.setAttribute('data-record-id', recordId);
         // v2: 把累计/目标/张数/散码写在 block 上,供计数弹框 syncHead 读取(多图累计对目标)
-        var p = parseRemark(remarkText);
+        // 2026-12-09: 期望值沿用上面算好的那一份(服务端 dataset 优先),
+        //   不再在前端重算一遍 —— 否则前端与服务端会算出两个期望值。
         block.setAttribute('data-total', total);
-        block.setAttribute('data-expected-zhi', p.zhi);
-        block.setAttribute('data-has-zhi', p.hasZhi ? '1' : '0');
-        block.setAttribute('data-expected-sanma', p.san);
-        block.setAttribute('data-has-sanma', p.hasSan ? '1' : '0');
+        block.setAttribute('data-expected-zhi', expected.zhi);
+        block.setAttribute('data-has-zhi', expected.hasZhi ? '1' : '0');
+        block.setAttribute('data-expected-sanma', expected.san);
+        block.setAttribute('data-has-sanma', expected.hasSan ? '1' : '0');
         block.setAttribute('data-img-count', images.length);
         block.setAttribute('data-loose-total', looseTotal);
         block.innerHTML = html;
