@@ -750,6 +750,13 @@ function refreshStockBadges(orderId) {
             if (!d.success) return;
             var dg = _spFindGroup(orderId);
             if (!dg) return;
+            // ⭐ 2026-12-07:回写 data-posted —— 过账/冲销后 📝备注 / 📷订单图 的显隐
+            //   靠这个属性(`.date-group[data-posted="1"] .posted-allow` 规则)。
+            //   以前只在服务端渲染时写一次,过账后不刷新页面 → 两颗按钮一直藏着;
+            //   冲销后更糟:一直亮着,点下去被后端 403 挡(不是账务风险,但会误导用户)。
+            //   ⚠️ 判据必须用 d.has_live_posting,**不许拿 can_reverse 顶替**
+            //      (Global Constraint 2 + Task 3 注释明令禁止)。
+            dg.setAttribute('data-posted', d.has_live_posting ? '1' : '0');
             var area = dg.querySelector('.stock-badge-area');
             if (area) area.innerHTML = _spBadgesHtml(d);
             if (d.needs_posting) dg.classList.add('post-required');

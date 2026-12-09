@@ -160,12 +160,19 @@ def _posted_order(client, biz, tag):
 # ── 判据 1 · 已过账 + 锁定 → 订单头备注放行 ──────────────────────
 @pytest.mark.parametrize('biz', ['inbound', 'outbound', 'loading'])
 def test_posted_order_allows_order_note(client, operator, biz):
-    oid, _rids, _pid = _posted_order(client, biz, f'备注放行-{biz}')
+    oid, _rids, pid = _posted_order(client, biz, f'备注放行-{biz}')
     _tbl, _rec, prefix, _party = BIZ[biz]
+
+    # ⭐ Global Constraint 1:改订单头备注**完全不进过账路径**,账务影响必须为 0。
+    #   2026-12-07 评审:以前这条路径没有任何账务断言 —— 而它正是将来最可能被
+    #   「顺手放宽」的分支(比如有人给 PATCH 挂「顺手重算/补记」逻辑)。
+    before = _stock_snapshot(pid)
 
     r = client.patch(f'/api/v1/{prefix}/{oid}', json={'order_note': '过账后补的订单备注'})
     assert r.status_code == 200, r.get_data(as_text=True)
     assert r.get_json()['order_note'] == '过账后补的订单备注'
+
+    assert _stock_snapshot(pid) == before, '改订单头备注动了库存表 —— 账务影响必须为 0'
 
 
 # ── 判据 2 · 未过账 + 锁定 → 订单头备注仍冻结（回归护栏）─────────
@@ -185,12 +192,18 @@ def test_locked_but_not_posted_still_blocks_order_note(client, operator, biz):
 # ── 判据 6 · 已过账 + 锁定 → 单据编号(doc_number)放行 ─────────────
 @pytest.mark.parametrize('biz', ['inbound', 'outbound', 'loading'])
 def test_posted_order_allows_doc_number(client, operator, biz):
-    oid, _rids, _pid = _posted_order(client, biz, f'单据编号-{biz}')
+    oid, _rids, pid = _posted_order(client, biz, f'单据编号-{biz}')
     _tbl, _rec, prefix, _party = BIZ[biz]
+
+    # ⭐ Global Constraint 1:改单据编号同样不进过账路径,账务影响必须为 0。
+    #   2026-12-07 评审:与 order_note 同款 —— 以前这条路径没有任何账务断言。
+    before = _stock_snapshot(pid)
 
     r = client.patch(f'/api/v1/{prefix}/{oid}', json={'doc_number': 'TD-20261202-001'})
     assert r.status_code == 200, r.get_data(as_text=True)
     assert r.get_json()['doc_number'] == 'TD-20261202-001'
+
+    assert _stock_snapshot(pid) == before, '改单据编号动了库存表 —— 账务影响必须为 0'
 
 
 # ── 护栏 · 单据编号在「锁定但未过账」时仍必须 403 ─────────────────
@@ -264,27 +277,35 @@ IMG_TBL = {
 
 
 def _stock_snapshot(pid):
-    """读「账务侧」当前值 —— 用来证明补图对库存的影响为 0(Global Constraint 1)。
+    """读「账务侧」当前值 —— 用来证明放行动作对库存的影响为 0(Global Constraint 1)。
 
     返回 (stock_ledger 行数, stock_ledger SUM(quantity),
-           stock_postings 行数, product_stock 该 SKU 的 quantity)。
+           stock_postings 行数, stock_posting_skips 行数,
+           product_stock 该 SKU 的 quantity)。
 
     ⚠️ 四张表全查:Global Constraint 1 点名了 stock_ledger / stock_postings /
-    product_stock,漏一张这个断言就不 airtight。
+    product_stock,外加 stock_posting_skips(过账跳过清单)——
+    2026-12-07 评审指出 docstring 写「四张表」而 SQL 只覆盖三张,已把 skips 补进 SQL,
+    让「四张表全查」这句话是真的。漏一张这个断言就不 airtight。
     ⚠️ product_stock 按 (product_id, warehouse_id) 过滤 —— schema 是
     UNIQUE(warehouse_id, product_id),多仓落地后不加 warehouse_id 会悄悄变弱。
+
+    ⚠️⚠️ **三个放行用例(order_note / doc_number / 订单级图)都必须前后各调一次** ——
+    2026-12-07 评审指出:以前只有「补图」那条路径有账务断言,note / doc_number
+    两条**完全没有**。而那两条正是将来最可能被「顺手放宽」的分支。
     """
     conn = _conn()
     try:
         n, total = conn.execute(
             'SELECT COUNT(*), COALESCE(SUM(quantity), 0) FROM stock_ledger').fetchone()
         postings = conn.execute('SELECT COUNT(*) FROM stock_postings').fetchone()[0]
+        skips = conn.execute('SELECT COUNT(*) FROM stock_posting_skips').fetchone()[0]
         row = conn.execute(
             'SELECT quantity FROM product_stock '
             'WHERE product_id = ? AND warehouse_id = 1', (pid,)).fetchone()
     finally:
         conn.close()
-    return (int(n), float(total), int(postings),
+    return (int(n), float(total), int(postings), int(skips),
             (float(row['quantity']) if row else None))
 
 
@@ -369,3 +390,45 @@ def test_bulk_status_exposes_has_live_posting(client, operator, biz):
                             [(name, 'A1', 10, 'y')])
     bulk2 = get_stock_status_bulk([oid2], spec)
     assert bulk2[oid2]['has_live_posting'] is False
+
+
+# ── 护栏 · **单笔** get_stock_status() 也必须暴露 has_live_posting ──────
+# ⚠️ 2026-12-07 评审:前端 `refreshStockBadges()` 调的是**单笔** stock-status 端点,
+#   而单笔返回字典以前只有 can_reverse、没有 has_live_posting → 过账/冲销后
+#   group 根节点的 data-posted 永远不刷新(过账后 📝/📷 一直藏着、冲销后一直亮着)。
+#   这条钉住「单笔也有这个字段,且三态取值正确」。
+#
+# ⚠️ 判据必须与 has_live_posting() / 批量版逐条同值 —— **不许拿 can_reverse 顶替**
+#   (Global Constraint 2 + 批量版 docstring 明令禁止)。
+@pytest.mark.parametrize('biz', ['inbound', 'outbound', 'loading'])
+def test_single_status_exposes_has_live_posting(client, operator, biz):
+    from blueprints.stock_posting import (get_stock_status, has_live_posting,
+                                          SPEC_INBOUND, SPEC_OUTBOUND, SPEC_LOADING)
+    spec = {'inbound': SPEC_INBOUND, 'outbound': SPEC_OUTBOUND, 'loading': SPEC_LOADING}[biz]
+    _tbl, _rec, prefix, _party = BIZ[biz]
+
+    # ① 未过账 → False
+    name = f'单笔未过账-{biz}测试布'
+    _make_product(name, 'A1', base_unit='码')
+    oid_np, _r = _make_order(biz, '2026-12-02', f'单笔未过账-{biz}对手方',
+                             [(name, 'A1', 10, 'y')])
+    st = get_stock_status(oid_np, spec)
+    assert 'has_live_posting' in st, '单笔 get_stock_status() 缺 has_live_posting —— 前端无法回写 data-posted'
+    assert st['has_live_posting'] is False
+    assert st['has_live_posting'] == has_live_posting(biz, oid_np)
+
+    # ② 已过账 → True
+    oid, _rids, _pid = _posted_order(client, biz, f'单笔已过账-{biz}')
+    st = get_stock_status(oid, spec)
+    assert st['has_live_posting'] is True
+    assert st['has_live_posting'] == has_live_posting(biz, oid)
+
+    # ③ 冲销后 → False(正向流水还在,但每一条都有对应的 :rev)
+    r = client.post(f'/api/v1/{prefix}/{oid}/reverse')
+    assert r.status_code == 200, r.get_data(as_text=True)
+    st = get_stock_status(oid, spec)
+    assert st['has_live_posting'] is False, '冲销后 has_live_posting 必须回落为 False'
+    assert st['has_live_posting'] == has_live_posting(biz, oid)
+    # 与批量版同值(前端两条路径不能分叉)
+    from blueprints.stock_posting import get_stock_status_bulk
+    assert get_stock_status_bulk([oid], spec)[oid]['has_live_posting'] is False

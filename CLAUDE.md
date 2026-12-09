@@ -779,11 +779,16 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 **为什么能放行（这是判据的根据，不是设计偏好）**：
 
 过账写路径只读明细的 `product_name` / `specification` / `quantity` / `unit`
-+ 订单头 `date` **五个字段**；明细 `remark` 虽被 `SELECT` 到，但**从不参与任何计算**；
++ 订单头的 `date`（另读订单头的 `is_locked` / `warehouse_id` 作闸门；
+订单头本身是 `SELECT *`，但 `order_note` / `doc_number` 在 `stock_posting.py` 里
+**一次都没出现过**）；明细 `remark` 虽被 `SELECT` 到，但**从不参与任何计算**；
 图片**完全不进过账路径**（过账既不读图片表、也不写图片表）。
 → 所以「补订单图 / 改订单头备注」之后，`stock_ledger` / `product_stock` / `stock_postings`
 **一个字节都不变**，流水条数也不变。
-回归护栏：`tests/test_stock_posted_edit.py` 在操作前后对这几张账务表做快照比对。
+回归护栏：`tests/test_stock_posted_edit.py` 的 `_stock_snapshot()` 在**三条放行路径**
+（`order_note` / `doc_number` / 订单级图）的用例里**各做一次操作前后快照比对**，
+覆盖 `stock_ledger`（行数 + `SUM(quantity)`）/ `stock_postings` / `stock_posting_skips` /
+`product_stock`（按 `(product_id, warehouse_id)`）四张表。
 
 **锁定语义的变化：从「整单冻结」细化为「账务冻结」**：
 
@@ -805,6 +810,17 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 - ⭐ **`.posted-allow` 的 CSS 规则必须排在 `.lock-hide` 之后** —— 两条都带 `!important`
   且特异性相同，靠**书写顺序**决胜；写反了过账单上这两颗按钮会一起消失。
 - 🧠 智能添加 / 🤖 AI 匹配 / 🗑️ 删除订单 / 明细行操作列仍只有 `lock-hide` → 过账时不可见。
+- ⭐ **过账 / 冲销后必须回写 `data-posted`**（2026-12-07 补）：`data-posted` 是**服务端渲染**的，
+  只写一次 → 过账后不刷新页面 📝/📷 一直藏着；冲销后更糟，一直亮着（点下去被后端 403 挡）。
+  共享弹框 `_stock_posting_modal.html` 的 `refreshStockBadges()` 现在会
+  `dg.setAttribute('data-posted', d.has_live_posting ? '1' : '0')`，
+  判据取**单笔** `get_stock_status()` 新增的 `has_live_posting` 字段
+  —— ⚠️ **不许拿 `can_reverse` 顶替**（两条语义将来可能分叉）。
+  守卫：`tests/stock_posted_refresh_check.js`（抠线上函数体在 jsdom 里跑，
+  覆盖「过账→1 / 冲销→0 / 判据不是 can_reverse / `d.success=false` 不动」四态）
+  + `tests/test_stock_posted_refresh.py` 包装；
+  后端侧 `tests/test_stock_posted_edit.py::test_single_status_exposes_has_live_posting`
+  钉住单笔接口三态取值与 `has_live_posting()` / 批量版同值。
 
 **唯一索引随数据自愈**（§37）：重复组数 0 → `init_db()` 建 `uk_product_name_spec`；≥1 → 跳过 + 留日志、不抛异常。历史建档脚本是**审计凭证不是可重放脚本**（`_insert_324_from_image.py` 里那段 `DROP INDEX` 只删不建）。
 

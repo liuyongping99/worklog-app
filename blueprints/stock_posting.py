@@ -1089,6 +1089,13 @@ def get_stock_status(order_id, spec=None):
         'can_post': bool(order.get('is_locked')) and (pending_n > 0 or skipped_n > 0),
         # 能不能冲销:还有没被冲销的入账流水
         'can_reverse': bool(has_live),
+        # ⭐ 2026-12-07:与 can_reverse **同值但单独取名** —— 前端 `refreshStockBadges()`
+        #   要靠它回写 group 根节点的 `data-posted`(过账后放行 📝备注 / 📷订单图 的判据)。
+        #   单笔接口以前只有 can_reverse、没有这个字段,导致过账/冲销后 data-posted 不刷新。
+        #   ⚠️ **不许拿 can_reverse 顶替**(Global Constraint 2 + 批量版 :1114 的注释明令禁止):
+        #   两条语义将来可能分叉(比如将来给 can_reverse 加「批次未关单」之类的附加条件),
+        #   判据必须始终是「还有没被冲销的入账流水」。
+        'has_live_posting': bool(has_live),
     }
 
 
