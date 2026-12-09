@@ -93,14 +93,39 @@ def test_shipping_order_overall_section(client):
 
 
 def test_shipping_order_record_cards(client):
+    """普通品类明细卡:数量/单位 + 「📷 拍照识别」+「🖼 相册」三件套。"""
     from models.orders import ShippingOrder, ShippingRecord
     oid = ShippingOrder.create("2026-08-09", "宏昌贸易")
-    rid = ShippingRecord.create("2026-08-09", "宏昌贸易", "日本纸", "A4 120g", 5, "件", "2支", order_pk=oid)
+    rid = ShippingRecord.create("2026-08-09", "宏昌贸易", "杂胶海绵", "黑色 5mm", 5, "件", "2支", order_pk=oid)
     resp = client.get(f"/m/shipping-today/order/{oid}")
     assert resp.status_code == 200
     assert "拍照识别".encode() in resp.data
     assert "相册".encode() in resp.data
-    assert "5件".encode() in resp.data
+    # 数量芯片模板是 <b>5</b>件(数量加粗、单位紧随),不是连续的 "5件" ——
+    # 老断言写的是 "5件",自 2026-08-10 骨架起就不可能通过,只是被上一行红灯掩盖了。
+    assert "<b>5</b>件".encode() in resp.data
+
+
+def test_shipping_order_no_ai_record_has_no_capture_button(client):
+    """非 OCR 类明细(拷贝纸/日本纸/快巴纸/腊光纸):**不给**「📷 拍照识别」,只给「📷 标签」。
+
+    2026-10-08 / 10-09 产品决定(eeecd54):这批品类的包装贴纸与商品本体对不上,
+    走 OCR 只会刷误导性红 ✗;后端 POST /records/<id>/images 已硬拦 400,
+    所以移动端隐藏拍照识别入口、徽章改「标签图」,改走「📷 标签」按钮留档。
+
+    ⚠️ 这条是从 2026-08-17 老测试拆出来的**过期断言**:老用例拿「日本纸」当普通
+    品类造数,2026-10-09 起日本纸走 no-ai 分支 → 老断言必然红。
+    2026-12-06 按现行口径重写:上一条锁普通品类(有拍照识别),本条锁 no-ai 口径。
+    """
+    from models.orders import ShippingOrder, ShippingRecord
+    oid = ShippingOrder.create("2026-08-09", "宏昌贸易")
+    rid = ShippingRecord.create("2026-08-09", "宏昌贸易", "日本纸", "A4 120g", 5, "件", "2支", order_pk=oid)
+    resp = client.get(f"/m/shipping-today/order/{oid}")
+    body = resp.get_data(as_text=True)
+    assert resp.status_code == 200
+    assert "拍照识别" not in body, "非 OCR 类明细不应有拍照识别入口(点了后端直接 400)"
+    assert "📷 标签" in body, "非 OCR 类明细应改走「📷 标签」入口"
+    assert "标签图" in body, "非 OCR 类明细徽章应为「标签图」"
 
 
 def test_detail_includes_mobile_detail_js(client):
@@ -403,10 +428,18 @@ def test_overall_thumb_text_matches_buttons(client):
     ShippingRecord.create(today, "客户", "商品", "规格", 1, "件", "", order_pk=oid)
     resp = client.get(f"/m/shipping-today/order/{oid}")
     body = resp.get_data(as_text=True)
-    assert "备货照\u3000未拍" in body
-    assert "装车照\u3000未拍" in body
-    assert "归仓照\u3000未拍" in body
-    assert "整体照\u3000未拍" not in body  # 旧文案已无
+    # 2026-09-08(8a4d260)起缩略图改成两段式结构:
+    #   <span class="ot-tag">备货照</span><span class="ot-state">未拍</span>
+    # 老断言查的是单文本节点 "备货照　未拍"(U+3000 全角空格)→ 结构一变就必然红。
+    # 2026-12-06 按现行结构重写:标签与状态分别断言。
+    import re
+    for tag in ("备货照", "装车照", "归仓照"):
+        m = re.search(
+            r'data-thumb-source="%s"[^>]*>\s*<span class="ot-tag">%s</span>\s*'
+            r'<span class="ot-state">([^<]*)</span>' % (tag, tag), body)
+        assert m, f'{tag} 缩略图结构缺失(应为 ot-tag + ot-state 两段式)'
+        assert "未拍" in m.group(1), f'{tag} 未拍时状态应显示「未拍」(实际 {m.group(1)!r})'
+    assert "整体照" not in body  # 旧文案已无
 
 
 def test_overall_thumb_initial_state_from_db(client):
@@ -422,12 +455,14 @@ def test_overall_thumb_initial_state_from_db(client):
     resp = client.get(f"/m/shipping-today/order/{oid}")
     body = resp.get_data(as_text=True)
     import re
-    # 备货照 thumb 含 ✓
-    m = re.search(r'data-thumb-source="备货照"[^>]*>([^<]+)', body)
+    # 状态文本在 ot-state span 里(2026-09-08 起两段式结构,见上一条的说明)
+    m = re.search(r'data-thumb-source="备货照"[^>]*>.*?<span class="ot-state">([^<]*)</span>',
+                  body, re.S)
     assert m and "✓" in m.group(1), f"备货照 thumb 未显示已拍: {m.group(1) if m else 'no match'}"
     # 装车照 thumb 含"未拍"
-    m = re.search(r'data-thumb-source="装车照"[^>]*>([^<]+)', body)
+    m = re.search(r'data-thumb-source="装车照"[^>]*>.*?<span class="ot-state">([^<]*)</span>',
+                  body, re.S)
     assert m and "未拍" in m.group(1), f"装车照 thumb 应显示未拍: {m.group(1) if m else 'no match'}"
-    # 备货照 thumb 已加 filled class
-    assert body.count('data-thumb-source="备货照" class="overall-thumb filled"') == 1 or \
-           'class="overall-thumb filled"' in body
+    # 备货照 thumb 已加 filled class(class 属性在 data-thumb-source **之前**)
+    assert re.search(r'class="overall-thumb filled"[^>]*data-thumb-source="备货照"', body), \
+        "备货照 thumb 应带 filled class"

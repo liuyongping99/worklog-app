@@ -21,12 +21,18 @@
 import os
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from dotenv import load_dotenv
-from flask import Flask, redirect, request, session, url_for
-from models import init_db, Notice
-from logging_setup import init_logging
 
-# 在 create_app 外加载，import 阶段就读到，方便 models.py 也能用
+# ⚠️ 必须在任何业务模块 import **之前**加载 .env(2026-12-06 调整):
+#   业务模块在 import 期读 os.environ 是常见写法,若 load_dotenv 排在
+#   models / blueprints 之后,那些模块会拿到「.env 还没加载」的空值。
+#   典型受害者: blueprints/ocr_engine.py 早期把 API Key 写进类属性
+#   (现已改为描述符惰性读,但同样的坑值得在入口处堵死)。
+#   noqa: E402 —— 顺序有意为之,勿调整。
 load_dotenv()
+
+from flask import Flask, redirect, request, session, url_for  # noqa: E402
+from models import init_db, Notice  # noqa: E402
+from logging_setup import init_logging  # noqa: E402
 
 
 def create_app():

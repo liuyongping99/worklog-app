@@ -203,6 +203,8 @@
 .place-card-tools button { flex:1 1 auto; min-width:62px; padding:9px 4px; border:1px solid #d7e2dd; background:#fff; border-radius:8px; font-size:13px; color:#1d2b27; }
 .place-card-tools button.danger { color:#a8201a; border-color:#f0c9c6; }
 .place-card-tools .loose-btn { color:#16835f; border-color:#bfe3d4; }
+/* 手动输入支数按钮(2026-08-19 功能上线时漏写,2026-12-06 补齐) */
+.place-card-tools .manual-btn { color:#1d4ed8; border-color:#c7d7fe; background:#f0f5ff; font-weight:700; }
 
 .place-compare { display:flex; flex-direction:column; gap:6px; margin-top:10px; }
 .place-compare-badge { font-size:12.5px; font-weight:700; padding:6px 10px; border-radius:8px; }
@@ -220,6 +222,23 @@
 .place-loose-actions button { flex:1; padding:10px; border-radius:8px; border:1px solid #d7e2dd; background:#fff; font-size:14px; }
 .place-loose-actions .primary { background:#16835f; color:#fff; border-color:#16835f; }
 
+/* 2026-12-06 补齐:手动输入支数弹框的样式。
+   2026-08-19 上线该功能时只写了 HTML(placement-count.html)+ JS(mobile_placement.js),
+   **CSS 一直缺失** —— 全仓 git 历史里 place-manual 从未出现在任何 css 文件中。
+   后果:手机上点「支数」弹出的框没有遮罩/居中/标题样式,基本没法用。
+   守门测试 tests/test_mobile_placement_manual.py::test_placement_css_manual_button_and_modal
+   从上线起就一直红(不是过期断言 —— 是真缺陷)。
+   样式对齐上面的 .place-loose-* 散码弹框。 */
+.place-manual-mask { position:fixed; inset:0; z-index:2200; background:rgba(0,0,0,.45); display:flex; align-items:center; justify-content:center; }
+.place-manual-mask[hidden] { display:none; }
+.place-manual-box { width:80%; max-width:320px; background:#fff; border-radius:12px; padding:16px; }
+.place-manual-title { font-size:14px; font-weight:800; margin-bottom:10px; }
+.place-manual-box input { width:100%; box-sizing:border-box; padding:10px; font-size:16px; border:1px solid #d7e2dd; border-radius:8px; }
+.place-manual-hint { margin-top:8px; font-size:11.5px; color:#64748b; line-height:1.5; }
+.place-manual-actions { display:flex; gap:10px; margin-top:14px; }
+.place-manual-actions button { flex:1; padding:10px; border-radius:8px; border:1px solid #d7e2dd; background:#fff; font-size:14px; }
+.place-manual-actions .primary { background:#16835f; color:#fff; border-color:#16835f; }
+
 /* 订单页「点数」入口链接 */
 .point-entry { display:block; width:100%; box-sizing:border-box; text-align:center; text-decoration:none; border:0; border-radius:11px; background:#17664f; color:#fff; padding:10px; margin-top:8px; font-weight:800; font-size:13px; }
 .place-result { margin-top:8px; padding:8px 10px; border-radius:9px; border:2px solid; display:flex; flex-direction:column; gap:3px; font-size:12.5px; }
@@ -229,8 +248,11 @@
 .place-result.ok .pr-row b { color:#16835f; }
 .place-result.bad { background:#fdecea; border-color:#c0392b; }
 
-/* 拷贝纸/日本纸 (2026-09-06 / 2026-09-09 精简:张数按钮与徽章随点数走 placement 废弃) */
-.m-copy-paper-label-btn {
+/* 拷贝纸/日本纸 (2026-09-06 / 2026-09-09 精简:张数按钮与徽章随点数走 placement 废弃)
+   2026-12-05: 类名 .m-copy-paper-label-btn → .m-no-ai-label-btn
+   （2026-10-09 起适用范围从「拷贝纸」扩到 拷贝纸/日本纸/快巴纸/腊光纸，
+     模板已改用新类名，但本条 CSS 与 JS 委托都还挂在旧类名上 → 按钮无样式且点了没反应） */
+.m-no-ai-label-btn {
     margin: 4px 4px 0 0;
     padding: 6px 10px;
     border-radius: 4px;

@@ -121,7 +121,9 @@
             var pieces = Math.floor(qty / ypp);
             var remainder = qty - (pieces * ypp);
             if (remainder < 0.01) return pieces + '支';
-            return pieces + '支' + (Math.round(remainder * 100) / 100) + '码';
+            // 2026-12-05: 补回「支+码」中间的加号 —— 出货/入库两页一直渲染
+            //   "12支+0.5码",共享模块少写一个 '+',装柜页因此显示成 "12支0.5码"。
+            return pieces + '支+' + (Math.round(remainder * 100) / 100) + '码';
         }
         if (remark) {
             var rm = remark.match(/(\d+)支/);
@@ -230,10 +232,21 @@
         if (pieces === null) return;
         if (/[+*]/.test(remark)) return;
 
+        // 2026-12-05: 品名/规格取值要兼容三种 DOM 形态 ——
+        //   a) 快速添加表单: <input name="product_name">
+        //   b) 出货/入库行内编辑: <input data-field="product_name">
+        //   c) 显示行: .product-name-cell 文本
+        //   (c) 的单元格可能正装着行内编辑的 <input>,那种情况要读 input.value ——
+        //   读 textContent 只会拿到空串,会让「备注件数自动填数量」静默失效。
+        //   上面的选择器已把「单元格内的 input」一并纳入,这里只兜纯文本。
         var productName = '';
         var spec = '';
-        var nameInput = row.querySelector('input[name="product_name"], input[name="name"]');
-        var specInput = row.querySelector('input[name="specification"], input[name="spec"]');
+        var nameInput = row.querySelector(
+            'input[name="product_name"], input[name="name"], input[data-field="product_name"], '
+            + '.product-name-cell input, .product-name input');
+        var specInput = row.querySelector(
+            'input[name="specification"], input[name="spec"], input[data-field="specification"], '
+            + '.spec-cell input, .spec input');
         if (nameInput) productName = nameInput.value.trim();
         else {
             var nameCell = row.querySelector('.product-name-cell, .product-name');
@@ -270,7 +283,9 @@
             var remarkCell = row.querySelector('.remark-cell');
             if (remarkCell) {
                 var remark = remarkCell.textContent.trim();
-                if (remark && remark !== '-') {
+                // 空备注占位符三页不一致:出货/入库服务端渲染 '—'(em dash),
+                // 装柜渲染 '-'(hyphen)。两种占位符都不参与统计。
+                if (remark && remark !== '-' && remark !== '—') {
                     var m = remark.match(/(\d+)支/);
                     if (m) totalPieces += parseInt(m[1]);
                     var looseMatches = remark.match(/\d+(?:\.\d+)?[yY码]/g);
@@ -297,9 +312,12 @@
             return;
         }
 
+        // 2026-12-05: 文案与三页服务端渲染对齐(📊 + 全角冒号 + 「散码」),
+        //   并修掉「明细支数」被渲染成 "12支支" 的双支 bug ——
+        //   旧版 summaryText2 自带「支」,模板里又有一个字面量「支」。
         var summaryText1 = totalPieces + '支';
-        if (totalLoosePieces > 0) summaryText1 += '+' + totalLoosePieces + '支零码';
-        var summaryText2 = totalUnitPieces + '支';
+        if (totalLoosePieces > 0) summaryText1 += '+' + totalLoosePieces + '支散码';
+        var summaryText2 = totalUnitPieces;   // 纯数字,「支」由模板字面量提供
 
         if (mode === 'tbody-tr') {
             var summaryRow = tbody.querySelector('.summary-row');
@@ -312,16 +330,16 @@
                 summaryRow.innerHTML =
                     // 2026-11-24:装柜新增商品编号列(共 10 列) —— 4 个尾部单元格之外的都并入首格,
                     // 保证动态汇总行与表头列数一致(旧版 colspan-5 会少一格)。
-                    '<td colspan="' + Math.max(1, colspan - 4) + '" style="text-align:right;padding:0.6rem 0.75rem;color:#00b894;font-size:0.9rem;">备注支数:</td>' +
+                    '<td colspan="' + Math.max(1, colspan - 4) + '" style="text-align:right;padding:0.6rem 0.75rem;color:#00b894;font-size:0.9rem;">📊 备注支数：</td>' +
                     '<td style="padding:0.6rem 0.75rem;color:#2d3436;font-size:0.9rem;">' + summaryText1 + '</td>' +
-                    '<td colspan="2" style="padding:0.6rem 0.75rem;color:#00b894;font-size:0.9rem;">明细支数:' + summaryText2 + '</td>' +
+                    '<td colspan="2" style="padding:0.6rem 0.75rem;color:#00b894;font-size:0.9rem;">📊 明细支数：' + summaryText2 + '支</td>' +
                     '<td style="padding:0.6rem 0.75rem;"></td>';
                 tbody.appendChild(summaryRow);
             } else {
                 var cells = summaryRow.querySelectorAll('td');
                 if (cells.length >= 4) {
                     cells[1].textContent = summaryText1;
-                    cells[2].textContent = '明细支数:' + summaryText2;
+                    cells[2].textContent = '📊 明细支数：' + summaryText2 + '支';
                 }
             }
         } else {
@@ -331,10 +349,14 @@
                 summaryDiv.className = 'summary-row';
                 summaryDiv.style.cssText = 'background:#f0fdf4;font-weight:600;border-top:2px solid #00b894;padding:0.6rem 0.75rem;display:flex;justify-content:flex-end;align-items:center;gap:1.5rem;flex-wrap:wrap;';
                 summaryDiv.innerHTML =
-                    '<span style="color:#00b894;font-size:0.9rem;">备注支数:<span class="summary-pieces-val" style="color:#2d3436;"></span></span>' +
-                    '<span style="color:#00b894;font-size:0.9rem;white-space:nowrap;">明细支数:<span class="summary-unit-pieces-val"></span>支</span>';
+                    '<span style="color:#00b894;font-size:0.9rem;">📊 备注支数：<span class="summary-pieces-val" style="color:#2d3436;"></span></span>' +
+                    '<span style="color:#00b894;font-size:0.9rem;white-space:nowrap;">📊 明细支数：<span class="summary-unit-pieces-val"></span>支</span>';
                 var recordTable = dateGroup.querySelector('.record-table');
-                recordTable.parentNode.insertBefore(summaryDiv, recordTable.nextSibling);
+                if (recordTable && recordTable.parentNode) {
+                    recordTable.parentNode.insertBefore(summaryDiv, recordTable.nextSibling);
+                } else {
+                    dateGroup.appendChild(summaryDiv);
+                }
             }
             summaryDiv.querySelector('.summary-pieces-val').textContent = summaryText1;
             summaryDiv.querySelector('.summary-unit-pieces-val').textContent = summaryText2;

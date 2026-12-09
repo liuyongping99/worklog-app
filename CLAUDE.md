@@ -41,21 +41,24 @@
     原子类命中数 `shipping-records.html` 2 处 / `stock.html` **0 处**。实际用的是 `.card` / `.card-title` / `.trends-grid`  
     这类**自写语义类**。改前端时别去找 Tailwind 配置或 CDN —— 本项目**没有任何 Tailwind**。
   - **零构建步骤**：无 npm / 无 webpack，运行时不需要 `node_modules`（仓库根目录那个 `node_modules/` 是历史残留，不是依赖）。改完刷新即生效。
-- **JS 模块**: `static/js/` 下 13 个文件（**4,869 行**，2026-11-26 实测）；`common.js`（267 行）提供公共工具；`product_row_utils.js`（642 行）**目前仅装柜页引入**（出货 / 入库各自内联复制了同名函数，见「模板设计约定」）；其余为专项模块（摆放图 / 免 AI 比对标签图 / 语音 / 独立点数 / 移动端）。各模板末尾另有 `<script>` 内联实现页面级交互
+- **JS 模块**: `static/js/` 下 13 个文件（**4,927 行**，2026-12-05 实测）；`common.js`（267 行）提供公共工具；`product_row_utils.js`（665 行）**三页共用**（出货 / 入库 / 装柜，2026-12-05 全部接入；此前只有装柜引入，出货 / 入库各自内联复制同名函数）；其余为专项模块（摆放图 / 免 AI 比对标签图 / 语音 / 独立点数 / 移动端）。各模板末尾另有 `<script>` 内联实现页面级交互
 - **AI 集成**:
   - Moonshot Kimi k2.6 Vision API — 云端图片直接识别
-  - PaddleOCR 3.x — 本地 CPU OCR 文字提取
+  - PaddleOCR 2.x（实测 2.10.0；`requirements.txt` 里锁 `<3`，3.x 改了构造参数）— 本地 CPU OCR 文字提取
   - DeepSeek v4 Flash API — OCR 文字结构化 + 明细行标签比对
 - **OCR 架构**: ABC 基类 + 工厂模式（`blueprints/ocr_engine.py`），五引擎可切换
   - **2026-09-18 装车单 OCR 行合并修复**:装车单/出货单等紧凑表格(典型行距 8-12px),PaddleOCR 默认 clamp `[10,35]` 会把相邻 2 行合并为 1 行 → DeepSeek 串行错配。`_adaptive_y_threshold` clamp 已收紧到 **`[5, 20]`**(`blueprints/ocr_engine.py:1220` 起)。装车单等有表格线单据**不要**走 `KIND_FORM_NOLINES`(那是给无表格线磅布标签用的,固定 4 行,反而会把多行压成 4 段)。调试经验见 `~/.claude/projects/D--worklog-app/memory/ocr-threshold-tuning.md`。
 - **模糊匹配**: RapidFuzz（本地 FuzzyWuzzy 替代，用于标签行匹配）
-- **依赖**: 5 个直接依赖（Flask / openai / python-dotenv / rapidfuzz / Pillow）；rapidfuzz 为本地模糊匹配（标签行匹配），Pillow 为标签背景色检测（黑/白磅布三文治）
+- **依赖**: 7 个硬依赖（Flask / openai / python-dotenv / rapidfuzz / Pillow / numpy / requests）+ 7 个功能开关级依赖（opencv-python / paddleocr / paddlepaddle / torch / httpx 等）；完整清单见 `requirements.txt`，测试依赖见 `requirements-dev.txt`
+  - 硬依赖 = 应用代码**顶层 import**，缺了起不来服务；功能开关级 = **函数内懒加载**，缺了只有对应功能报错
+  - rapidfuzz 为本地模糊匹配（标签行匹配），Pillow 为标签背景色检测（黑/白磅布三文治），numpy 为图像预处理底层数组，requests 为百度语音 ASR
+  - ⚠️ **三个 cv2 包必须同版本**（`opencv-python` / `opencv-contrib-python` / `opencv-python-headless`）：都往 `site-packages/cv2/` 写文件，版本不一致就是混装、`import cv2` 直接报错。已在 `requirements.txt` 里锁死 `==5.0.0.93`
 - **五引擎 key 对照表**（`moonshot` / `paddleocr` / `deepseek` / `minimax` / `paddleocr_minimax`）  
   见 [关键实现细节.md §3](关键实现细节.md)「OCR 引擎抽象层」表格（含类名 / 类型 / 适用场景）；  
   **各引擎的 API Key 见「环境变量」表格**，未配置的引擎只影响自己那一档，不影响其他引擎。  
   ⚠️ **别被「五个引擎」误导成要装五个包** —— 5 个引擎**共用 3 个 HTTP API**（都走 `openai` 库）
   ⚠️ **后端 5 个可用 ≠ 前端 5 个可选**：`ai-recognize` API 收 5 个 key，但共享弹窗 `_smart_add_modal.html` 只列 4 个 —— **`minimax` 不进下拉**，仅作 DeepSeek 截断时的内部 fallback；要用纯 `minimax` 得直接调 API。
-  - 1 个本地 OCR 库；**直接依赖仍是 5 个**（Flask / openai / python-dotenv / rapidfuzz / Pillow），  
+  - 1 个本地 OCR 库；**硬依赖仍是 7 个**（Flask / openai / python-dotenv / rapidfuzz / Pillow / numpy / requests），  
     PaddleOCR 由 `ocr_engine` 顶层惰性加载，**没装也能起服务**（只是 OCR 引擎不可用）。
 - **语音录入三档降级管线**（`POST /api/v1/voice/recognize`，仅出货页有入口，详见 [关键实现细节.md §24](关键实现细节.md)）——  
   顺序：**百度语音 API** → **LLM 纠错/补全** → **本地 RapidFuzz 兜底**。  
@@ -84,8 +87,11 @@
 ## 开发命令
 
 ```bash
-# 安装依赖
+# 安装依赖（运行时）
 pip install -r requirements.txt
+
+# 安装依赖（含测试；首次还需 playwright install chromium）
+pip install -r requirements-dev.txt
 
 # 启动开发服务器
 python app.py
@@ -198,24 +204,24 @@ worklog-app/
 │       ├── inbound-today.html（43）/ inbound-order.html（129）
 │       ├── loading-today.html（43）/ loading-order.html（167）
 │       └── ⭐stock-count.html（212，移动端盘点列表 + 建单弹框）/ stock-count-detail.html（411，详情 + 分组 + 大按钮录数 + 拍照预填 + A5 提交确认）★ 2026-11-19
-├── static/                 # 静态资源（js 13 个 4,904 行；css 3 个 1,449 行；vendor/opencv.js 9.9 MB 第三方本地化）
+├── static/                 # 静态资源（js 13 个 4,927 行；css 3 个 1,449 行；vendor/opencv.js 9.9 MB 第三方本地化）
 │   ├── css/app.css（807） / css/mobile.css（416） / css/point-count.css（104）
-│   ├── js/common.js（151，公共工具）
-│   ├── js/product_row_utils.js（641，商品行工具：件数换算/校验/mismatch/行内编辑/汇总；**仅装柜页引入**，出货/入库内联复制）★
+│   ├── js/common.js（267，公共工具）
+│   ├── js/product_row_utils.js（665，商品行工具：件数换算/校验/mismatch/行内编辑/汇总；**三页共用**，2026-12-05 出货/入库接入）★
 │   ├── js/placement_count.js（744，出货+入库共用摆放图计数）★
 │   ├── js/loading_placement_count.js（768，装柜专用摆放图计数）★
 │   ├── js/no_ai_label.js（68，免 AI 比对标签图上传，不做 OCR；**出货 + 装柜页引入**）★
 │   ├── js/voice_input.js（285）
 │   ├── js/point-count.js（313） / point-count-list.js（79）
-│   └── js/mobile_*.js（5 个）：mobile_blur（33）/ mobile_detail（416）/ mobile_inbound_detail（385）/ mobile_loading_detail（356）/ mobile_placement（513）
+│   └── js/mobile_*.js（5 个）：mobile_blur（68）/ mobile_detail（416）/ mobile_inbound_detail（385）/ mobile_loading_detail（356）/ mobile_placement（513）
 │   ├── mainflow.png / furongflow.png / warehouse.png
 │   └── notice/             # 通知图片
 ├── upload/YYYY-MM/         # 用户上传图片，按月分组（8 个目录 / 10,941 个文件 / ~3 GB）
 │                            # ⚠️ 铁律：只增不删。任何脚本/命令都不许删这里面的文件(见「踩坑点 11」)
 ├── log/                     # 业务日志（log/YYYYMM/ 按天分文件，OCR/AI 落盘）
 ├── logging_setup.py        # 日志初始化（166 行）：trace_id ContextVar + 线程上下文传播 + 日志格式
-├── tests/                  # 测试套件（131 个 .py = 顶层 128 + tests/regression/ 3）
-├── tools/                  # 工具脚本（363 个 .py + 5 个 .js，含路径迁移/校验/OCR fixture/回归验证/CLAUDE.md 审计/红章白名单覆盖率审计/前端逻辑验证/库存体检与对账/建档脚本字段退役改造器）
+├── tests/                  # 测试套件（145 个 .py = 顶层 142 + tests/regression/ 3；另有 14 个 jsdom 渲染脚本 + fixtures/ 5 组图片素材）
+├── tools/                  # 可复用工具脚本（39 个 .py + 3 个 .js：顶层 30 + recovery/ 9；含路径迁移/校验/回归验证/CLAUDE.md 审计/红章白名单覆盖率审计/前端逻辑验证/库存体检与对账/建档脚本字段退役改造器）。一次性脚本一律放 scratchtools/（gitignored），不放此处。
 ├── docs/
 │   ├── 功能亮点.md         # ⭐面向人的功能介绍（8 大亮点 + 实测数据 + 适合谁/不适合谁），2026-11-26
 │   └── superpowers/       # 设计文档：specs/（20）+ plans/（19）+ e2e/ + regression/（截图）
@@ -774,11 +780,11 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 - ⭐ **`CLAUDE.md` 里凡是「当前库里是什么状态」这类描述，都当成会腐烂的** ——  
   跟「测试用当天日期建单，别硬编码」是同一类问题（踩坑点 34）。
 
-**顺带清掉的隐患**：`tools/_insert_324_from_image.py` 里还留着 20:06 决定的  
+**顺带清掉的隐患**：`scratchtools/_insert_324_from_image.py` 里还留着 20:06 决定的  
 `DROP INDEX uk_product_name_spec` —— 那条语句**只删不建**。  
 万一有人重跑它，护栏会被删掉且再也长不回来。  
 （好消息：它的演练断言依赖旧重复对，重复清零后会在**演练阶段**中止 → 写不进生产库；  
-查证方式见 `tools/_check_buildscript_key_collisions.py` —— 81 行全部早已入库，重跑必撞 `uk_product_code`。）
+查证方式见 `scratchtools/_check_buildscript_key_collisions.py` —— 81 行全部早已入库，重跑必撞 `uk_product_code`。）
 
 **教训**：
 
@@ -1041,7 +1047,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 历史一次性建档脚本（`tools/_insert_324` / `_insert_330` / `_insert_haimian329` / `_insert_tegui`）  
 **81 行全部早已入库**（逐行核过 `product_code` 与 `(品名,规格)`，全部已存在）→ 重跑必撞 `uk_product_code`  
 —— **它们是审计凭证，不是可重放脚本**。  
-（`_insert_324_from_image.py` 里还留着 20:06 决定的 `DROP INDEX uk_product_name_spec`：  
+（`scratchtools/_insert_324_from_image.py` 里还留着 20:06 决定的 `DROP INDEX uk_product_name_spec`：  
 重跑前必须先确认它的演练断言会中止，否则会把护栏删掉且**不重建**。）
 
 ⭐ **服务层是泛化，不是复制**：`PostingSpec` 的 `sign` 是**唯一**的新增维度  
@@ -1155,7 +1161,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 
 - **4 个历史建档脚本的 81 行早已全部入库**（逐行核 `product_code` 与 `(品名,规格)`，全部已存在）  
   → 重跑必撞 `uk_product_code` → 它们是**审计凭证，不可重放**。  
-  `_insert_324_from_image.py` 里还留着 20:06 决定的 `DROP INDEX uk_product_name_spec`（**只删不建**）  
+  `scratchtools/_insert_324_from_image.py` 里还留着 20:06 决定的 `DROP INDEX uk_product_name_spec`（**只删不建**）  
   —— 重跑前必须确认它的演练断言会中止，否则护栏会被删掉且再也长不回来。
 - ⭐ 新增长期守门 `tools/check_product_integrity.py`（只读 · 退出码可当闸门），  
   把「重复键 / 隐形重复 / 索引状态一致性 / 单据连带 / 建档脚本撞键」合成一条命令。
@@ -1253,7 +1259,10 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 ### JS 模块（`static/js/` 全部 13 个文件 / 4,752 行）
 
 - `static/js/common.js`（151 行）—— 公共工具（`escHtml` / `confirmDialog` / `showBtnLoading` 等）
-- `static/js/product_row_utils.js`（641 行）—— 商品行工具：件数换算、单位/数量校验、辅助单位提示、备注→数量自动填充、mismatch icon、行内编辑、上移/下移、汇总行（支持 `row-after-table` 与 `tbody-tr` 两种布局）。⚠️ **实测只有 `loading-orders.html` 引入**；出货/入库页各自内联复制了 5-8 个同名函数，改这个文件不会同步到那两页
+- `static/js/product_row_utils.js`（665 行）—— 商品行工具：件数换算、单位/数量校验、辅助单位提示、备注→数量自动填充、mismatch icon、行内编辑、上移/下移、汇总行（支持 `row-after-table` 与 `tbody-tr` 两种布局）。✅ **2026-12-05 三页全部接入**（出货 / 入库 / 装柜），此前只有装柜引入、出货/入库各自内联复制同名函数的「改公共文件不同步两页」技术债已消除。
+  - ⚠️ **图标函数仍各页本地保留**：`mismatchIcon` / `invalidQtyIcon` / `applyInvalidQtyClass` 各页口径不同（出货=❌/💡 + ❌，入库=❌/💡 + ⚠️，装柜=⚠️/ℹ️ + ⚠️）——那是各页既有的**可见口径**，不属重构范围，未统一。守门测试 `tests/test_product_row_utils_shared.py` 会锁住这一点。
+  - ⚠️ **汇总行布局**：出货 / 入库 = `row-after-table`（表格之后的 `div.summary-row`），装柜 = `tbody-tr`（tbody 内的 `tr.summary-row`）。入库页本地函数名叫 `recalcInboundSummary`（对外名不变）。
+  - 行为契约由 `tests/render_product_row_summary.js`（jsdom）+ `tests/test_product_row_utils_shared.py` 锁住。
 - `static/js/placement_count.js`（744 行）—— 出货 + 入库共用摆放图：上传/展示/点击计数/撤销/卸货/手动支数/散码
 - `static/js/loading_placement_count.js`（768 行）—— 装柜专用摆放图。⚠️ 早期文档称「与上者约 90% 重复、仅 API 前缀不同」，**现已反超** `placement_count.js`（768 > 744），两边各自演进出独立功能，不再是简单前缀差异
 - `static/js/no_ai_label.js`（68 行）—— 免 AI 比对标签图上传（**不做 OCR/AI**；2026-10-09 由 `copy_paper.js` 改名而来，出货 + 装柜两页引入）
@@ -1336,8 +1345,8 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
   | `static/js/placement_count.js`                                              | ✅  | ✅  | —（装柜用 loading 版） |
   | `static/js/loading_placement_count.js`                                      | —  | —  | ✅（经清点弹框）         |
   | `static/js/no_ai_label.js`                                                  | ✅  | —  | ✅                |
-  | `static/js/product_row_utils.js`                                            | —  | —  | ✅                |
-  | ⚠️ 最后一行是已知技术债：出货/入库页没有引 `product_row_utils.js`，而是各自内联复制了同名函数，改公共文件不会同步到这两页。 |    |    |                  |
+  | `static/js/product_row_utils.js`                                            | ✅  | ✅  | ✅                |
+  | ✅ 2026-12-05 三页全部接入共享商品行工具（此前出货/入库内联复制同名函数）。**图标函数仍各页本地保留**（各页可见口径不同，未统一）。 |    |    |                  |
 - 移动端页面在 `templates/mobile/` 子目录，由 `mobile_shipping.py` / `inbound.py` / `loading.py` 服务
 
 ## Windows 环境注意事项
@@ -1554,7 +1563,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 - [x] ~~**装柜拷贝纸/腊光纸前端无入口**~~ — 已完成（2026-10-15）：`loading_orders()` + `mobile_loading_order()` 调 `_enrich_no_ai_label_for_item` 富化 `is_no_ai_match` / `has_label_image` / `label_images`（预注入 `record_imgs_cache` 绕开 helper 内部 fallback 到 `ShippingImage` 的坑）；`templates/loading-orders.html` 操作列加普通 �️ 守卫 `not is_no_ai_match` + 新增 🖼️ 标签按钮（图区追加 `source='copy_paper_label'` 二级循环渲染）；`templates/mobile/loading-order.html` 加 `is_no_ai_match` 分支（徽章「标签图」/ 隐藏拍照识别 / 新增「📷 标签」按钮 + 缩略图 + fetch 脚本）；引入 `static/js/no_ai_label.js`，并修 `_image_upload_modal.html` `_copyPaperUploadSource` → `_noAiLabelUploadSource` 变量名错位(2026-10-09 rename 漏改,导致出货页此前也是半通)
 - [ ] **2026-10-09 `copy_paper` → `no_ai_label` rename 残留二次扫尾**（2026-10-17）：上一条修过一波（变量名/后端逻辑），但 CSS 选择器 + 模板水印文案没扫干净，直到 2026-10-17 用户报出货页「日本纸标签图上传后没红框」才暴露：① `templates/shipping-records.html:210` 红框 CSS 选择器仍写 `.copy-paper-label-btn` → 改成 `.no-ai-label-btn`（漏改导致出货页上传标签图后红框不生效）② 两页「统一按钮尺寸」CSS 选择器列表漏 `.no-ai-label-btn`（漏改导致免 AI 比对标签图按钮比普通图按钮大）③ 两页「标签图水印」硬编码 "拷贝纸标签" / "标签图"，而不是显示该 record 的 `品名 · 规格`（漏改导致 0105-0108 行上传后看不出是哪条明细）。三处都已修，但**入库页**没接免 AI 比对入口（`copy-paper-images` 端点都缺，见上一条），意味着上述三类残留一旦入库页接入口，还会再出现一次；扫尾时一并核对入库页 CSS 选择器 / 水印文案是否同步改对
 - [ ] **入库页对齐出货/装柜免 AI 比对标签图**：`inbound.py` 缺 `POST /api/v1/inbound-orders/records/<rid>/copy-paper-images` 端点 + `inbound-records.html` 普通 �️ 无 `is_no_ai_match` 守卫 + `mobile/inbound-order.html` 缺标签按钮/缩略图/fetch 脚本;工作量可沿用本次装柜改完归纳的标准模式(后端 copy-paper-images 端点 + 前端双按钮 + mobile handler + enrich helper,单页对齐)
-- [ ] **`product_row_utils.js` 只被装柜页引用**（出货/入库内联复制了同名函数）→ 要么给三页都挂上，要么明确放弃共享
+- [x] ~~**`product_row_utils.js` 只被装柜页引用**（出货/入库内联复制了同名函数）~~ — 已完成（2026-12-05）：出货 / 入库 / 装柜三页全部引入 `static/js/product_row_utils.js`，本地同名函数改成薄包装委托（`ProductRowUtils.findPieceConversion` / `checkPieceMismatch` / `refreshRemarkSummary` 等）；顺带修掉共享模块里 4 个既有缺陷（汇总行「明细支数」双「支」、`getUnitHint` 漏「支+码」的加号、汇总行文案与三页服务端渲染不一致、`autoFillQtyFromRemark` 认不出 `input[data-field=...]`）；行为契约由 `tests/render_product_row_summary.js` + `tests/test_product_row_utils_shared.py` 锁住。⚠️ 图标函数（`mismatchIcon` / `invalidQtyIcon`）仍各页本地保留 —— 各页可见口径不同，属产品决定，不在重构范围
 - [x] ~~**车辆维护记录只能增删、不能改；也没有图片**~~ — 已完成（2026-11-02）：新增 `vehicle_maintenance_images` 表 + 2 个图片端点（上传多张 / 删图）+ `POST /vehicle-maintenance/edit/<id>` 改记录；页面每条记录下方加「图片子行」（缩略图网格 + 计数 + 「📷 添加图片」磁贴），点磁贴开「添加图片」弹框（**支持 Ctrl+V 直接粘贴截图** + 多选文件 + 待上传队列）；删记录级联删图。详见 [关键实现细节.md §26](关键实现细节.md)
 - [x] ~~推送本地 commits 到 GitHub~~ — 2026-12-07 对账：`git status -sb` = `## main...origin/main`（无 ahead/behind），本地 `main` / `origin/main` / GitHub `refs/heads/main` 三方一致；12-06 已 push 至 `5b6b72a`。当前通道 `git push origin main` 正常（curl 的 TLS 失败≠GitHub 被墙，见 [[GitHub 需要梯子]]）
 - [x] ~~D 盘数据库备份~~ — 常态执行，脚本 `D:\BAK\_backup_now.py` + `D:\BAK\_verify_backup.py`（最近一份 `worklog_20260927_1927.db`，校验 MATCH）
@@ -1581,9 +1590,9 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
       **连带技术债**：引擎白名单 `ocr_engine._VALID_ENGINES` 是唯一真源，但 shipping / inbound / loading 三个
       `ai-recognize` 端点**各自硬编码了一份 5 元组** → **加新引擎要改 4 处**。建议拆成 `ocr/engines/*` + `ocr/preprocess/*`，
       白名单只在 `__init__` 导出一份
-- [ ] 🟡 **【前端一致性】`product_row_utils.js` 只被装柜页引用**（见上方同名条目）+ 页面 JS 全内联在模板里
-      （`shipping-records.html` 2,813 行）→ 只能靠 jsdom 抽出来测，且**改公共文件不同步那两页**。
-      建议抽出 `static/js/shipping_page.js` 之类，顺带让 `tools/check_inline_script_tags.py` 覆盖到
+- [x] ~~🟡 **【前端一致性】`product_row_utils.js` 只被装柜页引用**~~ — ✅ 2026-12-05 三页全部接入（见上方同名条目）。
+      剩余部分：页面 JS 仍全内联在模板里（`shipping-records.html` 2,643 行 / `inbound-records.html` 2,420 / `loading-orders.html` 1,956，2026-12-05 实测）
+      → 建议抽出 `static/js/shipping_page.js` 之类，顺带让 `tools/check_inline_script_tags.py` 覆盖到
 - [x] ~~🟡 **【CDN】移动端三页从 jsdelivr CDN 拉 `opencv.js`**~~ —— ✅ **2026-11-26 已断链**：
       `opencv.js` 落地 `static/vendor/opencv.js`（9.9 MB，wasm 内嵌单文件），移动端三页改走 `url_for('static', ...)`；
       ⚠️ **顺带修掉一个真 bug**：原 CDN 的 `@techstark/opencv-js@4.10.0` **该版本不存在** →
@@ -1716,7 +1725,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
   （挡「精确重复 + 规格留空重复」；**空格不参与**——业务要求空格原样保留，只差空格的两个 SKU 允许并存）
 - `models/products.py` —— `ProductConflictError` + `find_by_name_spec()`；`blueprints/products.py` API 返回 **400 + 中文提示**
 - `tools/stock_readiness_check.py` —— 过账就绪度体检（**直接 import 引擎** → 体检口径 = 上线口径）
-- `tools/_export_opening_snapshot.py` —— 期初存量存档（只读库，默认演练）
+- `scratchtools/_export_opening_snapshot.py` —— 期初存量存档（只读库，默认演练）
 - ⭐ `models/inventory.py` —— 库存 7 模型类（648 行）：`Warehouse` / `ProductStock` / `StockLedger` / `StockPosting` / `StockPostingSkip` / `StockCount` / `StockCountItem`
 - ⭐ `models/_init.py` 库存段 —— 7 张表 DDL + 索引 + `warehouses` 种子行（'FR' 芙蓉仓）+ 3 张订单表 `warehouse_id` ALTER 迁移
 - ⭐ `tools/stock_schema_check.py` —— 库存表结构体检（列定义 / UNIQUE / FK / 索引 / 种子行 / 存量 warehouse_id；`--idempotent` 在副本上验 init_db 幂等）
@@ -1947,7 +1956,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 
 **解决**：`tools/migrate_paths.py`（先 dry-run，再 `--apply`；自动备份到 `D:\BAK`）→ 全库扫描命中旧前缀的列 + `REPLACE(CAST(col AS TEXT), 旧, 新)`，同时处理反斜杠/正斜杠/无尾斜杠三种变体。**不要手改**。
 
-**校验**：`tools/verify_paths_after_move.py` 逐表查「白名单越界 / 物理文件缺失」；`tools/evidence_file_path.py` / `tools/evidence_whitelist.py` 出对照证据。
+**校验**：`tools/verify_paths_after_move.py` 逐表查「白名单越界 / 物理文件缺失」；`scratchtools/evidence_file_path.py` / `scratchtools/evidence_whitelist.py` 出对照证据（历史证据，已归档）。
 
 **教训**：迁移后必须**同时**验「页面能显示」+「删除能生效」，只验前者会漏。
 
@@ -2077,7 +2086,7 @@ lit('**b. ')     + '[^ ]*' + lit('每行两类图片')             # 容忍插�
     （自带焦点陷阱 / Esc 关闭 / `::backdrop` 遮罩），`opts = {danger, okText, cancelText, title, hideCancel}`；
     `danger=true` → 红按钮 + ⚠ 图标 + 标题「确认删除」，**删除类操作必须显式传**。
 - 旧的 `_pageToast` / `_spToast` **全部委托给 `pageToast`**，不再各自实现。
-- 迁移脚本 `tools/_migrate_native_alerts.py`（括号配对精确定位、幂等、
+- 迁移脚本 `scratchtools/_migrate_native_alerts.py`（括号配对精确定位、幂等、
   带 `KIND_OVERRIDE` / `STRIP_LEAD` 语义分类表）。
 - 守门工具 `tools/check_native_dialogs.py`（**长期守门，退出码可当闸门**）：
   扫 `templates/**/*.html` + `static/js/**/*.js`（排除 `static/vendor/`），先剥注释再判定。
@@ -2137,7 +2146,7 @@ lit('**b. ')     + '[^ ]*' + lit('每行两类图片')             # 容忍插�
   「查一个库、渲染另一个库」会产生一堆看不懂的假红（302 / 找不到段 / 数量对不上）。
 - ⚠️ **「假红」比「真红」更贵** —— 它会让人怀疑刚做完的改动，把干净的改动当成闯了祸。
   出现「新失败」时，**先证明是改动引起的还是日期/数据漂移引起的**，
-  再决定修哪个（诊断脚本：`tools/check_placement_window_dependency.py`，
+  再决定修哪个（诊断脚本：`scratchtools/check_placement_window_dependency.py`，
   用改造前后的模板做对照渲染，看结构计数是否一致）。
 - ⚠️⚠️ **另一个 pytest 进程会把你脚下的库换掉** —— `tests/conftest.py:pytest_configure`
   在**每个 session 开头**都做一次「prod 库 → `worklog_test.db`」的整体复制。
@@ -2151,6 +2160,15 @@ lit('**b. ')     + '[^ ]*' + lit('每行两类图片')             # 容忍插�
   → 判断办法：`Get-CimInstance Win32_Process -Filter "Name='python.exe'"` 看有没有 `pytest` 字样。
 
 ## 数据库备份约定（2026-06-10 起）
+
+> **备份方案简要说明（2026-12-06 现状）**：只有两条线，无第三套机制。
+>
+> | 对象 | 方式 | 落点 | 执行 | 当前状态 |
+> |---|---|---|---|---|
+> | **数据库** `worklog.db` | `sqlite3.Connection.backup()` 在线快照（WAL 安全）+ 逐表行数 / `integrity_check` 校验 | `D:\BAK\worklog_YYYYMMDD_HHMM.db` | Windows 计划任务 `FengYuan_DB_Daily_Backup`，每天 23:30 | ✅ Ready；最近 12-05 23:30 `LastTaskResult=0` |
+> | **图片** `upload\` | 上传时 `_helpers.backup_to_ebak()` 同步复制（best-effort：失败只告警不阻塞；同名幂等），15 个入口全覆盖 | `E:\BAK\upload\<YYYY-MM>\<同名>` | 应用代码实时写入，**无**计划任务 | ✅ 生效中；`E:\BAK_upload` 快照线已下线，路径不存在 |
+>
+> **手工层**：任何 DB 破坏性操作前另跑 `python D:\BAK\_backup_now.py` 留一份带时间戳快照（见「踩坑点 6」）。两条线独立：DB 只进 `D:\BAK`，图片只进 `E:\BAK\upload`；恢复期间禁止往 `D:` 写入任何东西。
 
 **专用备份目录**：`D:\BAK\`
 
@@ -2319,11 +2337,11 @@ Get-Content "D:\BAK\logs\backup_$(Get-Date -Format 'yyyy-MM-dd').log" -Tail 20
 
 | 维度 | 实测 | 备注 |
 | --- | --- | --- |
-| 后端 | Python 3.12 + Flask 3.1.3 + SQLite(WAL) | **5 个直接依赖**；无 ORM、无构建步骤、无容器化 |
+| 后端 | Python 3.12 + Flask 3.1.3 + SQLite(WAL) | **7 个硬依赖**；无 ORM、无构建步骤、无容器化 |
 | 蓝图 | 35 个 .py（22 蓝图文件 → 26 实例 + 12 辅助 + 包标记） | 20,900 行 |
 | 模型 | 22 个 .py | 9,724 行；**48 张表 / 64 索引 / 0 视图** |
 | 模板 | 60 个（50 主目录 + 10 mobile/） | 26,470 行 |
-| 前端 | JS 13 个模块 / CSS 3 个 | 4,904 行 JS + 1,449 行 CSS + `static/vendor/opencv.js` 9.9 MB（第三方，已本地化） |
+| 前端 | JS 13 个模块 / CSS 3 个 | 4,927 行 JS + 1,449 行 CSS + `static/vendor/opencv.js` 9.9 MB（第三方，已本地化） |
 | 测试 | 138 个 .py | 27,995 行；⚠️ **基线 33 failed / 8 errors**（见「待办」红条） |
 | 工具脚本 | 439 个 .py + 5 个 .js | 大半是一次性建档 / 演练脚本（审计凭证，`_` 前缀留 `tools/` 不删） |
 | 端点 | 288 方法 / 286 rule | ⚠️ **2026-11-20 快照，本次未复核**（未改路由） |
@@ -2432,9 +2450,9 @@ OCR 五引擎 + 三档预处理（form_nolines / glare / redstamp）· 摆放图
    → 改 `ocr_engine.py` 前先想清楚要落在哪个类里，别再往里堆。
 2. **引擎白名单 4 处重复** —— `ocr_engine._VALID_ENGINES` 是唯一真源，但 shipping / inbound / loading
    三个 `ai-recognize` 端点**各自硬编码了一份 5 元组** → **加新引擎要改 4 处**（已知技术债，见「待办」）。
-3. **前端一致性靠「复制」维持** —— `product_row_utils.js`（642 行）**只被装柜页引入**，
-   出货 / 入库各自内联复制了同名函数 → **改公共文件不同步那两页**；
-   `placement_count.js`(744) vs `loading_placement_count.js`(768) 已反超、两套各自演化；
+3. **前端一致性** —— ✅ `product_row_utils.js`（665 行）**三页已统一引入**（2026-12-05，出货/入库/装柜）；
+   但**页面 JS 仍全内联在模板里**（`shipping-records.html` 2,643 行 / `inbound-records.html` 2,420 / `loading-orders.html` 1,956）；
+   `placement_count.js`(723) vs `loading_placement_count.js`(747) 已反超、两套各自演化；
    页面 JS **全内联在模板里** → 只能靠 jsdom 抽出来测。
 4. **无 CI / 无容器化 / 无版本化发布** —— pytest 全靠手工跑，防回归靠「人工比对 failed 数」；
    回滚 = 停 5050 → 备份覆盖 `worklog.db` → 清 `-wal`/`-shm` → 重启；**回滚不涉及上传目录**。
@@ -2461,7 +2479,7 @@ OCR 五引擎 + 三档预处理（form_nolines / glare / redstamp）· 摆放图
 | 🔴 本轮 | 加 GitHub Actions：跑 pytest + 断言 `failed ≤ 33`，把基线钉成闸门 | 半天 |
 | 🟡 本轮 | 修那 33 条红灯，或标 `xfail` 写清原因 → 红灯归零才有信息量 | 1~2 天 |
 | 🟡 下阶段 | 拆 `ocr_engine.py` → `ocr/engines/*` + `ocr/preprocess/*`，白名单只导出一份 | 1~2 天 |
-| 🟡 下阶段 | `product_row_utils.js` 三页统一引入（或明确放弃共享并写死） | 1 天 |
+| ~~🟡 下阶段~~ ✅ | ~~`product_row_utils.js` 三页统一引入~~ — 2026-12-05 已完成（三页全接入 + 共享模块 4 个缺陷修复 + jsdom 行为契约测试） | — |
 | 🟡 下阶段 | 启用 `staff.login_name` / `password_hash`（**列已存在**） | 1~2 天 |
 | 🟢 择机 | 抽出 `static/js/shipping_page.js` 等页面级脚本 → 让内联 JS 体检覆盖到 | 1 天 |
 | 🟢 择机 | `opencv.js` 落到 `static/vendor/`，断掉 CDN | 1 小时 |
@@ -2498,3 +2516,191 @@ OCR 五引擎 + 三档预处理（form_nolines / glare / redstamp）· 摆放图
 → **现在 26 个落点全部齐全，`exit=0`。** 详见踩坑点 13。
 ⚠️ **给后续维护者的提醒**：往这个脚本加断言时，**别写死空格和排版**，
 一律用 `lit('字面量') + 宽松通配`；写完立刻跑一遍看是不是真的 OK。
+
+---
+
+## §40 2026-12-06 测试债清理 —— 断言「过期」的判定标准与 5 类失败
+
+**起因**：用户问「清理 35 条过期断言，这些断言是什么？如何判断是过期的」。
+我最初的粗算口径把 5 类东西混在一起报了 35，**这个数字是错的**，逐条取证后真实分类见下。
+
+### 40.1 判定「断言过期」的四条标准（必须同时成立才算过期）
+
+1. 断言指向的是**具体实现符号**（函数名 / 参数名 / 字面量），而不是业务行为；
+2. 该符号**被主动删除或改名**（有 `git log -S` 证据）；
+3. 新路径**保留同样的业务目标**（不是把功能删了）；
+4. **git 证明生产改动晚于测试的最后更新**。
+
+四条缺一条就不是「过期」，而是「欠实现」或「测试写错了」——三者的处理方式完全不同。
+
+### 40.2 41 条真实失败（33 failed + 8 error）的分类
+
+| 类别 | 条数 | 处理方式 |
+|---|---|---|
+| 真过期（CLAHE 簇 / wrinkle routing / validation_rules / prompt 常量 / 移动端模板 / CSS 选择器） | 26 | 改写断言口径 |
+| 假阳性（断言写得过宽，误伤正确代码） | 2 | 收窄断言范围 |
+| 真缺陷（生产代码 bug） | 2 | 修生产代码，不动断言 |
+| 欠实现（重构债） | 4 | 实现重构 |
+| 顺序污染（测试间互相影响） | 4 | 修根因（环境惰性化） |
+| 顺序依赖（单跑绿、全量红） | 1 | 让测试自建依赖 |
+| 待查（环境/OCR 能力问题） | 3 | 取证后定性 |
+
+### 40.3 本次修掉的 5 类真问题（都不是「改断言让它变绿」）
+
+1. **`ocr_engine` 模块级 API_KEY 捕获** —— `API_KEY = os.environ.get(...)` 在 import 时就把
+   key 冻结了，而 `load_dotenv()` 却在 `app.py` 之后才跑 → `tests/conftest.py` 收集期 import
+   `ocr_engine` 时常量恒为空串。**后果**：整套测试的执行顺序会改变结果（单跑 4 skipped，
+   跟在别人后面跑 4 errors「Bearer 空 token」）。
+   **修法**：新增 `_EnvApiKey` 描述器（读 env 时才取值），三处 `API_KEY` 改用它；
+   `app.py` 把 `load_dotenv()` 提到所有业务 import 之前。守门测试 `tests/test_api_key_lazy_load.py`。
+2. **移动端「📷 标签」按钮是死按钮** —— `templates/mobile/shipping-order.html:122` 渲染的
+   class 是 `m-no-ai-label-btn`（2026-10-09 `eeecd54` 改名，适用范围从「拷贝纸」扩到
+   拷贝纸/日本纸/快巴纸/腊光纸），但第 204 行的点击委托还在找旧 class `.m-copy-paper-label-btn`
+   → **手机上点「📷 标签」毫无反应**。`static/css/mobile.css` 的样式规则也还挂在旧 class 上。
+   装柜移动端（`loading-order.html`）两边都是新 class，是对的 —— **只有出货这一处漏改**。
+3. **`tools/` 两个建档脚本仍写已退役列** —— `product.stock_quantity` / `aux_quantity`
+   在 2026-11-21 阶段 8 已退役（数量唯一真源 = `product_stock` + `stock_ledger`），
+   但 `scratchtools/_insert_qb_from_image.py` / `scratchtools/_insert_zzb_from_image.py` 的 INSERT 还在写这两列。
+   ⚠️ 这两个脚本的**数据模块 `_qb_data.py` / `_zzb_data.py` 已被 2026-12-05 的 `a122384`
+   归档到本地 `scratchtools/`（gitignored）**，所以脚本目前**根本跑不起来** —— 属孤儿脚本，
+   修 SQL 只是让守门测试归零，重跑仍需先取回数据模块。
+4. **`test_unified_search_status` 顺序依赖** —— 根因不在该测试：`test_auth.py` /
+   `test_coding_pool.py` / `test_create_task_transaction.py` / `test_e2e_task_flow.py`
+   在 setUp 里 `DELETE FROM staff`（**整表清空共享的 `worklog_test.db`**），
+   清完之后该测试硬编码的 `operator_id=6220` 不存在了 →
+   `app.py._require_login` 的「session 里的 staff 被删 → 跳 /login」分支触发，
+   页面测试拿到的是 **302 重定向页**而不是页面本体（所以报「页面缺少 id="only_reversed"」）。
+   **修法**：测试自建 staff + 断言状态码，不再依赖库里已有的固定 id。
+   ⚠️ 根治方向：那几个 `DELETE FROM staff` 的测试应改用独立临时库，别清共享库。
+5. **共享模块 `product_row_utils.js` 三页统一** —— 见 §40.4。
+
+### 40.4 共享商品行工具三页统一（`static/js/product_row_utils.js`）
+
+**背景**：`product_row_utils.js` 与 `tests/test_product_row_alignment.py` 在**同一提交** `8dfe250`
+引入，只有装柜页后来接入了 —— 出货 / 入库一直各自内联复制同名函数。
+git 证据表明这是**未完成的欠账**（不是过期断言），所以按重构债实现。
+
+**接入时发现共享模块自身有 4 个既有缺陷**（装柜也在用，属于生产 bug）：
+
+| # | 缺陷 | 症状 | 修法 |
+|---|---|---|---|
+| 1 | `refreshRemarkSummary` 的 `row-after-table` 分支 | 「明细支数」渲染成 `12支支`（双「支」：`summaryText2` 自带「支」，模板里又有一个字面量「支」） | `summaryText2` 改纯数字，「支」交给模板 |
+| 2 | `getUnitHint` | 渲染 `12支0.5码`，**漏了中间的加号**（出货/入库一直是对的 `12支+0.5码`） | 补回 `+` |
+| 3 | `refreshRemarkSummary` 文案 | 与三页服务端渲染不一致（缺 📊 / 半角冒号 / 「零码」vs「散码」） | 统一成 `📊 备注支数：` + `散码` |
+| 4 | `autoFillQtyFromRemark` | 只认 `input[name="product_name"]`，认不出出货/入库行内编辑用的 `input[data-field="product_name"]` → 接入后「备注件数自动填数量」会静默失效 | 选择器补 `data-field` 与「单元格内的 input」 |
+
+**刻意没做的**：**不统一图标**。`mismatchIcon` / `invalidQtyIcon` 各页口径不同
+（出货=❌/💡+❌，入库=❌/💡+⚠️，装柜=⚠️/ℹ️+⚠️）—— 那是各页既有的**可见口径**，
+属产品决定而非重构债，不在本次范围。图标函数仍各页本地保留，守门测试锁住这一点。
+
+**守门测试**：`tests/render_product_row_summary.js`（jsdom 行为契约）+
+`tests/test_product_row_utils_shared.py`（静态契约 + 跑上面的 node 脚本）。
+
+### 40.5 OCR 退化类型分桶的实测口径（2026-12-05 重新定基线）
+
+`ocr_preprocess_kind(product_name)` 的实际路由（实测）：
+`白磅布三文治`/`黑磅布三文治`/`7P环保磅布三文治` → `form_nolines`；
+`环保磅布三文治` → `redstamp`；`无纺布` → `glare`；`杂胶`/`纯胶`/`环保杂胶` → `redstamp`。
+
+**`form_nolines` 是逐行 OCR，成本天然是整图 OCR 的 N 倍**（2026-12-05 实测，20 张 fixture）：
+
+| 指标 | 默认路径 | `form_nolines` |
+|---|---|---|
+| 字段标签齐全率（品名/厚度/手感/底布 四项全中） | **0/20 = 0%** | **19/20 = 95%** |
+| 平均命中标签数 | 0.40 | 3.90 |
+| 单张耗时 | ≈ 1,008 ms | ≈ 14,330 ms |
+| 增量 P95 | — | **13,378 ms** |
+
+⚠️ **旧断言写的是「增量 < 300ms」** —— 那是 CLAHE 路径时代的数字，与实际差了近 **45 倍**。
+新断言改成：字段标签齐全率 ≥ 80%（form_nolines）/ ≤ 20%（默认路径）+ 延迟增量 < 20,000 ms
+且 ≤ 默认路径的 25 倍（**用相对倍数代替绝对值**，机器与模型版本漂移不会让断言失真）。
+另：`apply_wrinkle_enhance` 现在只是 `ocr_engine._resolve_kind` 里的**向后兼容别名**
+（`True` ≡ `preprocess_kind='form_nolines'`），**生产不再传它** —— 行级 OCR 的真实调用点是
+`blueprints/ocr_pipeline.py:183-185`，传的是 `preprocess_kind`。
+
+### 40.6 ⚠️ 已知能力缺口：红章标签的**手写品名首行**读不出来
+
+fixture `tests/fixtures/lb_fish_scale_redstamp/`（LB 特软 · 0.8 黑色，横版标签，手写品名被
+红色圆章压住一半）。2026-12-05 实测四个 OCR pass：
+
+```
+orig  = ['B仙在特界', '0.8-黑色', '21']   ← 红章被读成了垃圾
+pre   = ['0.8-黑位']                      ← 擦红章把手写行一起擦没了
+sharp = ['0.8-黑色']
+gray  = ['0.8-黑色']
+```
+
+**没有任何一个 pass 读得出手写品名行** → 行级修补（借 orig 首行）自然无从谈起，
+`_pick_best_of_n` 反而因为 orig 行数最多（3 行 > 1 行）让带红章垃圾的 orig 胜出。
+→ **业务影响**：LB 鱼鳞布 / LB特软 这类横版红章标签，行级 OCR 的首行是垃圾
+（AI 比对时多一段噪声）。厚度行 `0.8-黑色` 正确、`928` 污染已不出现。
+→ **现状**：对应断言 `test_real_fixture_lb_first_line_restored` 已标 `@unittest.expectedFailure`
+（能力恢复时会自动变 XPASS 提醒摘标记）；业务语义断言（厚度在 / 污染不在）单独保留并**必须通过**。
+
+### 40.7 踩坑点新增
+
+- **测试素材不能放在 `upload/`** —— 2026-10-28 有一次批量归档把 `upload/2026-09/` 下
+  **1006 个文件整体换了新**（同一张图的字节变了），依赖 `upload/` 的快照断言当场漂掉
+  （红章 fixture 的期望值记录于 2026-10-18，早于这次替换）。
+  → **规则：图片 fixture 一律固化到 `tests/fixtures/<用途>/`**（已有先例：
+  `wrinkle_labels/` / `eco_pangburger_redstamp/` / `black_rubber_sandwich_glare/`）。
+- **共享测试库会被别人清表** —— `tests/conftest.py` 全程共用 `worklog_test.db`，
+  任何测试里 `DELETE FROM <业务表>` 都会影响后面所有测试。**测试要自建依赖，不要依赖库里的固定 id。**
+- **OCR 引擎的 mock 要对齐全家桶** —— `ocr_pipeline.RecordImageProcessor.extract_ocr` 调的是
+  `extract_text_with_conf(...)`，只 mock `extract_text` 会让 pipeline 拿到 MagicMock 并解包失败 →
+  OCR 文字为空 → 端点直接 400「OCR 无文字，无法判断」。
+
+### 40.8 2026-12-06 收尾：4 类「顺序依赖 / 过期断言 / 源码形态断言」的根治
+
+**1. `models.DB_PATH` 陈旧再导出（真缺陷 · 生产侧修）**
+
+- **症状**：`pytest tests/test_stage16_fk_rebuild.py tests/test_stock_product_retire.py` → 10 条连环假红
+  （`product_categories 为空` / 登录被闸门 302 / 页面断言拿到 Redirecting 页）。
+- **根因**：`models/__init__.py` 用 `from ._db import DB_PATH` **按值**再导出。
+  `models._db` 一旦被 reload（切测试库 / 切临时库），`models.DB_PATH` 就指着**旧库**，
+  而生产代码走 `get_db()` 读的是 `models._db.DB_PATH`（**新库**）→ 两边对不上 →
+  测试把数据写进 A 库、应用读 B 库。
+- **触发条件**：`models` 包**在切库之后**才首次被导入。
+  `from models._init import init_db` 会连带执行 `models/__init__.py`，
+  那一刻 `_db.DB_PATH` 已经是临时库 → `models.DB_PATH` 永久钉死在临时库。
+  - **全量跑的真正触发点**：一批 `_TempDb` 风格的 unittest 类
+    （`test_ai_match_endpoint` / `test_audit_ocr_events` / `test_category_prompts` /
+    `test_category_prompts_seed` / `test_db_migration` / `test_image_match_column` /
+    `test_image_ocr_detail` / `test_inbound_blueprint` …）在 **setUp 里先切临时库**，
+    再 `from models import init_db, ShippingOrder, ...` —— 若此刻 `models` 包尚未被导入，
+    这一行就会**首次执行** `models/__init__.py`，把 `models.DB_PATH` 钉在那个空临时库上。
+    → 之后所有读 `models.DB_PATH` 的测试（`product_categories` / `shipping_records` / 分类树…）
+    **全部读到空表** → 表现为「数据凭空消失 / 登录被闸门 302」，且只在全量跑里出现。
+- **修法**：PEP 562 模块级 `__getattr__` → `models.DB_PATH` 每次都从 `models._db` 取**当前**值
+  （附 `__dir__` 补回 tab 补全）。生产代码本来就只依赖 `get_db()`，零行为变化。
+- **验证**：原复现 10 failed → **26 passed**。
+- ⚠️ **判别要点**：这类问题的暴露面是「**谁先导入 models 包**」，
+  全量跑与子集跑的暴露面**不同** → 「全量绿」**不能**证明「子集也绿」，
+  排查顺序依赖必须专门用最小文件组合复现。
+
+**2. `inspect.getsource` 源码形态断言 → 改运行时行为断言**
+
+- `_EnvApiKey` 描述器改造后，源码里不再有字面量 `os.environ.get('MINIMAX_API_KEY'` →
+  `test_minimax_engine::test_api_key_from_env` 的源码断言当场假红（**这条是本次改造自己踩的**）。
+- **修法**：改成**运行时行为断言** —— 改 env → 引擎立刻看到新值 → 改回去 → 立刻还原。
+  比源码断言更强：它锁的是**行为**，不是写法。
+- **同类坑**：`inspect.getsource` 断言对代码形态极度敏感（改绑定方式 / 改写法就红），
+  以后这类断言一律优先写成行为断言。
+
+**3. 移动端 4 条过期断言（git 四条标准全部成立）**
+
+| 断言 | 过期原因（git 证据） | 处理 |
+|---|---|---|
+| `test_shipping_order_record_cards` | 老用例拿「日本纸」当普通品类造数；2026-10-09（`eeecd54`）起日本纸走 `is_no_ai_match` 分支 → 移动端**故意不给**「📷 拍照识别」（点了后端硬拦 400），改走「📷 标签」 | 拆成两条：普通品类有拍照识别 / no-ai 品类**无**拍照识别但有标签入口 |
+| `test_overall_thumb_text_matches_buttons` | 老断言查单文本节点 `备货照　未拍`（U+3000）；2026-09-08（`8a4d260`）起缩略图改成 `ot-tag` + `ot-state` 两段式（`.ot-tag`/`.ot-state` 的 CSS **已提交**，是现行设计） | 按现行结构重写：标签与状态分别断言 |
+| `test_overall_thumb_initial_state_from_db` | 同上；且 `filled` class 在 `data-thumb-source` **之前**，老断言的属性顺序也写错了 | 按现行 DOM 顺序重写 |
+| `assert "5件" in body` | 模板是 `<b>5</b>件`（数字加粗 + 单位紧随）→ 这条断言**自 2026-08-10 骨架起就不可能通过**，只是被上一行红灯掩盖了 → 属「测试写错了」 | 改成结构断言 `<b>5</b>件` |
+
+**4. 注释里的英文锚点词被改掉，连带守门测试红**
+
+- `tests/test_ocr_match_event_triggers.py` 的注释把英文 `baseline` 换成中文「基线」→
+  `test_compare_prompt_v2_rule1::test_old_baseline_preserved_in_history`
+  （断言「版本演进历史锚点没被动过」）当场红。
+- **修法**：注释里**保留 "baseline" 英文词**并写明为什么必须留。
+  → 凡是「防回归哨兵」类断言，锚点字面量**不能随手改写**；改注释前先看有没有测试在守它。
+

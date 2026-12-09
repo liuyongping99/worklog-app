@@ -133,8 +133,8 @@ if (labelOnlyCards.length) {
       `${tag} 不应含 [data-action="album"] 相册按钮`);
     check(card.querySelector('[data-role="record-input"]') === null,
       `${tag} 不应含 [data-role="record-input"] 隐藏 file input`);
-    const labelBtn = card.querySelector('.m-copy-paper-label-btn');
-    check(labelBtn !== null, `${tag} 应含 .m-copy-paper-label-btn「📷 标签」按钮`);
+    const labelBtn = card.querySelector('.m-no-ai-label-btn');
+    check(labelBtn !== null, `${tag} 应含 .m-no-ai-label-btn「📷 标签」按钮`);
     const badge = card.querySelector('[data-role="badge"]');
     check(badge !== null && (badge.textContent || '').includes('标签图'),
       `${tag} 徽章文案应为「标签图」(实际 "${badge ? badge.textContent : '(无)'}")`);

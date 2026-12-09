@@ -410,7 +410,10 @@ def test_build_scripts_insert_without_retired_columns():
             for t in RETIRED:
                 if t in low:
                     offenders.append('%s:%d [%s]' % (os.path.basename(path), lineno, t))
-    assert checked >= 60, '扫到的建档 INSERT 太少（%d），扫描范围可能失效' % checked
+    # 2026-12-05:commit a122384「收敛一次性脚本至本地归档」把 406 个一次性脚本/数据文件
+    # 移到了本地 scratchtools/(不入仓),tools/ 里的「INSERT INTO product」从 60+ 降到 16
+    # —— 阈值随之下调。语义不变:扫到的建档 INSERT 太少 → 说明扫描范围失效了。
+    assert checked >= 12, '扫到的建档 INSERT 太少（%d），扫描范围可能失效' % checked
     assert not offenders, '建档脚本还在写退役列：%s' % offenders
 
 

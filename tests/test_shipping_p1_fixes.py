@@ -43,16 +43,15 @@ def _server_has_match_col_html(html):
     return '<th class="match-col"' in server_html or '<td class="match-col"' in server_html
 
 
-def _drain_async_jobs(timeout=15):
-    """等待所有在飞的行级图后台 OCR 任务结束(测试隔离用)。"""
-    import time
-    from blueprints.shipping import _ASYNC_JOBS
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if not any(j.get('state') == 'processing' for j in list(_ASYNC_JOBS.values())):
-            return
-        time.sleep(0.02)
-    raise AssertionError('后台 OCR 任务超时未结束,可能污染生产库')
+def _drain_async_jobs(timeout=15, known=None):
+    """等待在飞的行级图后台 OCR 任务结束(测试隔离用)。
+
+    `known` = tests.tempdb_helpers.known_async_jobs() 的 (id, started) 集合。
+    """
+    from tests.tempdb_helpers import drain_new_jobs
+    pending = drain_new_jobs(known or set(), timeout=timeout)
+    if pending:
+        raise AssertionError('后台 OCR 任务超时未结束,可能污染生产库: %s' % pending)
 
 
 def _wait_async(image_id, timeout=15):
@@ -70,12 +69,20 @@ def _wait_async(image_id, timeout=15):
 
 class P1Base(unittest.TestCase):
     def setUp(self):
+        from tests.tempdb_helpers import known_async_jobs
+        self._known_jobs = known_async_jobs()
         self.tmp = tempfile.NamedTemporaryFile(suffix='.db', delete=False)
         self.tmp.close()
         self._orig = _db.DB_PATH
         _db.DB_PATH = self.tmp.name
         from models import init_db
         init_db()
+        # WAL 锚连接：临时库 init 后所有连接关闭会触发 SQLite checkpoint 并删除
+        # -wal/-shm；后台线程与新请求连接并发切 journal_mode 时会撞上瞬态
+        # readonly database（upload 请求里 AuditLog.log 500，实测可复现）。
+        # 保持一条连接直到 tearDown，WAL 文件常驻即可消除。
+        from tests.tempdb_helpers import anchor_temp_db
+        self.anchor = anchor_temp_db()
         from app import create_app
         self.client = create_app().test_client()
         self._cleanup_files = []
@@ -83,7 +90,8 @@ class P1Base(unittest.TestCase):
     def tearDown(self):
         # 行级图上传走后台线程;线程活过 tearDown 会在 DB_PATH 还原后
         # 写到生产库,且 Windows 上会锁住临时 db 导致 unlink 失败。
-        _drain_async_jobs()
+        _drain_async_jobs(known=self._known_jobs)
+        self.anchor.close()
         _db.DB_PATH = self._orig
         # StaffDB 的旧连接依赖循环 GC 释放;Windows 删除临时 DB 前显式回收。
         gc.collect()

@@ -242,12 +242,21 @@ class ShippingRegressionTests(TempDbBase):
 # ── 4. 静态防回归（模板断言，不起服务） ────────────────────────────────────
 class TemplateGuardTests(unittest.TestCase):
     def test_smart_modal_has_no_hardcoded_fetch_url(self):
-        """共享模板里的 fetch 必须走 _smartAddApi 拼路径，不能硬编码某套订单的绝对 URL。"""
+        """共享模板里的 fetch 不能硬编码某套**订单**的绝对 URL。
+
+        只约束订单类端点(shipping/inbound/loading-orders)——这类写死会串表脏写
+        (装柜/入库的记录写进出货表)。全局端点(如 /api/v1/text-recognize-supplements
+        文本识别补充词)与订单无关,可以硬编码:2026-12-05 之前这条断言写成
+        `fetch('/api/v1/` 前缀,把共享弹框里那 5 处全局调用一起误伤了。
+        """
         src = SMART_MODAL.read_text(encoding='utf-8')
-        self.assertNotIn(
-            "fetch('/api/v1/", src,
-            '共享模板不应硬编码订单 URL（装柜/入库会串表脏写），应改用 _smartAddApi'
-        )
+        for prefix in ('/api/v1/shipping-orders/',
+                       '/api/v1/inbound-orders/',
+                       '/api/v1/loading-orders/'):
+            self.assertNotIn(
+                "fetch('" + prefix, src,
+                '共享模板不应硬编码订单 URL（装柜/入库会串表脏写），应改用 _smartAddApi'
+            )
 
     def test_smart_modal_defines_shared_callbacks(self):
         src = SMART_MODAL.read_text(encoding='utf-8')

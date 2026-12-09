@@ -201,7 +201,7 @@
 // 拷贝纸/日本纸 标签图 (2026-09-06 创建 / 2026-09-09 精简)
 // 「📊 张数」按钮已删(点数走独立点数页),此处只处理标签图上传。
 document.body.addEventListener('click', function (e) {
-    var btn = e.target.closest('.m-copy-paper-label-btn');
+    var btn = e.target.closest('.m-no-ai-label-btn');
     if (!btn) return;
     var rid = btn.getAttribute('data-record-id');
     var source = btn.getAttribute('data-source');

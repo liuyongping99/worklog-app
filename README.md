@@ -19,7 +19,7 @@ Flask 单用户本地工作台,围绕"事后记账 → 任务流实时管控 + �
 | 7 | **降低使用门槛** | 单据截图进明细 / 移动端免登录 / 拍照预填(只预填不过账)/ 日终纸单对账 / **📘 使用手册页**(功能地图 + 5 条 SOP + FAQ,统计实时查库) |
 | 8 | **主数据严谨** | 匹配不到就不给编号;改主数据要先在副本上演练下游命中率差值 |
 
-实测规模:核心应用约 **6.4 万行** + 测试 2.8 万行 · 48 张表 · 10,174 张图片 · **5 个直接依赖** · **零构建步骤**
+实测规模:核心应用约 **6.4 万行** + 测试 2.8 万行 · 48 张表 · 10,174 张图片 · **7 个硬依赖** · **零构建步骤**
 
 ---
 
@@ -51,7 +51,7 @@ Flask 单用户本地工作台,围绕"事后记账 → 任务流实时管控 + �
 | ----------- | ---------------------------------- | --------------------------------------------------- |
 | 后端          | Python 3.12 + Flask 3.1.3          | 工厂模式 + 26 个 Blueprint 实例                              |
 | 数据库         | SQLite 3.45.3 (WAL)                | 文件 `worklog.db`,47 张业务表                             |
-| 前端          | 原生 JS + 手写 CSS + 共享 `app.css` | 13 个 JS 模块(4,904 行),**零构建步骤**;⚠️ 本项目**没有 Tailwind** |
+| 前端          | 原生 JS + 手写 CSS + 共享 `app.css` | 13 个 JS 模块(4,927 行),**零构建步骤**;⚠️ 本项目**没有 Tailwind** |
 | AI 视觉(云)    | Moonshot Kimi k2.6                 | 端点 `https://api.moonshot.cn/v1`,图片直识                |
 | AI 结构化(云)   | DeepSeek v4 Flash                  | OpenAI 兼容协议,基址可配                                    |
 | OCR(本地 CPU) | PaddleOCR 3.x                      | 双实例:`_ocr`(默认阈值)+ `_wrinkle_ocr`(低阈值,专攻褶皱)          |
@@ -112,10 +112,11 @@ worklog-app/
 ├── log/YYYYMM/                    业务日志(按天分文件,OCR/AI 落盘)
 ├── _safe-snapshot/                变更前备份(db / diff / README 历史快照)
 ├── tools/                         工具脚本(extract_ocr_fixture / inspect_overlay / split_commits)
-├── tests/                         138 个测试文件
+├── tests/                         142 个测试文件 + 14 个 jsdom 渲染脚本 + fixtures/ 5 组图片素材
 ├── sql/                           new.sql(MySQL) / new_sqlite.sql(SQLite 分类导入)
 ├── logging_setup.py               166 行,trace_id ContextVar + 线程上下文
-└── requirements.txt               5 个直接依赖
+├── requirements.txt               7 个硬依赖 + 7 个功能开关级依赖
+└── requirements-dev.txt           测试依赖（pytest / playwright）
 ```
 
 ---
@@ -610,7 +611,8 @@ REST:`GET` / `POST` / `DELETE /api/v1/shipping-orders/daily-check`。表 `daily_
 - 独立点数:`point-count.js`(313 行) + `point-count-list.js`
 - 语音:`voice_input.js`(285 行)
 - 移动端:`mobile_blur.js` / `mobile_detail.js` / `mobile_inbound_detail.js` / `mobile_loading_detail.js` / `mobile_placement.js`
-- ⚠️ **`product_row_utils.js`(642 行)目前只有装柜页引入**,出货/入库各自内联复制了同名函数 → 改公共文件不同步那两页(已知技术债)
+- ✅ **`product_row_utils.js`(665 行)三页已统一引入**(2026-12-05:出货/入库/装柜),本地同名函数改成薄包装委托;
+  ⚠️ 图标函数(`mismatchIcon`/`invalidQtyIcon`)仍各页本地保留 —— 各页可见口径不同,属产品决定,未统一
 
 ---
 
@@ -732,8 +734,9 @@ python -m pytest tests/ -v
 6. **`vehicle_id` 软删级联**:staff 软删不会触发 FK SET NULL(行还在),但 staff 已被指派给某 task 时,
    task.driver_id / operator_id 引用要硬防御。建议增加「指派时校验 staff.is_active」
 7. **入库页对齐免 AI 比对标签图**:缺 `copy-paper-images` 端点 + 前端守卫 + 移动端标签按钮(出货 / 装柜已有)
-8. **前端一致性**:`product_row_utils.js`(642 行)只被装柜页引用,出货/入库各自内联复制;
-   `placement_count.js`(744)与 `loading_placement_count.js`(768)已各自演化、不再是简单前缀差异
+8. **前端一致性**:✅ `product_row_utils.js`(665 行)三页已统一引入(2026-12-05);
+   ⚠️ 但页面 JS 仍全内联在模板里(`shipping-records.html` 2,643 / `inbound-records.html` 2,420 / `loading-orders.html` 1,956 行);
+   `placement_count.js`(723)与 `loading_placement_count.js`(747)已各自演化、不再是简单前缀差异
 9. **引擎白名单 4 处重复**:`ocr_engine._VALID_ENGINES` 是唯一真源,但三个 `ai-recognize` 端点
    **各自硬编码了一份 5 元组** → 加新引擎要改 4 处
 10. **语音短语映射**:`voice_phrase_mapping` 表仍 0 行,实际靠 RapidFuzz 兜底;等用户多次「确认候选」后才会累积
@@ -748,7 +751,8 @@ python -m pytest tests/ -v
 - **`_safe-snapshot/`** 重要变更前的备份(db / diff / README 旧版本),不放 git
 - **`tools/`** 一次性工具脚本(extract_ocr_fixture / inspect_overlay / split_commits),不进生产代码
 - **`sql/new.sql`** 商品分类的 MySQL 源,`**new_sqlite.sql**` 是 SQLite 导入脚本
-- **`tests/`** 138 个测试文件,涵盖 e2e / 单元 / OCR pipeline / 状态机 / 权限 / 移动端 / 库存全套
+- **`tests/`** 142 个测试文件,涵盖 e2e / 单元 / OCR pipeline / 状态机 / 权限 / 移动端 / 库存全套;
+  图片 fixture 一律固化在 `tests/fixtures/<用途>/`(**不要放 `upload/`** —— 那里会被批量归档重写,快照断言会漂)
 
 ---
 

@@ -18,6 +18,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import models._db as _db
+from tests.tempdb_helpers import anchor_temp_db, known_async_jobs, release_temp_db
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SHIPPING_TPL = REPO_ROOT / 'templates' / 'shipping-records.html'
@@ -27,12 +28,14 @@ SHIPPING_INCLUDES = SHIPPING_TPL.parent / '_record_image_script.html'
 
 class TempDbBase(unittest.TestCase):
     def setUp(self):
+        self._known_jobs = known_async_jobs()
         self.tmp = tempfile.NamedTemporaryFile(suffix='.db', delete=False)
         self.tmp.close()
         self._orig = _db.DB_PATH
         _db.DB_PATH = self.tmp.name
         from models import init_db
         init_db()
+        self._anchor = anchor_temp_db()  # WAL 锚连接，消除瞬态 readonly
         from app import create_app
         self.client = create_app().test_client()
         # 绕开登录闸门（同 tests/test_shipping_p1_fixes.py:155）：
@@ -43,9 +46,7 @@ class TempDbBase(unittest.TestCase):
             s['operator_id'] = sid
 
     def tearDown(self):
-        _db.DB_PATH = self._orig
-        try: os.unlink(self.tmp.name)
-        except OSError: pass
+        release_temp_db(self._anchor, _db, self._orig, self.tmp.name, self._known_jobs)
 
 
 def _make_yellow_image(suffix='.png'):

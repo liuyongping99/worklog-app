@@ -90,7 +90,7 @@ if (!wFn || !rFn) {
 // 所以把函数体里所有 `getItemWarnings(`/`collectRowWarnings(` 改成走 `window.` 引用。
 function rewriteForWindow(fnSrc) {
   return fnSrc.replace(/^function\s+(\w+)\s*\(([^)]*)\)\s*\{/, 'window.$1 = function($2){')
-              .replace(/\b(getItemWarnings|collectRowWarnings|addRowWarning|removeRowWarning|addVerifiedToggle|removeVerifiedToggle|validateAllRows|updateNavIndicator|isOrderLocked|bindRowWarningClickHandler|readRowNameSpec|readRowVerifiedWarnings|readRowRecordId|openImageModal|openImageModalForRecord|closeImageModal|confirmUpload|_setTarget)\(/g, 'window.$1(');
+              .replace(/\b(getItemWarnings|collectRowWarnings|addRowWarning|removeRowWarning|addVerifiedToggle|removeVerifiedToggle|validateAllRows|updateNavIndicator|isOrderLocked|bindRowWarningClickHandler|readRowNameSpec|readRowVerifiedWarnings|readRowRecordId|openImageModal|openImageModalForRecord|closeImageModal|confirmUpload|_setTarget|extractOuterPackTag|_normalizeAiItemForYardProduct|buildOrderContext|markRecordVerified|unmarkRecordVerified)\(/g, 'window.$1(');
 }
 const wFnAssign = rewriteForWindow(wFn);
 const cFnAssign = rewriteForWindow(extractFunc(tpl, 'collectRowWarnings'));
@@ -109,6 +109,16 @@ const navFnAssign = rewriteForWindow(extractFunc(baseTpl, 'updateNavIndicator'))
 const readPnSpFnAssign = rewriteForWindow(extractFunc(tpl, 'readRowNameSpec'));
 const readVwFnAssign = rewriteForWindow(extractFunc(tpl, 'readRowVerifiedWarnings'));
 const readRidFnAssign = rewriteForWindow(extractFunc(tpl, 'readRowRecordId'));
+// getItemWarnings 内部会调 extractOuterPackTag(规则 5 跨条核查,2026-09-29 加 ctx 时引入),
+// 不抽进 jsdom 会 ReferenceError —— 同 readRowNameSpec 那批 helper。
+const outerPackFnAssign = rewriteForWindow(extractFunc(tpl, 'extractOuterPackTag'));
+// 2026-12-06:一次补齐依赖闭包 —— 之前是"缺一个冒一个"(extractOuterPackTag →
+// _normalizeAiItemForYardProduct → buildOrderContext / markRecordVerified / unmarkRecordVerified),
+// 模板每加一个 helper 这个 smoke test 就红一次。闭包由 tools 侧脚本算出后整批补进来。
+const normYardFnAssign = rewriteForWindow(extractFunc(tpl, '_normalizeAiItemForYardProduct'));
+const buildCtxFnAssign = rewriteForWindow(extractFunc(tpl, 'buildOrderContext'));
+const markVerFnAssign = rewriteForWindow(extractFunc(tpl, 'markRecordVerified'));
+const unmarkVerFnAssign = rewriteForWindow(extractFunc(tpl, 'unmarkRecordVerified'));
 
 (function (window) {
   var escHtml = function(s) {
@@ -119,6 +129,11 @@ const readRidFnAssign = rewriteForWindow(extractFunc(tpl, 'readRowRecordId'));
   eval(readPnSpFnAssign);
   eval(readVwFnAssign);
   eval(readRidFnAssign);
+  eval(outerPackFnAssign);
+  eval(normYardFnAssign);
+  eval(buildCtxFnAssign);
+  eval(markVerFnAssign);
+  eval(unmarkVerFnAssign);
   eval(wFnAssign);
   eval(cFnAssign);
   eval(rFnAssign);
@@ -173,6 +188,11 @@ new Function('window', setTargetRewritten)(window);
   globalThis.confirmUpload = window.confirmUpload;
   globalThis._setTarget = window._setTarget;
   globalThis.escHtml = window.escHtml;
+  globalThis.extractOuterPackTag = window.extractOuterPackTag;
+  globalThis._normalizeAiItemForYardProduct = window._normalizeAiItemForYardProduct;
+  globalThis.buildOrderContext = window.buildOrderContext;
+  globalThis.markRecordVerified = window.markRecordVerified;
+  globalThis.unmarkRecordVerified = window.unmarkRecordVerified;
 })(window);
 
 // 1. 先直接验证 getItemWarnings

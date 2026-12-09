@@ -1,7 +1,9 @@
 """行级图片上传后自动匹配打分 集成测试（monkeypatch OCR）。"""
+import gc
 import os
 import sys
 import io
+import time
 import unittest
 import tempfile
 from unittest import mock
@@ -15,12 +17,18 @@ import models._db as _db
 
 class RecordUploadMatchTests(unittest.TestCase):
     def setUp(self):
+        from tests.tempdb_helpers import known_async_jobs
+        self._known_jobs = known_async_jobs()
         self.tmp = tempfile.NamedTemporaryFile(suffix='.db', delete=False)
         self.tmp.close()
         self._orig = _db.DB_PATH
         _db.DB_PATH = self.tmp.name
         from models import init_db, ShippingOrder, ShippingRecord
         init_db()
+        # WAL 锚连接：临时库所有连接关闭会触发 checkpoint 删除 -wal/-shm，
+        # 后台 OCR 线程与主请求并发切 journal_mode 时出现瞬态 readonly（500）。
+        from tests.tempdb_helpers import anchor_temp_db
+        self.anchor = anchor_temp_db()
         self.oid = ShippingOrder.create('2026-07-23', 'T')
         self.rid = ShippingRecord.create(
             '2026-07-23', 'T', '硬加面', '黑色', '10', 'y', '', self.oid,
@@ -30,8 +38,8 @@ class RecordUploadMatchTests(unittest.TestCase):
         self.client = self.app.test_client()
 
     def tearDown(self):
-        _db.DB_PATH = self._orig
-        os.unlink(self.tmp.name)
+        from tests.tempdb_helpers import release_temp_db
+        release_temp_db(self.anchor, _db, self._orig, self.tmp.name, self._known_jobs)
 
     @mock.patch('blueprints.shipping.get_ocr_engine')
     def test_upload_returns_green_for_matching_label(self, mock_factory):

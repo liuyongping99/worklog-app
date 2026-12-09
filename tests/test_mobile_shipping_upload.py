@@ -9,10 +9,12 @@ import pytest
 from PIL import Image
 
 from app import create_app
+from tests.tempdb_helpers import anchor_temp_db, drain_new_jobs, known_async_jobs, release_temp_db
 
 
 @pytest.fixture
 def client():
+    known_jobs = known_async_jobs()  # (id, started) 对，避免跨库 id 重号误判
     fd, path = tempfile.mkstemp(suffix=".db")
     os.close(fd)
     import models._db as db_mod
@@ -20,6 +22,11 @@ def client():
     db_mod.DB_PATH = path
     from models._init import init_db
     init_db()
+    # WAL 锚连接：临时库 init 后若所有连接都关闭，SQLite 会 checkpoint 并删除
+    # -wal/-shm；此时后台 OCR 线程与新请求连接各自切 journal_mode，会撞上瞬态
+    # readonly database（实测 probe_write FAIL 而后一条连接 OK）。保持一条连接
+    # 到 teardown，让 WAL 文件常驻，消除竞态。
+    anchor = anchor_temp_db()
     app = create_app()
     app.config["TESTING"] = True
     with app.test_client() as c:
@@ -30,8 +37,9 @@ def client():
             order_pk=oid,
         )
         yield c, oid, rid
-    db_mod.DB_PATH = original
-    os.unlink(path)
+    # 行级图后台线程必须收尾：它持有 DB_PATH 引用，活过 teardown 会在路径
+    # 还原后写错库，并在 Windows 上锁住临时 db 导致 unlink 失败。
+    release_temp_db(anchor, db_mod, original, path, known_jobs)
 
 
 def _make_png(width=64, height=64, color=(255, 255, 255)):

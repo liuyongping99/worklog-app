@@ -1332,155 +1332,50 @@ window.PLACEMENT_API = {{ api_prefix | tojson }};
 {# 2026-09-05: 摆放图计数 JS — 对齐出货 shipping-records.html:2158 #}
 <script src="/static/js/placement_count.js"></script>
 
+{# 2026-12-05: 商品行明细工具改走共享模块 static/js/product_row_utils.js
+   (装柜页 2026-09 已接入;出货/入库本次跟上 —— 15 个函数三页一份实现)。
+   ⚠️ 图标函数(mismatchIcon / invalidQtyIcon / applyInboundMismatch)仍各页本地保留:
+   出货=❌/💡 + ❌,入库=❌/💡 + ⚠️,装柜=⚠️/ℹ️ + ⚠️。
+   那是各页既有的可见口径,不属重构范围,不在本次统一。 #}
+<script src="{{ url_for('static', filename='js/product_row_utils.js') }}"></script>
+
 <script>
 var INBOUND_UNIT_LIST = {{ unit_list | default([]) | tojson }};
 
 var PIECE_CONVERSIONS = {{ piece_conversions | tojson }};
 
-function findInboundUnit(productName, spec) {
-    if (spec) {
-        for (var i = 0; i < INBOUND_UNIT_LIST.length; i++) {
-            var u = INBOUND_UNIT_LIST[i];
-            if (u.product_name === productName && u.spec_keyword && spec.indexOf(u.spec_keyword) !== -1) {
-                return u;
-            }
-        }
-    }
-    for (var i = 0; i < INBOUND_UNIT_LIST.length; i++) {
-        var u = INBOUND_UNIT_LIST[i];
-        if (u.product_name === productName && !u.spec_keyword) {
-            return u;
-        }
-    }
-    return null;
-}
 
 // ── 件数换算（件 → 张/只/令）──
+// 2026-12-05: 改走共享模块(实现逐字搬过去,行为不变)
 function findPieceConversion(productName, spec) {
-    if (spec) {
-        for (var i = 0; i < PIECE_CONVERSIONS.length; i++) {
-            var pc = PIECE_CONVERSIONS[i];
-            if (pc.product_name === productName && pc.spec_keyword && spec.indexOf(pc.spec_keyword) !== -1) {
-                return pc;
-            }
-        }
-    }
-    for (var i = 0; i < PIECE_CONVERSIONS.length; i++) {
-        var pc = PIECE_CONVERSIONS[i];
-        if (pc.product_name === productName && !pc.spec_keyword) {
-            return pc;
-        }
-    }
-    return null;
+    return ProductRowUtils.findPieceConversion(productName, spec);
 }
 
 function extractPiecesFromRemark(remark) {
-    if (!remark) return null;
-    var m = remark.match(/(\d+)件/);
-    return m ? parseInt(m[1]) : null;
+    return ProductRowUtils.extractPiecesFromRemark(remark);
 }
 
 function getPieceHint(productName, spec) {
-    var pc = findPieceConversion(productName, spec);
-    if (pc) {
-        return pc.units_per_piece + pc.target_unit + '/件';
-    }
-    return '';
+    return ProductRowUtils.getPieceHint(productName, spec);
 }
 
 function calcPieceQuantity(remark, productName, spec) {
-    var pieces = extractPiecesFromRemark(remark);
-    if (pieces === null) return null;
-    var pc = findPieceConversion(productName, spec);
-    if (!pc) return null;
-    return pieces * pc.units_per_piece;
+    return ProductRowUtils.calcPieceQuantity(remark, productName, spec);
 }
 
 function checkPieceMismatch(remark, qty, productName, spec) {
-    var pieces = extractPiecesFromRemark(remark);
-    if (pieces === null) return '';
-    var pc = findPieceConversion(productName, spec);
-    if (!pc) return '';
-    var expected = pieces * pc.units_per_piece;
-    var actual = parseFloat(qty);
-    if (isNaN(actual)) return '';
-    if (Math.abs(expected - actual) <= 0.01) return '';
-    return pieces === 1 ? 'info' : 'warn';
+    return ProductRowUtils.checkPieceMismatch(remark, qty, productName, spec);
 }
 
+// 2026-12-05: 改走共享模块(与出货页同一实现)
 function getInboundUnitHint(productName, spec, quantity, unit, remark) {
-    var qty = parseFloat(quantity);
-    if (isNaN(qty)) return '';
-    // 单位已经是支：直接以数量作为支数提示（无需 YPP 配置）
-    if (unit === '支') {
-        if (qty === Math.floor(qty)) return Math.floor(qty) + '支';
-        return qty + '支';
-    }
-    // 单位是码（或其他）：需要 unit config 才能换算
-    var u = findInboundUnit(productName, spec);
-    if (u && u.is_usingyardforcounting && u.yards_per_piece > 0) {
-        var ypp = u.yards_per_piece;
-        var pieces = Math.floor(qty / ypp);
-        var remainder = qty - (pieces * ypp);
-        if (remainder < 0.01) return pieces + '支';
-        return pieces + '支+' + Math.round(remainder * 100) / 100 + '码';
-    }
-    // 兜底：从备注中提取支数（如 kg 计重的无纺布备注 "3支"）
-    if (remark) {
-        var rm = remark.match(/(\d+)支/);
-        if (rm) return rm[1] + '支';
-    }
-    return '';
+    return ProductRowUtils.getUnitHint(INBOUND_UNIT_LIST, productName, spec,
+                                        quantity, unit, remark);
 }
 
 function checkInboundMismatch(remark, quantity, productName, spec) {
-    var u = findInboundUnit(productName, spec);
-    if (!u || !u.is_usingyardforcounting || u.yards_per_piece <= 0) return '';
-    if (!remark) return '';
-    var m = remark.match(/(\d+)支/);
-    if (!m) {
-        var yardVals = remark.match(/(\d+(?:\.\d+)?)\s*[yY码]/g);
-        if (yardVals) {
-            var sumYards = 0;
-            for (var j = 0; j < yardVals.length; j++) {
-                sumYards += parseFloat(yardVals[j].match(/[\d.]+/)[0]);
-            }
-            var actualYards = parseFloat(quantity);
-            if (!isNaN(actualYards) && Math.abs(sumYards - actualYards) > 0.01) return 'warn';
-        }
-        return '';
-    }
-    var pieces = parseInt(m[1]);
-    var ypp = u.yards_per_piece;
-
-    // * 形式 → 乘法语义（每支多少码），期望 = pieces × 每支码数（不再 + 那个码数）
-    // 例如 "3支*48.5y" → 期望 = 3 × 48.5 = 145.5
-    var perPieceYards = null;
-    var perPieceMatch = remark.match(/(\d+(?:\.\d+)?)\s*[yY码]\s*\*\s*(\d+)支/);
-    if (!perPieceMatch) {
-        perPieceMatch = remark.match(/(\d+)支\s*\*\s*(\d+(?:\.\d+)?)\s*[yY码]/);
-        if (perPieceMatch) perPieceYards = parseFloat(perPieceMatch[2]);
-    } else {
-        perPieceYards = parseFloat(perPieceMatch[1]);
-    }
-
-    // 散码：先把 * 形式整段抠掉，剩下 [+Yy / 裸 Yy] 才算散码
-    var remarkWithoutMul = remark
-        .replace(/(\d+(?:\.\d+)?)\s*[yY码]\s*\*\s*(\d+)支/g, '')
-        .replace(/(\d+)支\s*\*\s*(\d+(?:\.\d+)?)\s*[yY码]/g, '');
-    var loose = 0;
-    var yardRe = /(\d+(?:\.\d+)?)\s*[yY码]/g;
-    var ym;
-    while ((ym = yardRe.exec(remarkWithoutMul)) !== null) {
-        loose += parseFloat(ym[1]);
-    }
-
-    var yardsPerPiece = perPieceYards != null ? perPieceYards : ypp;
-    var expected = pieces * yardsPerPiece + loose;
-    var actual = parseFloat(quantity);
-    if (isNaN(actual)) return '';
-    if (Math.abs(expected - actual) <= 0.01) return '';
-    return pieces === 1 ? 'info' : 'warn';
+    return ProductRowUtils.checkMismatch(INBOUND_UNIT_LIST, remark, quantity,
+                                        productName, spec);
 }
 
 function mismatchIcon(level) {
@@ -1501,29 +1396,9 @@ function applyInboundMismatch(tr, level) {
 }
 
 // 备注件数自动填充数量
+// 2026-12-05: 改走共享模块(共享版额外兼容 快速添加表单 与 单元格内 input)
 function autoFillQtyFromRemark(inputEl) {
-    var row = inputEl.closest('tr');
-    var remark = inputEl.value.trim();
-    var pieces = extractPiecesFromRemark(remark);
-    if (pieces === null) return;
-    if (/[+*]/.test(remark)) return;
-    var productName = '';
-    var spec = '';
-    var productCell = row.querySelector('.product-name');
-    if (productCell) {
-        productName = productCell.textContent.replace('❌ ', '').replace('💡 ', '').trim();
-    }
-    var specCell = row.querySelector('.spec');
-    if (specCell) {
-        spec = specCell.textContent.trim();
-    }
-    var pc = findPieceConversion(productName, spec);
-    if (!pc) return;
-    var qtyInput = row.querySelector('input[name="qty"]') || row.querySelector('input[name="quantity"]') || row.querySelector('input.edit-input[type="number"]');
-    if (!qtyInput) return;
-    if (!qtyInput.dataset.userEdited) {
-        qtyInput.value = pieces * pc.units_per_piece;
-    }
+    return ProductRowUtils.autoFillQtyFromRemark(inputEl);
 }
 
 document.addEventListener('input', function(e) {
@@ -2343,60 +2218,11 @@ setTimeout(() => {
     }
 
     // ── 重新计算入库备注汇总 ──
-    function recalcInboundSummary(dateGroup) {
-        var tbody = dateGroup.querySelector('.record-table tbody');
-        var rows = tbody.querySelectorAll('tr:not(.quick-add-row):not(.summary-row)');
-        var totalPieces = 0;
-        var totalLoosePieces = 0;
-        var totalUnitPieces = 0;
-        rows.forEach(function(row) {
-            var remarkCell = row.querySelector('.remark-cell');
-            if (remarkCell) {
-                var remark = remarkCell.textContent.trim();
-                if (remark && remark !== '—') {
-                    var m = remark.match(/(\d+)支/);
-                    if (m) totalPieces += parseInt(m[1]);
-                    var looseMatches = remark.match(/\d+(?:\.\d+)?[yY码]/g);
-                    if (looseMatches) totalLoosePieces += looseMatches.length;
-                }
-            }
-            // 从辅助单位提示中提取支数（涵盖 unit=支 直接显示 + unit=y 换算后的结果）
-            var hintCell = row.querySelector('.unit-hint-cell');
-            if (hintCell) {
-                var hintText = hintCell.textContent.trim();
-                var hm = hintText.match(/(\d+(?:\.\d+)?)支/);
-                if (hm) totalUnitPieces += parseFloat(hm[1]);
-            }
-        });
-
-        // 整数显示
-        if (totalUnitPieces === Math.floor(totalUnitPieces)) {
-            totalUnitPieces = Math.floor(totalUnitPieces);
-        }
-
-        // 移除旧汇总行（包括服务端渲染的 and JS 创建的）—— 汇总行现在是 dateGroup 下的 div（不在 tbody 里）
-        var oldSummary = dateGroup.querySelector('.summary-row');
-        if (oldSummary) oldSummary.remove();
-
-        if (totalPieces === 0 && totalLoosePieces === 0 && totalUnitPieces === 0) return;
-
-        var summaryText1 = totalPieces + '支';
-        if (totalLoosePieces > 0) summaryText1 += '+' + totalLoosePieces + '支散码';
-
-        var summaryRow = document.createElement('div');
-        summaryRow.className = 'summary-row';
-        summaryRow.style.cssText = 'background:#f0fdf4;font-weight:600;border-top:2px solid #00b894;padding:0.6rem 0.75rem;display:flex;justify-content:flex-end;align-items:center;gap:1.5rem;flex-wrap:wrap;';
-        summaryRow.innerHTML =
-            '<span style="color:#00b894;font-size:0.9rem;">📊 备注支数：<span class="summary-pieces-val" style="color:#2d3436;">' + summaryText1 + '</span></span>' +
-            '<span style="color:#00b894;font-size:0.9rem;white-space:nowrap;">📊 明细支数：<span class="summary-unit-pieces-val">' + totalUnitPieces + '</span>支</span>';
-        // 插入到 record-table 之后（与出货页布局对齐）
-        var tableEl = dateGroup.querySelector('.record-table');
-        if (tableEl && tableEl.parentNode) {
-            tableEl.parentNode.insertBefore(summaryRow, tableEl.nextSibling);
-        } else {
-            dateGroup.appendChild(summaryRow);
-        }
-    }
+// ── 重新计算入库备注汇总 ──
+// 2026-12-05: 改走共享模块('row-after-table' = 汇总行在表格之后的 div)
+function recalcInboundSummary(dateGroup) {
+    return ProductRowUtils.refreshRemarkSummary(dateGroup, 'row-after-table');
+}
 
     // ── AI 图片删除按钮绑定（供 _smart_add_modal.html 的 insertAiImage 调用）──
     function bindDeleteImageButtons() {

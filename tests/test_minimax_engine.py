@@ -38,18 +38,35 @@ class MiniMaxEngineBasicTests(unittest.TestCase):
     """MiniMaxEngine 基础行为 — key 配置 + 多模态调用结构。"""
 
     def test_api_key_from_env(self):
-        """核心:MiniMaxEngine.API_KEY 必须从环境变量 MINIMAX_API_KEY 读(不硬编码)。
+        """核心:MiniMaxEngine.API_KEY 必须**实时**从环境变量 MINIMAX_API_KEY 读(不硬编码)。
 
-        用源码检查而非 reload — reload 会让 class identity 改变、破坏 factory cache,
-        进而影响后续测试。源码检查无副作用,且足以验证绑定模式。
+        2026-12-06 改造说明:原来这条是 inspect.getsource 断言源码里出现字面量
+        `os.environ.get('MINIMAX_API_KEY'`。但同日把模块级取 key 换成了
+        `_EnvApiKey` 惰性描述器(每次访问才读 env —— 治「谁先 import 谁决定 key
+        是否为空」这个导入顺序坑),源码形态一变,源码断言就跟着假红。
+
+        改成**运行时行为断言**:源码怎么写都无所谓,只要行为对 ——
+        改 env → 引擎立刻看到新值;改回去 → 立刻还原。
+        比源码断言更强(它锁的是行为,不是写法)。
         """
         import inspect
         src = inspect.getsource(MiniMaxEngine)
-        self.assertIn("os.environ.get('MINIMAX_API_KEY'", src,
-            'MiniMaxEngine.API_KEY 必须从 MINIMAX_API_KEY 环境变量读,不能硬编码')
         # 严禁出现 sk-api-UNt... 或其他真实 key 前缀(防止误提交)
         self.assertNotIn('sk-api-UNt', src,
             '禁止把真实 API key 硬编码到源码')
+        old = os.environ.get('MINIMAX_API_KEY')
+        try:
+            os.environ['MINIMAX_API_KEY'] = 'sk-test-env-1'
+            self.assertEqual(MiniMaxEngine.API_KEY, 'sk-test-env-1',
+                'API_KEY 必须实时跟随环境变量(惰性读取,不能是导入时求值一次)')
+            os.environ['MINIMAX_API_KEY'] = 'sk-test-env-2'
+            self.assertEqual(MiniMaxEngine.API_KEY, 'sk-test-env-2',
+                'API_KEY 必须实时跟随环境变量(惰性读取,不能是导入时求值一次)')
+        finally:
+            if old is None:
+                os.environ.pop('MINIMAX_API_KEY', None)
+            else:
+                os.environ['MINIMAX_API_KEY'] = old
 
     def test_base_url_and_model(self):
         """核心:base_url 与 model 必须按 docs 固定值(2026-09-17)。"""

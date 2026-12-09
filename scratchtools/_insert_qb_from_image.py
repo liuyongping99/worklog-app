@@ -101,17 +101,24 @@ else:
     USE_FK = True
     print('REHEARSAL probe FK=ON OK -> use FK=ON')
 
+# 2026-12-05: stock_quantity / aux_quantity 已退役(阶段 8 / 2026-11-21)——
+# 数量的唯一真来源是 product_stock(当前余额)+ stock_ledger(流水),
+# 建档脚本不再写这两列(留 NULL)。期初数请到「库存」模块录入。
 INSERT_SQL = ('INSERT INTO product '
               '(product_code, product_name, category_id, specification, model, '
               ' barcode, cost_price, base_unit, aux_unit, conversion_rate, '
-              ' stock_quantity, aux_quantity, preset_price, status) '
-              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)')
+              ' preset_price, status) '
+              'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
 
 
 def values(r):
-    no, code, name, spec, model, base, aux, stock, auxq = r
+    # r = (no, code, name, spec, model, base, aux, stock, auxq)
+    # stock / auxq 是目录图上抄的期初数,退役列已不入库(见上方 INSERT_SQL 注释),
+    # 但仍解包出来做字段数自检 —— 数据源结构漂移时要立刻炸,而不是静默写错列。
+    no, code, name, spec, model, base, aux, _stock, _auxq = r
+    assert no >= 1, '行号必须从 1 开始: %r' % (r,)
     return (code, name, CATEGORY_ID, spec, model, None, None,
-            base, aux, None, stock, auxq, None, 1)
+            base, aux, None, None, 1)
 
 
 mem.execute('PRAGMA foreign_keys = %d' % (1 if USE_FK else 0))
@@ -202,7 +209,7 @@ v = sqlite3.connect('file:' + DB + '?mode=ro', uri=True)
 v.row_factory = sqlite3.Row
 print('=== POST-INSERT QUICK CHECK ===')
 for r in v.execute('SELECT product_id, product_code, product_name, specification, '
-                   'model, base_unit, aux_unit, stock_quantity, aux_quantity '
+                   'model, base_unit, aux_unit '
                    'FROM product WHERE category_id=86 ORDER BY product_code'):
     print(tuple(r))
 print('integrity_check =', v.execute('PRAGMA integrity_check').fetchone()[0])

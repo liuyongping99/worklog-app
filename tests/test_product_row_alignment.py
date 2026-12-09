@@ -145,8 +145,11 @@ class TemplateAlignmentTests(unittest.TestCase):
         self._assert_uses_shared_utils('inbound-records.html', content)
         self._assert_wrappers_exist('inbound-records.html', content)
         self._assert_refresh_summary_uses_shared('inbound-records.html', content)
-        self.assertIn("'tbody-tr'", content,
-            'inbound refreshRemarkSummary 应使用 tbody-tr 模式')
+        # 2026-12-05: 入库页的汇总行是**表格之后的 div**(服务端渲染见 inbound-records.html
+        # 「汇总行从表格里拎出来当独立 div」那段注释),与出货页同款 —— 不是装柜那种
+        # tbody 内的 tr。原先这里断言 'tbody-tr' 写错了(装柜才是 tbody-tr)。
+        self.assertIn("'row-after-table'", content,
+            'inbound recalcInboundSummary 应使用 row-after-table 模式')
 
     def test_all_three_have_eco_column(self):
         """三个页面的明细表都应有 eco-col 列 (重点列)"""
@@ -256,7 +259,8 @@ class InboundTemplateHasSharedUtilsTests(unittest.TestCase):
         with open(path, encoding='utf-8') as f:
             content = f.read()
         # findInboundUnit 包装无调用点已删除; 共享工具入口由 getInboundUnitHint/checkInboundMismatch 走
-        self.assertIn("ProductRowUtils.refreshRemarkSummary(dateGroup, 'tbody-tr')", content)
+        # 2026-12-05: 入库汇总行是表格之后的 div(row-after-table),与出货同款
+        self.assertIn("ProductRowUtils.refreshRemarkSummary(dateGroup, 'row-after-table')", content)
 
 
 class LoadingTemplateHasSharedUtilsTests(unittest.TestCase):

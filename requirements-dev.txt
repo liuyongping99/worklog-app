@@ -1,0 +1,16 @@
+# -*- coding: utf-8 -*-
+# ===== 丰源工作台 · 开发 / 测试依赖 =====
+# 安装: pip install -r requirements-dev.txt
+#       （等价于 requirements.txt + 本文件两者之和）
+#
+# ⚠️ 装完还要一次性下载浏览器内核（约 150MB）：
+#     playwright install chromium
+#
+# ⚠️ Node.js 不在 pip 管辖范围：tests/ 里几个 jsdom 渲染脚本靠它，
+#    没装则相关用例会 skip 而不是失败。
+
+-r requirements.txt
+
+pytest>=8.0              # 实测 9.1.1 · 跑 tests/（142 个文件 / 约 1350 个用例）
+playwright>=1.40         # 实测 1.61.0 · 真实浏览器回归（tests/ 里 4 个文件顶层 import 它，
+                         #   缺了会直接 collection error 而不是 skip）

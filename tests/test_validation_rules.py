@@ -25,17 +25,66 @@ TEMPLATE_PATH = REPO_ROOT / 'templates' / '_smart_add_modal.html'
 
 
 # ── 工具:从模板里抽 getItemWarnings 函数 ────────────────────────────────────
-def _extract_get_item_warnings() -> str:
-    src = TEMPLATE_PATH.read_text(encoding='utf-8')
-    m = re.search(
-        r'function getItemWarnings\(item\) \{[\s\S]*?\n\}',
-        src,
-    )
+def _extract_js_function(src: str, name: str) -> str:
+    """从 JS 源码里**按花括号配平**抽出函数定义(参数列表任意)。
+
+    ⚠️ 2026-12-06 重写:原来的正则 `function getItemWarnings\\(item\\) \\{` 把
+    参数列表写死了。2026-09-29 commit 1ace8fd 给函数加了第二个参数 ctx
+    (`function getItemWarnings(item, ctx)`),正则再也匹配不上 →
+    4 个用例全部 RuntimeError「未找到 getItemWarnings 函数」。
+
+    这里改成:先按 `function <name>(...)` 定位起点,再**跳过字符串字面量与注释**
+    做花括号配平 —— 不能用简单计数,函数体里有 `{rule_id: ...}` 这类对象字面量
+    (虽然也是配平的,但字符串里出现花括号就会数错)。
+    """
+    m = re.search(r'function\s+' + re.escape(name) + r'\s*\([^)]*\)\s*\{', src)
     if not m:
-        raise RuntimeError(
-            f"未在 {TEMPLATE_PATH} 中找到 getItemWarnings 函数"
-        )
-    return m.group(0)
+        raise RuntimeError(f'未在模板里找到 JS 函数 {name}')
+    start = m.start()
+    i = m.end()          # 指向 '{' 之后
+    depth = 1
+    n = len(src)
+    while i < n and depth > 0:
+        ch = src[i]
+        if ch in ('"', "'"):
+            quote = ch
+            i += 1
+            while i < n and src[i] != quote:
+                i += 2 if src[i] == '\\' else 1
+            i += 1
+            continue
+        if ch == '/' and i + 1 < n and src[i + 1] == '/':
+            while i < n and src[i] != '\n':
+                i += 1
+            continue
+        if ch == '/' and i + 1 < n and src[i + 1] == '*':
+            i += 2
+            while i + 1 < n and not (src[i] == '*' and src[i + 1] == '/'):
+                i += 1
+            i += 2
+            continue
+        if ch == '{':
+            depth += 1
+        elif ch == '}':
+            depth -= 1
+        i += 1
+    if depth:
+        raise RuntimeError(f'JS 函数 {name} 的花括号不配平')
+    return src[start:i]
+
+
+def _extract_get_item_warnings() -> str:
+    """抽出 getItemWarnings 及其依赖的 extractOuterPackTag。
+
+    getItemWarnings 内部会调 extractOuterPackTag(规则 5 跨条核查),
+    只注入前者会在 Node 里抛 ReferenceError。
+    """
+    src = TEMPLATE_PATH.read_text(encoding='utf-8')
+    try:
+        return (_extract_js_function(src, 'extractOuterPackTag') + '\n\n'
+                + _extract_js_function(src, 'getItemWarnings'))
+    except RuntimeError as e:
+        raise RuntimeError(f'未在 {TEMPLATE_PATH} 中找到 getItemWarnings 函数: {e}') from e
 
 
 # ── Node 测试运行器 ─────────────────────────────────────────────────────────

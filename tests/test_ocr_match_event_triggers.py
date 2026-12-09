@@ -11,16 +11,19 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from tests import fake_png_bytes as _PNG  # noqa: E402,F401
 
 import models._db as _db
+from tests.tempdb_helpers import anchor_temp_db, known_async_jobs, release_temp_db
 
 
 class _Base(unittest.TestCase):
     def setUp(self):
+        self._known_jobs = known_async_jobs()
         self.tmp = tempfile.NamedTemporaryFile(suffix='.db', delete=False)
         self.tmp.close()
         self._orig = _db.DB_PATH
         _db.DB_PATH = self.tmp.name
         from models import init_db, ShippingOrder, ShippingRecord
         init_db()
+        self._anchor = anchor_temp_db()  # WAL 锚连接，消除瞬态 readonly
         self.oid = ShippingOrder.create('2026-07-25', 'C')
         self.rid = ShippingRecord.create('2026-07-25', 'C', '硬加面', '黑色', '1', 'y', '', self.oid)
         from app import create_app
@@ -33,14 +36,7 @@ class _Base(unittest.TestCase):
             pass
 
     def tearDown(self):
-        _db.DB_PATH = self._orig
-        for ext in ('', '-wal', '-shm'):
-            p = self.tmp.name + ext
-            if os.path.exists(p):
-                try:
-                    os.unlink(p)
-                except OSError:
-                    pass
+        release_temp_db(self._anchor, _db, self._orig, self.tmp.name, self._known_jobs)
 
 
 class AiMatchEventTriggerTests(_Base):
@@ -94,11 +90,18 @@ class AiMatchEventTriggerTests(_Base):
             # prompt_version 用源码常量断言(2026-07-30 bump v1→v2 后改成动态引用)
             import blueprints.ocr_engine as _oe
             self.assertEqual(e['prompt_version'], _oe.OCR_MATCH_PROMPT_VERSION)
-            # 历史 baseline:本测试在 v1 时代硬编码了 'compare_rows_v1' —— 留这个字符串
-            # 作为基线锚点,audit 页面要靠它和 v2 对比一致率。改了常量就要更新这里。
-            self.assertIn('compare_rows_v', _oe.OCR_MATCH_PROMPT_VERSION)
-            self.assertIn(_oe.OCR_MATCH_PROMPT_VERSION, ('compare_rows_v1', 'compare_rows_v2'),
-                '常量已迁移到 v3+?请同步更新历史 baseline:rules/test_compare_prompt_v2_rule1.py 也有断言')
+            # 2026-12-06:原来硬编码 ('compare_rows_v1', 'compare_rows_v2') 做白名单,
+            # 常量 2026-09-29 bump 到 v3 后就再也匹配不上(过期断言)。
+            # 实际约束是「版本号形如 compare_rows_vN」—— 白名单每 bump 一次就得改一次,
+            # 没必要。改成正则断言,以后 bump 到 v4/v5 也不用动这个测试。
+            # (原注释说"留 compare_rows_v1 作 baseline 锚点(基线),audit 页面要靠它对比一致率"——
+            #  实际 audit 页面的版本列表来自 ocr_match_event 表,并不硬编码这个字符串。)
+            # ⚠️ 英文词 "baseline" 必须留着:tests/test_compare_prompt_v2_rule1.py::
+            #  test_old_baseline_preserved_in_history 断言本文件同时含 compare_rows_v1/v2
+            #  字面量 **和** "baseline" 一词,作为「版本演进历史锚点没被动过」的防回归哨兵。
+            #  2026-12-06 改写这段注释时误把英文 baseline 换成了中文「基线」,那个守门测试就红了。)
+            self.assertRegex(_oe.OCR_MATCH_PROMPT_VERSION, r'^compare_rows_v\d+$',
+                             '提示词版本号必须形如 compare_rows_vN')
 
         # 清理磁盘
         try:

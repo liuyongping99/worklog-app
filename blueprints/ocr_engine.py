@@ -17,6 +17,36 @@ import numpy as np
 import openai  # 提到顶层,避免 except 子句引用 _openai 模块时 UnboundLocalError
 
 
+class _EnvApiKey:
+    """API Key 描述符 —— **每次访问时才读环境变量**。
+
+    ⚠️ 为什么不能在类体里写 `API_KEY = os.environ.get('XXX_API_KEY', '')`:
+      那是在**模块导入时**求值一次,之后 os.environ 再变也不生效。
+      而本项目的 .env 是 app.py 里 `load_dotenv()` 加载的 —— 只要有任何模块
+      先于 app.py 导入 blueprints.ocr_engine(典型:tests/conftest.py 在收集期
+      `from blueprints.ocr_engine import _engine_cache`),拿到的就是
+      **永久的空串**,表现为「引擎没配 key / API 连接报 Bearer 空 token」,
+      实际是导入顺序问题,极难查。
+
+      改成描述符后,`self.API_KEY` 与 `Engine.API_KEY` 都读当前 env,
+      与导入顺序彻底解耦。
+
+    mock 兼容性:`mock.patch.object(DeepSeekEngine, 'API_KEY', 'sk-test')`
+    取原值时走 `target.__dict__[name]` → 拿到的就是本描述符对象 →
+    退出时原样还原,不会把真 key 写死成类属性。
+    """
+
+    def __init__(self, env_name: str):
+        self._env_name = env_name
+
+    def __get__(self, obj, objtype=None):
+        return os.environ.get(self._env_name, '')
+
+    # 故意不实现 __set__ —— 保持"非数据描述符"语义:
+    # 实例级赋值(mock_engine.API_KEY = 'sk-fake')仍可生效(遮蔽描述符),
+    # 不会因只读而抛 AttributeError。
+
+
 class DeepSeekResponseTruncated(RuntimeError):
     """DeepSeek 响应被截断(max_tokens 用尽)或 JSON 解析失败。
 
@@ -1498,7 +1528,7 @@ class MoonshotEngine(BaseOCREngine):
     先到 https://platform.moonshot.cn/docs 查看当前可用模型清单再改这里。
     """
 
-    API_KEY = os.environ.get('MOONSHOT_API_KEY', '')
+    API_KEY = _EnvApiKey('MOONSHOT_API_KEY')
     BASE_URL = 'https://api.moonshot.cn/v1'
     MODEL = 'kimi-k2.6'  # Moonshot 当前视觉模型;下线时改这里
     MAX_TOKENS = 24000  # 【2026-09-17】从 12000 加倍到 24000:实测 reasoning 长度对同图
@@ -2559,7 +2589,7 @@ class DeepSeekEngine(BaseOCREngine):
     https://api-docs.deepseek.com 查看 error_codes 和模型清单再改 MODEL。
     """
 
-    API_KEY = os.environ.get('DEEPSEEK_API_KEY', '')
+    API_KEY = _EnvApiKey('DEEPSEEK_API_KEY')
     BASE_URL = 'https://api.deepseek.com/v1'
     MODEL = 'deepseek-v4-flash'  # 当前活跃;v4-flash 比 v4-pro 便宜约 10 倍,纯文本结构化够用
     MAX_TOKENS = 24000  # 【2026-09-17】从 12000 加倍到 24000,跟 MoonshotEngine 对齐。
@@ -3633,7 +3663,7 @@ class MiniMaxEngine(BaseOCREngine):
     配置:在 .env 写入 MINIMAX_API_KEY=sk-api-...,与 DEEPSEEK_API_KEY 一致不入 git。
     """
 
-    API_KEY = os.environ.get('MINIMAX_API_KEY', '')
+    API_KEY = _EnvApiKey('MINIMAX_API_KEY')
     BASE_URL = 'https://api.minimaxi.com/v1'
     MODEL = 'MiniMax-M3'
     MAX_TOKENS = 24000  # 与 DeepSeekEngine / MoonshotEngine 对齐(2026-09-17 加倍)

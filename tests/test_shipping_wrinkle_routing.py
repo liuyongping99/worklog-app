@@ -1,8 +1,12 @@
-"""行级图接口接 CLAHE 类别门控 集成测试。
+"""行级图接口接「退化类型门控」集成测试。
 
-Task 4:shipping.py 的两处 PaddleOCR 调用要在调 OCR 前根据 record.product_name
-决定 apply_wrinkle_enhance。record 是褶皱品类(白磅布三文治等)→ True,
-否则 → False。
+2026-12-05 更新:生产路由已从 CLAHE 开关 `apply_wrinkle_enhance=True` 改为退化类型参数
+`preprocess_kind='form_nolines'`(见 blueprints/ocr_pipeline.py:183-185)。
+`apply_wrinkle_enhance` 只在 ocr_engine._resolve_kind 里留作兼容别名,生产不再传,
+所以断言口径必须跟着改成 preprocess_kind。
+
+行级图上传时要按 record.product_name 决定退化类型:褶皱品类(白磅布三文治等)
+→ 'form_nolines',否则 → 其它(无纺布→glare / 杂胶→redstamp / None)。
 """
 import os
 import sys
@@ -51,8 +55,8 @@ class ShippingWrinkleRoutingTests(unittest.TestCase):
         return fake_png_stream()
 
     @mock.patch('blueprints.shipping.get_ocr_engine')
-    def test_row_image_upload_uses_clahe_for_wrinkle_category(self, mock_factory):
-        """行级图上传 + record 是「白磅布三文治」→ extract_text_with_conf 收到 apply_wrinkle_enhance=True。"""
+    def test_row_image_upload_uses_form_nolines_for_wrinkle_category(self, mock_factory):
+        """行级图上传 + record 是「白磅布三文治」→ extract_text_with_conf 收到 preprocess_kind='form_nolines'。"""
         self._login()
         # mock 工厂返回的引擎:extract_text_with_conf / extract_text 都要拦截(异步线程会再调一次)
         mock_engine = mock.MagicMock()
@@ -78,18 +82,18 @@ class ShippingWrinkleRoutingTests(unittest.TestCase):
         called_names = [call.args[0] for call in mock_factory.call_args_list]
         self.assertIn('paddleocr', called_names,
             f'OCR 工厂应按 paddleocr 调用,实际 {called_names}')
-        # 校验 extract_text_with_conf 收到 apply_wrinkle_enhance=True
-        kwargs_with_enhance = [
-            c.kwargs for c in mock_engine.extract_text_with_conf.call_args_list
-            if c.kwargs.get('apply_wrinkle_enhance') is True
+        # 校验 extract_text_with_conf 收到 preprocess_kind='form_nolines'
+        kinds = [
+            c.kwargs.get('preprocess_kind')
+            for c in mock_engine.extract_text_with_conf.call_args_list
         ]
-        self.assertGreaterEqual(len(kwargs_with_enhance), 1,
-            f'extract_text_with_conf 应收到 apply_wrinkle_enhance=True,实际调用:'
+        self.assertIn('form_nolines', kinds,
+            f'extract_text_with_conf 应收到 preprocess_kind=form_nolines,实际调用:'
             f' {mock_engine.extract_text_with_conf.call_args_list}')
 
     @mock.patch('blueprints.shipping.get_ocr_engine')
-    def test_row_image_upload_skips_clahe_for_other_category(self, mock_factory):
-        """行级图上传 + record 是「无纺布」→ apply_wrinkle_enhance=False(默认路径)。"""
+    def test_row_image_upload_uses_glare_for_other_category(self, mock_factory):
+        """行级图上传 + record 是「无纺布」→ preprocess_kind='glare'(反光抑制,不走分行 OCR)。"""
         self._login()
         mock_engine = mock.MagicMock()
         mock_engine.extract_text_with_conf.return_value = ('无纺布 白色 1.5m', 0.95)
@@ -109,14 +113,15 @@ class ShippingWrinkleRoutingTests(unittest.TestCase):
         deadline = time.time() + 5
         while time.time() < deadline and _ASYNC_JOBS.get(iid, {}).get('state') == 'processing':
             time.sleep(0.05)
-        # 校验 extract_text_with_conf 收到 apply_wrinkle_enhance=False(或没传,默认 False)
-        # 我们至少要保证没有任何 True 调用
-        enhance_args = [
-            c.kwargs.get('apply_wrinkle_enhance')
+        # 校验 extract_text_with_conf 收到 preprocess_kind='glare'(而不是 form_nolines)
+        kinds = [
+            c.kwargs.get('preprocess_kind')
             for c in mock_engine.extract_text_with_conf.call_args_list
         ]
-        self.assertNotIn(True, enhance_args,
-            f'extract_text_with_conf 不应收到 apply_wrinkle_enhance=True,实际 {enhance_args}')
+        self.assertNotIn('form_nolines', kinds,
+            f'无纺布不该走 form_nolines 分行路径,实际 {kinds}')
+        self.assertIn('glare', kinds,
+            f'无纺布应走 glare 反光抑制路径,实际 {kinds}')
 
 
 if __name__ == '__main__':

@@ -1,11 +1,12 @@
-"""行级图接口接 CLAHE 类别门控 集成测试(inbound)。
+"""行级图接口接「退化类型门控」集成测试(inbound)。
 
-Task 5:inbound.py 的两处 PaddleOCR 调用要在调 OCR 前根据 record.product_name
-决定 apply_wrinkle_enhance。record 是褶皱品类(白磅布三文治等)→ True,
-否则 → False。
+2026-12-05 更新:生产路由已从 CLAHE 开关 `apply_wrinkle_enhance=True` 改为退化类型参数
+`preprocess_kind='form_nolines'`。入库的行级图上传走共享的
+`ocr_pipeline.RecordImageProcessor.extract_ocr`(blueprints/ocr_pipeline.py:183-185),
+内部调的是 `extract_text_with_conf(..., preprocess_kind=...)` —— 不是 `extract_text`。
 
-测试 1 个:行级图片上传(line 1036)+ record 是「白磅布三文治」 →
-extract_text 收到 apply_wrinkle_enhance=True。
+测试 1 个:行级图片上传 + record 是「白磅布三文治」 →
+extract_text_with_conf 收到 preprocess_kind='form_nolines'。
 """
 import os
 import sys
@@ -49,15 +50,17 @@ class InboundWrinkleRoutingTests(unittest.TestCase):
         return fake_png_stream()
 
     @mock.patch('blueprints.inbound.get_ocr_engine')
-    def test_row_image_upload_uses_clahe_for_wrinkle_category(self, mock_factory):
-        """行级图上传 + record 是「白磅布三文治」→ extract_text 收到 apply_wrinkle_enhance=True。
+    def test_row_image_upload_uses_form_nolines_for_wrinkle_category(self, mock_factory):
+        """行级图上传 + record 是「白磅布三文治」→ extract_text_with_conf 收到 preprocess_kind='form_nolines'。
 
         inbound 的行级图片上传是同步跑 OCR(不像 shipping 走 _ASYNC_JOBS),
-        所以上传返回后 extract_text 已经被调用过,直接断言即可。
+        所以上传返回后 extract_text_with_conf 已经被调用过,直接断言即可。
         """
         self._login()
         mock_engine = mock.MagicMock()
         mock_engine.extract_text.return_value = '白磅布三文治 黑色 1.5m'
+        # 共享 pipeline 调的是 extract_text_with_conf(带 preprocess_kind)
+        mock_engine.extract_text_with_conf.return_value = ('白磅布三文治 黑色 1.5m', 0.95)
         # 模拟 deepseek 调用,以免走真实 LLM(测试无关路径)
         mock_engine.compare_single_record.return_value = {
             'match_status': 'green',
@@ -80,14 +83,14 @@ class InboundWrinkleRoutingTests(unittest.TestCase):
         self.assertIn('paddleocr', called_names,
             f'OCR 工厂应按 paddleocr 调用,实际 {called_names}')
 
-        # 校验 extract_text 收到 apply_wrinkle_enhance=True
-        kwargs_with_enhance = [
-            c.kwargs for c in mock_engine.extract_text.call_args_list
-            if c.kwargs.get('apply_wrinkle_enhance') is True
+        # 校验 extract_text_with_conf 收到 preprocess_kind='form_nolines'
+        kinds = [
+            c.kwargs.get('preprocess_kind')
+            for c in mock_engine.extract_text_with_conf.call_args_list
         ]
-        self.assertGreaterEqual(len(kwargs_with_enhance), 1,
-            f'extract_text 应收到 apply_wrinkle_enhance=True,实际调用:'
-            f' {mock_engine.extract_text.call_args_list}')
+        self.assertIn('form_nolines', kinds,
+            f'extract_text_with_conf 应收到 preprocess_kind=form_nolines,实际调用:'
+            f' {mock_engine.extract_text_with_conf.call_args_list}')
 
 
 if __name__ == '__main__':
