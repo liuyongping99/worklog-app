@@ -1,0 +1,39 @@
+name: L2 逻辑回归
+
+# 跑核心业务逻辑测试：在干净环境（无生产库 / 无 API key / 不装 cv2/torch/playwright）
+# 下稳定绿灯的 572 条用例，来自 tests/ci_manifest.txt。
+# 清单由 scratchtools/_screen_ci_tests.py 筛选 + 干净 venv 实跑验证，增删用例需重跑筛选。
+# 更重的全量回归见 L3（self-hosted 本机），不在本 workflow 内。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  logic:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      # 只装清单用例需要的轻依赖；不装 paddleocr/torch/cv2/playwright
+      - name: 安装最小依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install \
+            "Flask>=3.1.3,<4" "openai>=2.14.0,<3" "python-dotenv>=1.0.0,<2" \
+            "rapidfuzz>=3.0,<4" "Pillow>=10.0.0,<13" "numpy>=1.24,<3" \
+            "requests>=2.28,<3" "httpx>=0.27,<0.29" \
+            "pytest>=8.0"
+
+      # conftest 找不到 worklog.db 会 touch 空库，清单用例全部自建数据
+      - name: 跑 L2 清单（572 条，断言全绿）
+        run: python -m pytest -q --tb=short -p no:warnings @tests/ci_manifest.txt
