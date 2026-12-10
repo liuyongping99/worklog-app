@@ -146,4 +146,3 @@ class PaddleOCRMiniMaxEngine(BaseOCREngine):
             len(result.get('items') or []),
             result.get('doc_number') or '')
         return result
-
