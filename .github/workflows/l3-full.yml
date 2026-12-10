@@ -1,6 +1,6 @@
 name: L3 全量回归（self-hosted 本机）
 
-# 全量 1396 条：包含 L2 进不了 CI 的那 840 条（真实 OCR 模型 / API key /
+# 全量（以 pytest --collect-only 为准）：包含 L2 进不了 CI 的那批（真实 OCR 模型 / API key /
 # playwright / jsdom / 生产库真实数据）。这些资源只在本机，所以必须 self-hosted。
 #
 # 安全约束：绝不接 pull_request。公开仓库的 self-hosted runner 一旦接 PR，
@@ -8,6 +8,10 @@ name: L3 全量回归（self-hosted 本机）
 #
 # 不 checkout：全量依赖本机才有的 worklog.db / .env / PaddleOCR 模型缓存 /
 # node_modules(jsdom) / playwright 浏览器，checkout 出来的干净副本跑不了。
+#
+# shell 用 powershell(5.1) 而非 pwsh：本机未装 PowerShell 7，pwsh 不存在会让
+# 第一步直接 FileNotFoundException。代价是 PS 5.1 按 ANSI 解码无 BOM 脚本，
+# 所以下方 run: 脚本必须保持纯 ASCII，禁写中文。
 on:
   push:
     branches: [main]
@@ -22,22 +26,27 @@ jobs:
     timeout-minutes: 40
     steps:
       - name: 同步本机代码到被测版本
-        shell: pwsh
+        shell: powershell
         working-directory: 'D:\WORKLOG-APP'
         run: |
           git fetch origin main
           git pull --ff-only origin main
           if ($LASTEXITCODE -ne 0) {
-            Write-Output "::error::L3 无法同步：本机工作区有未提交改动或与 origin/main 分叉，请先清理再跑"
+            Write-Output "::error::L3 cannot sync - local worktree has uncommitted changes or diverges from origin/main"
             exit 1
           }
           Write-Output "HEAD=$(git rev-parse HEAD)"
           Write-Output "origin/main=$(git rev-parse origin/main)"
 
-      - name: 跑全量测试（1396 条，断言全绿）
-        shell: pwsh
+      - name: 跑全量测试（断言全绿）
+        shell: powershell
         working-directory: 'D:\WORKLOG-APP'
         run: |
+          # NOTE 1: PS 5.1 writes "*>" redirection as UTF-16LE with BOM, and Get-Content
+          #   auto-detects BOM by default. Do NOT add -Encoding utf8 to Get-Content:
+          #   it would decode UTF-16 as UTF-8 and break the FAILED/ERROR regex.
+          # NOTE 2: keep this whole script ASCII-only. PS 5.1 reads a BOM-less script
+          #   file as ANSI, so any non-ASCII text here would come out garbled.
           $env:PYTHONIOENCODING = "utf-8"
           $py = "C:\Users\Administrator\AppData\Local\Programs\Python\Python312\python.exe"
           $res = Join-Path $env:RUNNER_TEMP "l3-result.txt"
@@ -48,15 +57,16 @@ jobs:
           Get-Content $res -Tail 150
           Write-Output "===END L3 RESULT==="
 
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## L3 全量回归"
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "HEAD: $(git rev-parse HEAD)"
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Value "## L3 Full Regression"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Value "HEAD: $(git rev-parse HEAD)"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Value '```'
           Get-Content $res -Tail 60 | ForEach-Object {
-            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $_
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Value $_
           }
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Value '```'
 
-          # 失败行写成 annotation：公开 API 可读，不用翻分段加载的 job 日志
+          # Failed lines become annotations: readable via public API, no need to
+          # dig into the lazily-loaded job log.
           if ($rc -ne 0) {
             Get-Content $res | Where-Object { $_ -match '^(FAILED|ERROR|E   )' } |
               Select-Object -First 30 | ForEach-Object {
