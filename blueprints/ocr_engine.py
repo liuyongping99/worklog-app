@@ -69,7 +69,7 @@ from blueprints.ocr.preprocess import (  # noqa: E402
 
 # ── 产品知识层已迁至 blueprints/ocr/product_knowledge.py（2026-12-10 拆分第 4 步）──
 from blueprints.ocr.product_knowledge import (  # noqa: E402
-    _PRODUCT_DICT_PATH, _PRODUCT_NAME_FREQ, _complete_product_value, _product_names_cache, _load_product_names, _yard_product_names_cache, _load_yard_product_names, _UNIT_MAP, _UNIT_KEYS, _QTY_UNIT_RE, _SPEC_INDICATOR_RE, _CN_KEYWORD_RE, _CN_KEYWORD_BASE_RE, _SPOKEN_STOPWORDS, _MAX_PRODUCT_CANDIDATES, _extract_spoken_keywords, _select_relevant_products, _fuzzy_align_to_products, _compose_user_supplements,
+    _PRODUCT_DICT_PATH, _PRODUCT_NAME_FREQ, _complete_product_value, _product_names_cache, _load_product_names, _yard_product_names_cache, _load_yard_product_names, _UNIT_MAP, _UNIT_KEYS, _QTY_UNIT_RE, _SPEC_INDICATOR_RE, _CN_KEYWORD_RE, _CN_KEYWORD_BASE_RE, _SPOKEN_STOPWORDS, _MAX_PRODUCT_CANDIDATES, _extract_spoken_keywords, _select_relevant_products, _product_total_count, _fuzzy_align_to_products, _compose_user_supplements,
 )
 
 # ── 文本解析层已迁至 blueprints/ocr/text_parse.py（2026-12-10 拆分第 3 步）──

@@ -250,6 +250,27 @@ def _select_relevant_products(text, max_n=_MAX_PRODUCT_CANDIDATES):
     ranked = sorted(scored.items(), key=lambda kv: (-kv[1], len(kv[0][0])))
     return [(k[0], k[1]) for k, _ in ranked[:max_n]]
 
+
+def _product_total_count():
+    """product 表总行数 —— 供候选清单标题展示「全库共多少件」。
+
+    2026-12-10：此前标题写死「全文 1145 件」，而库里已 2119 行。模型看到这个
+    过时数字会误判「候选清单只覆盖全库 1%」，削弱「清单仅作参考」的约束力。
+    改为每次实时 COUNT(*)，源头即 DB，不经任何换算。
+
+    DB 不可用返回 None —— 调用方据此省略总数，不影响主流程。
+    """
+    try:
+        from models._db import get_db as _get_db
+        conn = _get_db()
+        try:
+            row = conn.execute('SELECT COUNT(*) FROM product').fetchone()
+        finally:
+            conn.close()
+        return int(row[0]) if row else None
+    except Exception:
+        return None
+
 def _fuzzy_align_to_products(items, candidates, name_threshold=95, spec_threshold=85):
     """LLM 输出后,用 RapidFuzz 把每行的 product_name/specification
     对照候选产品清单做近似匹配,贴近的强制替换为标准名/规格。

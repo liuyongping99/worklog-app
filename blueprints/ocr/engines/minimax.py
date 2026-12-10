@@ -1,8 +1,11 @@
 """MiniMax 云端多模态引擎（2026-12-10 拆分第 5 步，原 2522–2806 原样迁入）。
 
-`STRUCT_PROMPT` **直接复用** `DeepSeekEngine.STRUCT_PROMPT`（同一个对象，不是复制）。
-理由：两条路径的结构化目标一致，复制一份必然漂移；测试
+图片路径 `recognize()` 的 `STRUCT_PROMPT` **直接复用** `DeepSeekEngine.STRUCT_PROMPT`
+（同一个对象，不是复制）。理由：两条路径的结构化目标一致，复制一份必然漂移；测试
 `tests/test_ocr_prompt_shared_rules.py` 断言二者 `is` 同一对象。
+
+文本路径 `recognize_text()` 改用 `build_ocr_text_prompt()`（2026-12-10）：
+OCR 文字喂给 MiniMax 与 DeepSeek 现在共用同一份并集提示词，降级不改口径。
 """
 import re
 import json
@@ -13,10 +16,9 @@ from blueprints.ocr.engines.base import (
     BaseOCREngine,
     _EnvApiKey,
     _api_error_detail,
-    _build_yard_rule,
     logger,
 )
-from blueprints.ocr.engines.deepseek import DeepSeekEngine
+from blueprints.ocr.engines.deepseek import DeepSeekEngine, build_ocr_text_prompt
 from blueprints.ocr.product_knowledge import _load_yard_product_names
 from blueprints.ocr.text_parse import _filter_summary_items
 
@@ -180,10 +182,13 @@ class MiniMaxEngine(BaseOCREngine):
     # 场景:用户选「🤖 PaddleOCR + MiniMax（推荐）」时,前端走
     # /api/v1/<page>-orders/ai-recognize → get_ocr_engine('paddleocr_minimax')
     # → PaddleOCRMiniMaxEngine.recognize(image_bytes) → 本方法把已抽好的 OCR 文字
-    # 喂给 MiniMax 做结构化。与 DeepSeekEngine.recognize_text 完全同构(都走
-    # STRUCT_PROMPT + 码基规则 + _filter_summary_items),失败时上层会降级到
-    # DeepSeekEngine.recognize_text,所以本方法只关心成功路径 + 准确的失败
-    # 错误消息,不引入二级 fallback(避免 fallback chain 不可控)。
+    # 喂给 MiniMax 做结构化。失败时上层会降级到 DeepSeekEngine.recognize_text
+    # (ocr_mode=True),所以本方法只关心成功路径 + 准确的失败错误消息,不引入二级
+    # fallback(避免 fallback chain 不可控)。
+    #
+    # 提示词(2026-12-10):改走 build_ocr_text_prompt()，与 DeepSeek 的 OCR 文本路径
+    # 是**同一个字符串**——此前用图片版 STRUCT_PROMPT，比 DeepSeek 那条少候选清单/
+    # 用户补充，一降级口径就变。
     def recognize_text(self, text):
         if not self.API_KEY or self.API_KEY.startswith('sk-your-'):
             return {
@@ -202,10 +207,7 @@ class MiniMaxEngine(BaseOCREngine):
             truncated = True
 
         try:
-            # 注入码基产品清单(与 DeepSeekEngine.recognize_text 同款)
-            yard_names = _load_yard_product_names()
-            yard_rule = _build_yard_rule(yard_names)
-            prompt = self.STRUCT_PROMPT + yard_rule + 'OCR 识别的文字如下：\n' + text
+            prompt = build_ocr_text_prompt(text)
             client = openai.OpenAI(api_key=self.API_KEY, base_url=self.BASE_URL)
             response = client.chat.completions.create(
                 model=self.MODEL,

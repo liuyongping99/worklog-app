@@ -15,6 +15,7 @@ import openai
 from blueprints.ocr.engines.base import (
     BaseOCREngine,
     DeepSeekResponseTruncated,
+    PROMPT_HR,
     PROMPT_RULE_SKIP_SUMMARY_ROWS,
     PROMPT_RULE_UNIT_ALIAS,
     _EnvApiKey,
@@ -33,6 +34,7 @@ from blueprints.ocr_log import (
 from blueprints.ocr.product_knowledge import (
     _compose_user_supplements,
     _load_yard_product_names,
+    _product_total_count,
     _select_relevant_products,
 )
 from blueprints.ocr.text_parse import (
@@ -902,10 +904,43 @@ class DeepSeekEngine(BaseOCREngine):
         '- 候选清单为空(纯数字/英文文本/召回 0 项)时,完全按文本自由生成,**不要为贴近清单而臆造**。\n\n'
     )
 
-    def recognize_text(self, text):
-        """直接接收用户输入的自由文本,DeepSeek 解析为结构化明细行。
+    # ── OCR 文字 → 结构化：MiniMax 与 DeepSeek 共用的唯一提示词（2026-12-10）──
+    # 背景：复合引擎（PaddleOCR+MiniMax）的主路径与降级路径喂的是**同一份 OCR 文字**，
+    # 但此前 MiniMax 用 STRUCT_PROMPT（图片版，5757 字符）、DeepSeek 用
+    # TEXT_STRUCT_PROMPT（自由文本版，3041 字符），两套规则几乎不相交 —— 一旦降级，
+    # 品名/规格的拆分口径就变了。这里取并集：
+    #   主干 = STRUCT_PROMPT（它才是按表格行对齐的规则，匹配 "OCR第N行：…" 输入）
+    #   + 【严禁编造】（去掉"按换行/斜杠/分号/空格分隔逐个提取"——那条与表格列对齐冲突）
+    #   + 【数据一致性参考约束】（候选清单只作参考、禁止套用范式）
+    # **故意不并入**自由文本版的三段，因为它们教模型"按空格拆品名"：
+    #   【常见输入形态】/【数量 + 单位 + 备注的解析规则】/【品名/规格拆分规则】
+    # 那三段仍留在 TEXT_STRUCT_PROMPT 里，服务入库页「粘贴文本」入口。
+    OCR_TEXT_PROMPT = (
+        STRUCT_PROMPT
+        + PROMPT_HR + '【关键规则 — 严禁编造】\n' + PROMPT_HR
+        + '- 文本里没有的商品不要瞎填,客户名和单据号不确定就空字符串\n'
+        + '- 数量必须是文本里出现过的数字,不要根据常识猜\n'
+        + '- 只返回 JSON,不要任何额外解释或 markdown 围栏\n\n'
+        + PROMPT_HR + '【数据一致性参考约束(2026-09-22 旧版 / 2026-10-16 放宽)】\n' + PROMPT_HR
+        + '- 「候选产品清单」**仅作参考** — 见到贴近项时优先用其品名/规格,但**严禁**为了让某行"贴近候选"而重写、'
+        + '改字或拆分原文。文本里出现什么就提取什么,绝不擅自套用清单里的同义写法。\n'
+        + '- 反例:文本「无纺布1.6米 BD白200g」 → 即便清单里有「无纺布 A白 / A1.5米 200g」,'
+        + '也必须返回原文的「无纺布1.6米 / BD白200g」,**不允许**改字/拼凑/范式套用。\n'
+        + '- 仍然禁止:凭空发明商品表不存在的品名前缀(如杜撰「7P」「普通环保」等业务类别前缀)、'
+        + '凭空发明规格(如「0.99米」「ABC-123」等)。口语/同义前缀(如「白杂胶」「环保在胶」)在文本里**就是输入**,'
+        + '原样保留即可,**不要映射**到候选里的标准写法。\n'
+        + '- 候选清单为空(纯数字/英文文本/召回 0 项)时,完全按文本自由生成,**不要为贴近清单而臆造**。\n\n'
+    )
 
-        输入: 自由文本字符串(可能含多行/多种分隔符)
+    def recognize_text(self, text, ocr_mode=False):
+        """文本 → 结构化明细行。两种输入性质共用本方法，靠 ocr_mode 分流提示词。
+
+        ocr_mode=False（默认）: 用户粘贴/手敲的自由文本，用 TEXT_STRUCT_PROMPT。
+        ocr_mode=True: PaddleOCR 排版文字（"OCR第N行：…"），用 OCR_TEXT_PROMPT ——
+            与 MiniMaxEngine.recognize_text 是**同一份**提示词，保证复合引擎
+            降级到 DeepSeek 时拆分口径不变（2026-12-10）。
+
+        输入: 文本字符串(可能含多行/多种分隔符)
         返回: 与 recognize() 一致的 dict 结构
             success=True:  {success, items, doc_number, customer_name, ocr_text: <原始文本>}
             success=False: {success=False, error, hint}
@@ -932,28 +967,18 @@ class DeepSeekEngine(BaseOCREngine):
             # 让 LLM 就近匹配标准名/规格,避免自由发挥出"0.6白软加面"等近似错别字。
             # 候选清单为空时(纯数字/英文文本),L 退化为原「无候选」模式自由生成。
             candidates = _select_relevant_products(text)
-            candidate_rule = ''
-            if candidates:
-                lines = ['  - ' + (pn or '(无)') + ' | ' + (sp or '(无)')
-                         for pn, sp in candidates]
-                candidate_rule = (
-                    '\n════════════════════════════════════════\n'
-                    f'【候选产品清单 — 共 {len(candidates)} 项 / 全文 1145 件】\n'
-                    '════════════════════════════════════════\n'
-                    '以下是从商品表按文本关键词预筛的标准品名/规格,**优先从这里挑选**,'
-                    ' 避免拼写/标点/前后空格等近似错别字。如果某行商品不在清单里才允许自由生成。\n'
-                    '格式:「品名 | 规格」\n'
-                    + '\n'.join(lines) + '\n\n'
-                )
-
-            # 注入码基产品清单(与图片路径完全一致,避免 quantity/unit 颠倒)
-            yard_names = _load_yard_product_names()
-            yard_rule = _build_yard_rule(yard_names)
-            # ── 2026-09-22 用户累积的「口语→结构化」补充提示词(全局注入)───
-            # 见 _compose_user_supplements() 的设计:用户加一条 → 后续别再犯。
-            user_supplements = _compose_user_supplements()
-            supplements = ''  # 占位 — 未来扩展点(动态生成的提示词),现阶段为空
-            prompt = self.TEXT_STRUCT_PROMPT + candidate_rule + yard_rule + supplements + user_supplements + '用户输入的文本如下：\n' + text
+            if ocr_mode:
+                # OCR 文字路径：与 MiniMax 共用同一份提示词（逐字节可比）
+                prompt = build_ocr_text_prompt(text, candidates)
+            else:
+                # 注入码基产品清单(与图片路径完全一致,避免 quantity/unit 颠倒)
+                yard_rule = _build_yard_rule(_load_yard_product_names())
+                # ── 2026-09-22 用户累积的「口语→结构化」补充提示词(全局注入)───
+                # 见 _compose_user_supplements() 的设计:用户加一条 → 后续别再犯。
+                user_supplements = _compose_user_supplements()
+                prompt = (self.TEXT_STRUCT_PROMPT + _build_candidate_rule(candidates)
+                          + yard_rule + user_supplements
+                          + '用户输入的文本如下：\n' + text)
             client = openai.OpenAI(api_key=self.API_KEY, base_url=self.BASE_URL)
             response = client.chat.completions.create(
                 model=self.MODEL,
@@ -1054,3 +1079,52 @@ class DeepSeekEngine(BaseOCREngine):
                 'error': f'DeepSeek 解析失败:{type(e).__name__}',
                 'hint': '请重试'
             }
+
+
+# ═══════════════════════════════════════════════════════════════════
+# OCR 文字 → 提示词：MiniMax / DeepSeek 共用的唯一入口（2026-12-10）
+# ═══════════════════════════════════════════════════════════════════
+
+def _build_candidate_rule(candidates):
+    """候选产品清单段落（原内联在 recognize_text，2026-12-10 抽出供两引擎共用）。
+
+    「全文 N 件」2026-12-10 起实时查 `COUNT(*)`（此前写死 1145，而库里已 2119 行，
+    模型会误判清单只覆盖全库 1%）。DB 不可用时省略总数，只写「共 M 项」。
+    candidates 为空返回空串（此时也不查 DB）。
+    """
+    if not candidates:
+        return ''
+    lines = ['  - ' + (pn or '(无)') + ' | ' + (sp or '(无)')
+             for pn, sp in candidates]
+    total = _product_total_count()
+    head = f'【候选产品清单 — 共 {len(candidates)} 项'
+    head += f' / 全文 {total} 件】\n' if total is not None else '】\n'
+    return (
+        '\n════════════════════════════════════════\n'
+        + head
+        + '════════════════════════════════════════\n'
+        '以下是从商品表按文本关键词预筛的标准品名/规格,**优先从这里挑选**,'
+        ' 避免拼写/标点/前后空格等近似错别字。如果某行商品不在清单里才允许自由生成。\n'
+        '格式:「品名 | 规格」\n'
+        + '\n'.join(lines) + '\n\n'
+    )
+
+
+def build_ocr_text_prompt(text, candidates=None):
+    """拼出「OCR 文字 → 结构化」的完整提示词。
+
+    `MiniMaxEngine.recognize_text` 与 `DeepSeekEngine.recognize_text(ocr_mode=True)`
+    必须都调本函数 —— 同一份 text 产出**逐字节相同**的 prompt（md5 可验），
+    这是「降级到 DeepSeek 不改变拆分口径」的前提。
+    契约由 tests/test_ocr_text_prompt_parity.py 锁定。
+
+    动态注入顺序与原 DeepSeek 文本路径一致：
+        固定提示词 + 候选清单 + 码基规则 + 用户累积补充 + 输入文本
+    """
+    if candidates is None:
+        candidates = _select_relevant_products(text)
+    return (DeepSeekEngine.OCR_TEXT_PROMPT
+            + _build_candidate_rule(candidates)
+            + _build_yard_rule(_load_yard_product_names())
+            + _compose_user_supplements()
+            + 'OCR 识别的文字如下：\n' + text)

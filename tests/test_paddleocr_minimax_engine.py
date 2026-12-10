@@ -136,10 +136,43 @@ class PaddleOCRMiniMaxMainPathTests(unittest.TestCase):
             self.assertIn(ocr_text, content,
                 '纯文本 prompt 应包含 OCR 抽取的文字')
 
-    def test_empty_ocr_returns_empty_items(self):
-        """PaddleOCR 抽不到文字时,直接返回 success=True + 空 items(不调 LLM)。"""
+    def test_empty_ocr_with_minimax_configured_uses_vision_rescue(self):
+        """2026-12-10 起:PaddleOCR 抽不到文字 → MiniMax 多模态看原图兜底,不再空手返回。
+
+        旧行为是直接返回 success=True + []（把「抽不出字」当成「图里没商品」）；
+        现在这条支路交给 MiniMax 看图，成功则带 fallback_paddle_failed 标记。
+        """
         from blueprints.ocr_engine import DeepSeekEngine, get_ocr_engine
         with mock.patch.object(DeepSeekEngine, '_ocr_image', return_value=''), \
+             mock.patch('openai.OpenAI') as MockOpenAI:
+            mock_client = MagicMock()
+            MockOpenAI.return_value = mock_client
+            mock_client.chat.completions.create.return_value = _fake_openai_response(
+                content='{"doc_number":"D1","customer_name":"客户甲","items":['
+                        '{"product_name":"杂胶","specification":"1.0黑","quantity":"50","unit":"y","remark":""}'
+                        ']}',
+                finish_reason='stop')
+
+            engine = get_ocr_engine('paddleocr_minimax')
+            result = engine.recognize(b'fake', 'test.png')
+
+            # 走的是**看图**路径：content 必须是 multimodal list，不是纯文本
+            call_kwargs = mock_client.chat.completions.create.call_args.kwargs
+            self.assertIsInstance(call_kwargs['messages'][0]['content'], list,
+                'PaddleOCR 失败时应发原图给 MiniMax，而不是纯文本 prompt')
+
+        self.assertTrue(result['success'])
+        self.assertEqual(len(result['items']), 1)
+        self.assertTrue(result['fallback_paddle_failed'])
+        self.assertEqual(result['original_engine'], 'paddleocr_minimax')
+        # 看图路径没有 OCR 原文，字段仍需存在（前端按 key 取值）
+        self.assertEqual(result['ocr_text'], '')
+
+    def test_empty_ocr_without_minimax_key_returns_empty_items(self):
+        """兜底不可用（未配 MINIMAX_API_KEY）时保留历史行为：空 items，不调 LLM。"""
+        from blueprints.ocr_engine import DeepSeekEngine, MiniMaxEngine, get_ocr_engine
+        with mock.patch.object(MiniMaxEngine, 'API_KEY', ''), \
+             mock.patch.object(DeepSeekEngine, '_ocr_image', return_value=''), \
              mock.patch('openai.OpenAI') as MockOpenAI:
             mock_client = MagicMock()
             MockOpenAI.return_value = mock_client
@@ -327,8 +360,11 @@ class PaddleOCRMiniMaxFallbackTests(unittest.TestCase):
         self.assertEqual(result['ocr_text'], ocr_text,
             '失败路径必须保留 ocr_text,供前端两栏对照展示')
 
-    def test_paddleocr_failure_skips_llm(self):
-        """PaddleOCR 抽文字失败时,直接返 success=False,不调任何 LLM。"""
+    def test_paddleocr_failure_without_minimax_key_skips_llm(self):
+        """PaddleOCR 抛异常且 MiniMax 未配 key → 直接返 success=False，不调任何 LLM。
+
+        （MiniMax 已配置时改走看图兜底，见 test_ocr_paddle_minimax_chain.py）
+        """
         from blueprints.ocr_engine import DeepSeekEngine, get_ocr_engine
         with mock.patch.object(DeepSeekEngine, '_ocr_image',
                                side_effect=RuntimeError('paddleocr boom')), \
