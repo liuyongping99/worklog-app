@@ -2922,7 +2922,7 @@ L3 runner 清掉该变量后全量 **1403 passed / 2 skipped / 1 xfailed / 95 su
 |---|---|---|---|---|
 | **L1 静态** | `.github/workflows/l1-static.yml` | GitHub 托管 | `compileall` + `git diff --check` + 文档守门 26 项 + `pip install --dry-run --no-deps` | ~30 s |
 | **L2 逻辑回归** | `.github/workflows/l2-logic.yml` | GitHub 托管 | `pytest @tests/ci_manifest.txt`（**579 条**，只装 8 个轻依赖，无 cv2/torch/playwright/jsdom） | ~60 s |
-| **L3 全量** | `.github/workflows/l3-full.yml` | **本机 self-hosted** | `pytest tests/`（**1419 条**收集；近期实跑 1403–1410 passed / 2 skipped / 1 xfailed，用生产库/模型/API key） | ~13–16 min |
+| **L3 全量** | `.github/workflows/l3-full.yml` | **本机 self-hosted** | `pytest tests/`（**1419 条**收集；2026-12-10 引擎拆分后实跑 **1417 passed / 2 skipped / 1 xfailed**，用生产库/模型/API key） | ~13–16 min |
 
 **L3 已知抖动（目前唯一条）**：`tests/regression/test_compare_prompt_order575.py` 真实调 DeepSeek，
 而 `COMPARE_PROMPT` **未传 `temperature`**（走 API 默认 1.0）→ record 1508 偶发被判 yellow
