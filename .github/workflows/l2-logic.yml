@@ -35,5 +35,14 @@ jobs:
             "pytest>=8.0"
 
       # conftest 找不到 worklog.db 会 touch 空库，清单用例全部自建数据
+      # 输出落盘 + 无条件 cat：CI 失败时从 Actions 页直接看到具体失败名，
+      # 不用去翻分段加载的 job 日志（梯度排障用）。
       - name: 跑 L2 清单（572 条，断言全绿）
-        run: python -m pytest -q --tb=short -p no:warnings @tests/ci_manifest.txt
+        run: |
+          set +e
+          python -m pytest -q --tb=short -rf -p no:warnings @tests/ci_manifest.txt 2>&1 | tee /tmp/l2-result.txt
+          rc=${PIPESTATUS[0]}
+          echo "===BEGIN L2 RESULT==="
+          tail -n 120 /tmp/l2-result.txt
+          echo "===END L2 RESULT==="
+          exit $rc
