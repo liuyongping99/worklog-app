@@ -48,4 +48,14 @@ jobs:
             tail -n 150 /tmp/l2-result.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          # 把失败行写成 annotation：GitHub 的 annotations API 公开可读，
+          # 这样即使 Job Summary 前端不渲染，也能从 API 拿到失败名。
+          if [ "$rc" -ne 0 ]; then
+            while IFS= read -r line; do
+              echo "::error::${line:0:400}"
+            done < <(grep -E '^(FAILED|ERROR|E   )' /tmp/l2-result.txt | head -n 30)
+            tail -n 5 /tmp/l2-result.txt | while IFS= read -r line; do
+              echo "::error::SUMMARY ${line:0:400}"
+            done
+          fi
           exit $rc
