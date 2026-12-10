@@ -9,6 +9,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+# 同一分支新触发取消旧跑：只保留最新代码的结论，避免连续 push 堆积多次运行。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

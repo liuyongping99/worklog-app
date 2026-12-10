@@ -21,6 +21,12 @@ on:
       - 'docs/**'
   workflow_dispatch:
 
+# 新触发取消排队/在跑的旧跑：self-hosted 只有这一台机器，排队等于 15 分钟/次叠加；
+# 且旧 commit 的全量结果对最新代码没有意义。取消是 cancelled 不是 failed，不算红灯。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 

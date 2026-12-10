@@ -2917,10 +2917,28 @@ L3 runner 清掉该变量后全量 **1403 passed / 2 skipped / 1 xfailed / 95 su
 → 再用 `git archive` 纯净副本 + 最小依赖 venv **实跑兜底**（静态扫描扫不出"测试文件不 import、
 但被调用的生产代码懒加载 cv2/torch"的漏网，只能实跑抓）。**增删用例必须重跑筛选**。
 
+**触发条件（三层不一样，别记成"都只是 push"）**：
+
+| 层 | push `main` | `pull_request` | 手动 | 排除 |
+|---|---|---|---|---|
+| L1 / L2 | ✅ | ✅ | ✅ | — |
+| L3 | ✅ | **❌ 永不接** | ✅ | `**.md` / `docs/**` 改动跳过 |
+
+- **L3 绝不接 `pull_request`**：公开仓库的 self-hosted runner 一旦接 PR，任何 fork 提个 PR 就能在这台机器上执行任意代码。这条是安全底线，不是遗漏。
+- 推到**非 main 分支不触发任何一层**（三个文件都是 `branches: [main]`），只能靠开 PR 或手动 `workflow_dispatch`。
+- **三个 workflow 都带 `concurrency: group: ${{ github.workflow }}-${{ github.ref }}, cancel-in-progress: true`**（2026-12-10 16:30 加）：连续 push 时旧的排队/在跑跑自动取消，状态是 `cancelled`（**不是红灯**）。理由：self-hosted 只有一台，不取消就是 15 分钟/次叠加，且旧 commit 的结论覆盖不了新代码。
+
 **L3 runner 运维（本机）**：
 - 装在校 `C:\actions-runner`（v2.338.2）。注册：`config.cmd --unattended --url <repo> --token <token> --name gz-worklog-runner`。
 - **标签必须保持默认** `self-hosted,Windows,X64`，别加 `--labels` / `--no-default-labels`，否则 `runs-on` 匹配不上。
-- 常驻两种：前台 `run.cmd`（关窗口就下线）；`--runasservice` 装服务（**必须带 `--windowslogonaccount "Administrator"`**，
+- **当前实际常驻方式（2026-12-10 16:24 定，A 方案）**：计划任务 `WorklogL3Runner`，登录自启（AtLogOn Administrator，
+  Interactive + Highest，`-ExecutionTimeLimit 0`），动作 = `cmd /c start "L3 Runner" /min powershell -NoLogo -NoExit -Command "Set-Location C:\actions-runner; .\run.cmd"`。
+  进程树归 Task Scheduler 服务 → 不随终端/沙箱会话退出；**直接在沙箱里 `Start-Process` 开窗口是无效的**（同一 Job Object，会话结束连带回收）。
+  验证：`Get-ScheduledTask WorklogL3Runner` 看 State、`gh api /repos/liuyongping99/worklog-app/actions/runners` 看 `status=online`。
+  停：`Stop-ScheduledTask WorklogL3Runner` + 关掉那个最小化窗口。
+- **换进程必见 `Runner connect error: Error: Conflict`**：旧 listener 被 kill 后 GitHub 侧会话要 ~73 s 才释放，期间新进程一直重试，等 1–2 分钟自愈（实测 08:24:42 报错 → 08:25:55 `Session created / Listening for Jobs`）。**别急着重开第二个**。
+- **杀旧 runner 必须连带父 cmd**：`run.cmd` 内有 `:launch_helper` 重启循环（errorlevel=1 就 `goto` 重来），只杀 `Runner.Listener.exe` 会被立刻拉起 → 用 `taskkill /F /T /PID <run.cmd 的 cmd 父进程>`。
+- 另一种常驻：`--runasservice` 装 Windows 服务（**必须带 `--windowslogonaccount "Administrator"`**，
   默认 NetworkService 读不到 `C:\Users\Administrator\...\Python312`、`.env`、模型缓存 → 全量会大面积 skip）。
 - 结果文件持久化在 `C:\actions-runner\_l3_logs\latest.txt`（UTF-16LE）。`_work/_temp` 里的副本**每次 job 结束会被清理**。
 
