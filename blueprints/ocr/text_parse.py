@@ -12,6 +12,11 @@ from typing import Optional
 
 import numpy as np
 
+from blueprints.ocr.product_knowledge import (
+    _QTY_UNIT_RE, _SPEC_INDICATOR_RE, _UNIT_MAP,
+    _complete_product_value, _load_product_names,
+)
+
 logger = logging.getLogger('ocr.engine')
 
 _KNOWN_FIELD_PREFIXES = [
