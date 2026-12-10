@@ -42,7 +42,10 @@ jobs:
           set +e
           python -m pytest -q --tb=short -rf -p no:warnings @tests/ci_manifest.txt 2>&1 | tee /tmp/l2-result.txt
           rc=${PIPESTATUS[0]}
-          echo "===BEGIN L2 RESULT==="
-          tail -n 120 /tmp/l2-result.txt
-          echo "===END L2 RESULT==="
+          {
+            echo "## L2 测试结果"
+            echo '```'
+            tail -n 150 /tmp/l2-result.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
           exit $rc
