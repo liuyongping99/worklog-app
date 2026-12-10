@@ -1,0 +1,66 @@
+name: L3 全量回归（self-hosted 本机）
+
+# 全量 1396 条：包含 L2 进不了 CI 的那 840 条（真实 OCR 模型 / API key /
+# playwright / jsdom / 生产库真实数据）。这些资源只在本机，所以必须 self-hosted。
+#
+# 安全约束：绝不接 pull_request。公开仓库的 self-hosted runner 一旦接 PR，
+# 任何人 fork 提个 PR 就能在这台机器上执行任意代码。只留 main push + 手动。
+#
+# 不 checkout：全量依赖本机才有的 worklog.db / .env / PaddleOCR 模型缓存 /
+# node_modules(jsdom) / playwright 浏览器，checkout 出来的干净副本跑不了。
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  full:
+    runs-on: [self-hosted, Windows, X64]
+    timeout-minutes: 40
+    steps:
+      - name: 同步本机代码到被测版本
+        shell: pwsh
+        working-directory: 'D:\WORKLOG-APP'
+        run: |
+          git fetch origin main
+          git pull --ff-only origin main
+          if ($LASTEXITCODE -ne 0) {
+            Write-Output "::error::L3 无法同步：本机工作区有未提交改动或与 origin/main 分叉，请先清理再跑"
+            exit 1
+          }
+          Write-Output "HEAD=$(git rev-parse HEAD)"
+          Write-Output "origin/main=$(git rev-parse origin/main)"
+
+      - name: 跑全量测试（1396 条，断言全绿）
+        shell: pwsh
+        working-directory: 'D:\WORKLOG-APP'
+        run: |
+          $env:PYTHONIOENCODING = "utf-8"
+          $py = "C:\Users\Administrator\AppData\Local\Programs\Python\Python312\python.exe"
+          $res = Join-Path $env:RUNNER_TEMP "l3-result.txt"
+          & $py -X utf8 -m pytest tests/ -q --tb=short -rf -p no:warnings *> $res
+          $rc = $LASTEXITCODE
+
+          Write-Output "===BEGIN L3 RESULT==="
+          Get-Content $res -Tail 150
+          Write-Output "===END L3 RESULT==="
+
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "## L3 全量回归"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value "HEAD: $(git rev-parse HEAD)"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
+          Get-Content $res -Tail 60 | ForEach-Object {
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $_
+          }
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value '```'
+
+          # 失败行写成 annotation：公开 API 可读，不用翻分段加载的 job 日志
+          if ($rc -ne 0) {
+            Get-Content $res | Where-Object { $_ -match '^(FAILED|ERROR|E   )' } |
+              Select-Object -First 30 | ForEach-Object {
+                Write-Output "::error::$($_.Substring(0, [Math]::Min(400, $_.Length)))"
+              }
+          }
+          exit $rc

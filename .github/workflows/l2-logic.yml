@@ -1,7 +1,7 @@
 name: L2 逻辑回归
 
 # 跑核心业务逻辑测试：在干净环境（无生产库 / 无 API key / 不装 cv2/torch/playwright）
-# 下稳定绿灯的 572 条用例，来自 tests/ci_manifest.txt。
+# 下稳定绿灯的用例，清单见 tests/ci_manifest.txt（条数以文件为准，不写死在注释里）。
 # 清单由 scratchtools/_screen_ci_tests.py 筛选 + 干净 venv 实跑验证，增删用例需重跑筛选。
 # 更重的全量回归见 L3（self-hosted 本机），不在本 workflow 内。
 on:
@@ -37,7 +37,7 @@ jobs:
       # conftest 找不到 worklog.db 会 touch 空库，清单用例全部自建数据
       # 输出落盘 + 无条件 cat：CI 失败时从 Actions 页直接看到具体失败名，
       # 不用去翻分段加载的 job 日志（梯度排障用）。
-      - name: 跑 L2 清单（572 条，断言全绿）
+      - name: 跑 L2 清单（断言全绿）
         run: |
           set +e
           python -m pytest -q --tb=short -rf -p no:warnings @tests/ci_manifest.txt 2>&1 | tee /tmp/l2-result.txt
