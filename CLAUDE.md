@@ -2911,7 +2911,7 @@ L3 runner 清掉该变量后全量 **1403 passed / 2 skipped / 1 xfailed / 95 su
 |---|---|---|---|---|
 | **L1 静态** | `.github/workflows/l1-static.yml` | GitHub 托管 | `compileall` + `git diff --check` + 文档守门 26 项 + `pip install --dry-run --no-deps` | ~30 s |
 | **L2 逻辑回归** | `.github/workflows/l2-logic.yml` | GitHub 托管 | `pytest @tests/ci_manifest.txt`（**565 条**，只装 8 个轻依赖，无 cv2/torch/playwright/jsdom） | ~60 s |
-| **L3 全量** | `.github/workflows/l3-full.yml` | **本机 self-hosted** | `pytest tests/`（1406 条，用生产库/模型/API key） | ~15 min 42 s |
+| **L3 全量** | `.github/workflows/l3-full.yml` | **本机 self-hosted** | `pytest tests/`（**1405 条**收集；近期实跑 1403 passed / 2 skipped / 1 xfailed，用生产库/模型/API key） | ~13–16 min |
 
 **L2 清单怎么来**：`scratchtools/_screen_ci_tests.py` 筛（空库 + 静态排除重依赖文件 + 两轮稳定性复核）
 → 再用 `git archive` 纯净副本 + 最小依赖 venv **实跑兜底**（静态扫描扫不出"测试文件不 import、
@@ -2927,6 +2927,11 @@ L3 runner 清掉该变量后全量 **1403 passed / 2 skipped / 1 xfailed / 95 su
 - **L3 绝不接 `pull_request`**：公开仓库的 self-hosted runner 一旦接 PR，任何 fork 提个 PR 就能在这台机器上执行任意代码。这条是安全底线，不是遗漏。
 - 推到**非 main 分支不触发任何一层**（三个文件都是 `branches: [main]`），只能靠开 PR 或手动 `workflow_dispatch`。
 - **三个 workflow 都带 `concurrency: group: ${{ github.workflow }}-${{ github.ref }}, cancel-in-progress: true`**（2026-12-10 16:30 加）：连续 push 时旧的排队/在跑跑自动取消，状态是 `cancelled`（**不是红灯**）。理由：self-hosted 只有一台，不取消就是 15 分钟/次叠加，且旧 commit 的结论覆盖不了新代码。
+
+**`pytest.ini`（2026-12-10 加）**：只有一行 `testpaths = tests`。作用：**仓库根裸跑 `pytest`** 时不会把 `scratchtools/`
+里的一次性脚本当测试收集（`test_copy_paper_upload.py` 在 import 阶段就真上传 + `sys.exit(1)`，没这个文件裸跑直接
+`INTERNALERROR> SystemExit: 1`，表现为 "no tests collected"）。**显式传参时 `testpaths` 不生效**（`pytest tests/`、
+`pytest @tests/ci_manifest.txt` 行为不变，所以 L2/L3 不受影响）。
 
 **L3 runner 运维（本机）**：
 - 装在校 `C:\actions-runner`（v2.338.2）。注册：`config.cmd --unattended --url <repo> --token <token> --name gz-worklog-runner`。
