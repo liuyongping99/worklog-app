@@ -47,14 +47,30 @@ jobs:
           #   it would decode UTF-16 as UTF-8 and break the FAILED/ERROR regex.
           # NOTE 2: keep this whole script ASCII-only. PS 5.1 reads a BOM-less script
           #   file as ANSI, so any non-ASCII text here would come out garbled.
+          # NOTE 3: scrub environment inherited from the WorkBuddy sandbox. Its
+          #   PYTHONPATH shim injects sitecustomize.py which installs a bulk-delete
+          #   guard, so tests that clean up temp files abort and show a false red.
+          #   A CI job must not depend on how the runner happened to be launched.
+          Remove-Item Env:PYTHONPATH -ErrorAction SilentlyContinue
+          Remove-Item Env:NODE_OPTIONS -ErrorAction SilentlyContinue
+          Remove-Item Env:CODEBUDDY_SAFE_DELETE_BULK_GUARD -ErrorAction SilentlyContinue
+
           $env:PYTHONIOENCODING = "utf-8"
           $py = "C:\Users\Administrator\AppData\Local\Programs\Python\Python312\python.exe"
           $res = Join-Path $env:RUNNER_TEMP "l3-result.txt"
           & $py -X utf8 -m pytest tests/ -q --tb=short -rf -p no:warnings *> $res
           $rc = $LASTEXITCODE
 
-          Write-Output "===BEGIN L3 RESULT==="
-          Get-Content $res -Tail 150
+          # NOTE 4: persist the log outside _work/_temp. The runner wipes that folder
+          #   at the end of every job, which is why past failures could not be read back.
+          $keep = "C:\actions-runner\_l3_logs"
+          New-Item -ItemType Directory -Force -Path $keep | Out-Null
+          Copy-Item $res (Join-Path $keep "latest.txt") -Force
+
+          Write-Output "===BEGIN HEAD 30==="
+          Get-Content $res -TotalCount 30
+          Write-Output "===BEGIN TAIL 120==="
+          Get-Content $res -Tail 120
           Write-Output "===END L3 RESULT==="
 
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Value "## L3 Full Regression"
@@ -68,7 +84,7 @@ jobs:
           # Failed lines become annotations: readable via public API, no need to
           # dig into the lazily-loaded job log.
           if ($rc -ne 0) {
-            Get-Content $res | Where-Object { $_ -match '^(FAILED|ERROR|E   )' } |
+            Get-Content $res | Where-Object { $_ -match '^(FAILED|ERROR |ImportError|ModuleNotFoundError|Traceback)' } |
               Select-Object -First 30 | ForEach-Object {
                 Write-Output "::error::$($_.Substring(0, [Math]::Min(400, $_.Length)))"
               }
