@@ -2918,8 +2918,7 @@ def get_ocr_engine(engine_name=None):
 
     if engine_name not in _VALID_ENGINES:
         raise ValueError(
-            f'不支持的 OCR 引擎: {engine_name}，'
-            f'请使用 "moonshot"、"paddleocr"、"deepseek"、"minimax" 或 "paddleocr_minimax"'
+            f'不支持的 OCR 引擎: {engine_name}，' + VALID_ENGINES_HINT
         )
 
     if engine_name not in _engine_cache:
