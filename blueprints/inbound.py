@@ -29,7 +29,10 @@ from blueprints._helpers import (
     check_same_warehouse,
 )
 from blueprints import _helpers
-from blueprints.ocr_engine import PaddleOCREngine, get_ocr_engine, OCR_MATCH_PROMPT_VERSION, ocr_preprocess_kind
+from blueprints.ocr_engine import (
+    PaddleOCREngine, get_ocr_engine, OCR_MATCH_PROMPT_VERSION, ocr_preprocess_kind,
+    _VALID_ENGINES, VALID_ENGINES_HINT,
+)
 from blueprints.ocr_pipeline import RecordImageProcessor
 from blueprints.ocr_log import set_log_context
 
@@ -1070,11 +1073,11 @@ def inbound_ai_recognize():
         os.environ.get('OCR_BACKEND', 'moonshot')
     )
 
-    if engine_name not in ('moonshot', 'paddleocr', 'deepseek', 'minimax', 'paddleocr_minimax'):
+    if engine_name not in _VALID_ENGINES:
         return jsonify({
             'success': False,
             'error': f'不支持的识别引擎: {engine_name}',
-            'hint': '请使用 "moonshot"、"paddleocr"、"deepseek"、"minimax" 或 "paddleocr_minimax"'
+            'hint': VALID_ENGINES_HINT
         }), 400
 
     # ── 文本分支(2026-09-22 入库页「🤖 智能文本」tab)───────────────

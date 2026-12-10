@@ -2887,6 +2887,8 @@ class PaddleOCRMiniMaxEngine(BaseOCREngine):
 
 _engine_cache = {}
 _VALID_ENGINES = ('moonshot', 'paddleocr', 'deepseek', 'minimax', 'paddleocr_minimax')
+# 非法引擎提示语的唯一真源：三页 ai-recognize 端点共用，加引擎只改这两处。
+VALID_ENGINES_HINT = '请使用 ' + '、'.join(f'"{e}"' for e in _VALID_ENGINES[:-1]) + f' 或 "{_VALID_ENGINES[-1]}"'
 
 # 引擎 → 当前活跃模型(防回归参考表)
 # 维护原则:DeepSeek/Moonshot/MiniMax 偶尔下线旧模型,出现 400 + "model not found" 时来这里对照,

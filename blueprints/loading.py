@@ -29,7 +29,10 @@ from blueprints._helpers import (
     validate_weight_unit,
     check_same_warehouse,
 )
-from blueprints.ocr_engine import PaddleOCREngine, get_ocr_engine, OCR_MATCH_PROMPT_VERSION, ocr_preprocess_kind
+from blueprints.ocr_engine import (
+    PaddleOCREngine, get_ocr_engine, OCR_MATCH_PROMPT_VERSION, ocr_preprocess_kind,
+    _VALID_ENGINES, VALID_ENGINES_HINT,
+)
 from blueprints.ocr_pipeline import RecordImageProcessor, _OCR_LOCK, _ASYNC_JOBS
 from blueprints import _helpers
 from models._db import get_db
@@ -800,11 +803,11 @@ def loading_ai_recognize():
         os.environ.get('OCR_BACKEND', 'moonshot')
     )
 
-    if engine_name not in ('moonshot', 'paddleocr', 'deepseek', 'minimax', 'paddleocr_minimax'):
+    if engine_name not in _VALID_ENGINES:
         return jsonify({
             'success': False,
             'error': f'不支持的识别引擎: {engine_name}',
-            'hint': '请使用 "moonshot"、"paddleocr"、"deepseek"、"minimax" 或 "paddleocr_minimax"'
+            'hint': VALID_ENGINES_HINT
         }), 400
 
     if 'image' not in request.files:
@@ -826,8 +829,7 @@ def loading_ai_recognize():
     except RuntimeError as e:
         return jsonify({'success': False, 'error': '引擎初始化失败', 'hint': str(e)}), 500
     except ValueError as e:
-        return jsonify({'success': False, 'error': str(e),
-                        'hint': '请使用 "moonshot"、"paddleocr"、"deepseek"、"minimax" 或 "paddleocr_minimax"'}), 400
+        return jsonify({'success': False, 'error': str(e), 'hint': VALID_ENGINES_HINT}), 400
 
     try:
         result = engine.recognize(img_bytes, file.filename)
