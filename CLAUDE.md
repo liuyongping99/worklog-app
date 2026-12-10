@@ -1586,6 +1586,10 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
       **建议加一个 GitHub Actions workflow**：只跑 `python -m pytest tests/ -q` + 断言 `failed == 0`，
       把「红灯归零」钉成闸门；下次有人再写错断言，第一时间就红
 - [x] ~~**【拆分】`blueprints/ocr_engine.py` 已 4,095 行**~~ — ✅ **2026-12-10 拆分第 1 期完成**：`ocr_engine.py` 4,095 → **2,944 行**（仅剩引擎层 + 工厂 + 常量），三层横切职责迁到 `blueprints/ocr/`：[`preprocess.py`](blueprints/ocr/preprocess.py) 427 行（图像预处理）、[`product_knowledge.py`](blueprints/ocr/product_knowledge.py) 338 行（产品名/单位/prompt 候选）、[`text_parse.py`](blueprints/ocr/text_parse.py) 527 行（字段归一化/行分组/paddleocr 解析）。门面 re-export 保持兼容，6 个 patch 私有函数的测试与 `from ... import` 引用全部不破。契约测试 `tests/test_ocr_engine_facade_contract.py`（3 条）锁住「patch 门面 → 传导到引擎链路」。⚠️ 拆分踩坑：`_apply_business_dict` 依赖的 `_complete_product_value` 等在 product_knowledge 层，忘记 import 会被 try/except 吞成「回退整图 OCR」→ 只有真实模型回归测试 `test_form_nolines_2026_08_16` 能抓到（已修，见 commit `ba2cf43`）。**引擎层 5 个类（约 2,400 行）留待第 2 期**，它们之间有真依赖（DeepSeek→PaddleOCR、MiniMax→DeepSeek、composite 组合三者），不能按算法一刀切。
+- [x] **【拆分第 5 步 / 第 2 期】引擎层已外迁（2026-12-10）**：`ocr_engine.py` **2,958 → 1,181 行**，引擎类迁到 [`blueprints/ocr/engines/`](blueprints/ocr/engines/)：`base.py` 140（`BaseOCREngine` + `_EnvApiKey` + 错误详情 + 共享提示词片段）、`moonshot.py` 274、`deepseek.py` 1057（三个提示词都在此）、`minimax.py` 310、`paddle_minimax.py` 97、`fallback.py` 55。**切片按行号原样搬运**，提示词 md5 逐条不变（`scratchtools/_prompt_fingerprint.py` 前后 diff `IDENTICAL`）。
+  - **两样东西刻意留在门面**，不是没拆干净：① `PaddleOCREngine`（802 行）—— 本机 `patch('blueprints.ocr_engine.np' / 'Image' / '_resize_if_needed' / '_ensure_model' / '_suppress_*')` 约 40 处调用点以它为作用对象，外迁要给每处加门面间接寻址，风险 > 收益；② `get_ocr_engine()` —— 它按**本模块全局名字**查类，`patch('blueprints.ocr_engine.PaddleOCREngine')` 才生效（`tests/test_shipping_p2_p0.py` 依赖），工厂一挪 patch 就静默失效。
+  - **循环导入靠"函数体内延迟导入"破解**：`DeepSeekEngine.__init__` 取 `PaddleOCREngine`、`fallback` 取 `MiniMaxEngine`（后者又依赖 `DeepSeekEngine.STRUCT_PROMPT`）。**engines/ 顶层禁止 import 门面**，已由 `tests/test_ocr_engines_layout_contract.py`（7 条，进 L2）AST 扫描锁死。
+  - 判据仍是「拆分前后行为零变化」：提示词指纹 8/8 相同 + L2 579 条全绿 + 真实 API 比对回归通过。
 - **2026-12-10 提示词共享常量**：`ocr_engine.py` 顶部新增 `PROMPT_HR` / `PROMPT_RULE_UNIT_ALIAS` /
   `PROMPT_RULE_SKIP_SUMMARY_ROWS` / `_build_yard_rule()`。原则是**只抽两条提示词里逐字相同的业务规则**
   （Moonshot 读图片、DeepSeek 读 OCR 文字，开场白与字段说明本就不同，不能合并）；**已分叉的部分刻意保留**
@@ -2917,8 +2921,8 @@ L3 runner 清掉该变量后全量 **1403 passed / 2 skipped / 1 xfailed / 95 su
 | 层 | 文件 | 跑在哪 | 内容 | 耗时 |
 |---|---|---|---|---|
 | **L1 静态** | `.github/workflows/l1-static.yml` | GitHub 托管 | `compileall` + `git diff --check` + 文档守门 26 项 + `pip install --dry-run --no-deps` | ~30 s |
-| **L2 逻辑回归** | `.github/workflows/l2-logic.yml` | GitHub 托管 | `pytest @tests/ci_manifest.txt`（**572 条**，只装 8 个轻依赖，无 cv2/torch/playwright/jsdom） | ~60 s |
-| **L3 全量** | `.github/workflows/l3-full.yml` | **本机 self-hosted** | `pytest tests/`（**1412 条**收集；近期实跑 1403–1410 passed / 2 skipped / 1 xfailed，用生产库/模型/API key） | ~13–16 min |
+| **L2 逻辑回归** | `.github/workflows/l2-logic.yml` | GitHub 托管 | `pytest @tests/ci_manifest.txt`（**579 条**，只装 8 个轻依赖，无 cv2/torch/playwright/jsdom） | ~60 s |
+| **L3 全量** | `.github/workflows/l3-full.yml` | **本机 self-hosted** | `pytest tests/`（**1419 条**收集；近期实跑 1403–1410 passed / 2 skipped / 1 xfailed，用生产库/模型/API key） | ~13–16 min |
 
 **L3 已知抖动（目前唯一条）**：`tests/regression/test_compare_prompt_order575.py` 真实调 DeepSeek，
 而 `COMPARE_PROMPT` **未传 `temperature`**（走 API 默认 1.0）→ record 1508 偶发被判 yellow

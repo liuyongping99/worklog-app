@@ -19,7 +19,9 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SOURCE_FILE = REPO_ROOT / 'blueprints' / 'ocr_engine.py'
+# 2026-12-10 拆分第 5 步：COMPARE_PROMPT 随 DeepSeekEngine 迁到 engines/deepseek.py，
+# 源码层断言改读新文件（门面只剩 re-export，不含提示词文本）。
+SOURCE_FILE = REPO_ROOT / 'blueprints' / 'ocr' / 'engines' / 'deepseek.py'
 
 
 class ComparePromptRule4Tests(unittest.TestCase):
@@ -108,8 +110,13 @@ class ComparePromptRule4Tests(unittest.TestCase):
     def test_version_bumped_to_compare_rows_v3(self):
         """OCR_MATCH_PROMPT_VERSION 应 bump 到 compare_rows_v3,
         让审计页能按版本号分流比对结果。"""
-        self.assertIn("OCR_MATCH_PROMPT_VERSION = 'compare_rows_v3'", self.src,
+        # 2026-12-10 拆分第 5 步：版本号常量留在门面（不在 engines/deepseek.py），
+        # 故这里同时查门面源码 + 真导入取值，避免"读错文件"式的假绿。
+        facade_src = (REPO_ROOT / 'blueprints' / 'ocr_engine.py').read_text(encoding='utf-8')
+        self.assertIn("OCR_MATCH_PROMPT_VERSION = 'compare_rows_v3'", facade_src,
             'OCR_MATCH_PROMPT_VERSION 应已 bump 到 compare_rows_v3')
+        from blueprints.ocr_engine import OCR_MATCH_PROMPT_VERSION
+        self.assertEqual(OCR_MATCH_PROMPT_VERSION, 'compare_rows_v3')
 
     def test_baseline_history_preserved(self):
         """防回归:历史测试中 compare_rows_v1/v2 字面量必须保留作为 audit baseline。"""

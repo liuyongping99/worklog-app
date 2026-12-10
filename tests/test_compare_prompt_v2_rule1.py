@@ -14,7 +14,9 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SOURCE_FILE = REPO_ROOT / 'blueprints' / 'ocr_engine.py'
+# 2026-12-10 拆分第 5 步：COMPARE_PROMPT 随 DeepSeekEngine 迁到 engines/deepseek.py，
+# 源码层断言改读新文件（门面只剩 re-export，不含提示词文本）。
+SOURCE_FILE = REPO_ROOT / 'blueprints' / 'ocr' / 'engines' / 'deepseek.py'
 
 
 class ComparePromptRule1Tests(unittest.TestCase):
