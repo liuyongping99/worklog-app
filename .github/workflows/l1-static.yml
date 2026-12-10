@@ -1,0 +1,47 @@
+name: L1 静态闸门
+
+# 不跑任何测试、不装重依赖：只做不用启动程序就能判定的检查。
+# 目标：PR 提交后 30 秒内知道「代码连语法都没过 / diff 不干净 / 文档失实 / 依赖写错」。
+# 更重的逻辑回归与全量回归见方案文档（不在本 workflow 内）。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: 1/4 语法编译（compileall）
+        run: python -m compileall -q app.py blueprints models tools tests
+
+      - name: 2/4 diff 卫生（行尾空格 / 冲突残留）
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git fetch origin ${{ github.base_ref }} --depth=1
+            BASE="origin/${{ github.base_ref }}"
+          else
+            BASE="${{ github.event.before }}"
+            [ "$BASE" = "0000000000000000000000000000000000000000" ] && BASE="HEAD~1"
+          fi
+          echo "检查范围: $BASE..HEAD"
+          git diff --check "$BASE" HEAD
+
+      - name: 3/4 文档守门（CLAUDE.md 26 项落点）
+        run: python tools/audit_claude_md_section_f.py
+
+      - name: 4/4 依赖版本可解析（只查直接依赖，不递归）
+        run: python -m pip install --dry-run --no-deps -r requirements.txt
