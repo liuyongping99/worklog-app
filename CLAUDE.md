@@ -1586,6 +1586,13 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
       **建议加一个 GitHub Actions workflow**：只跑 `python -m pytest tests/ -q` + 断言 `failed == 0`，
       把「红灯归零」钉成闸门；下次有人再写错断言，第一时间就红
 - [x] ~~**【拆分】`blueprints/ocr_engine.py` 已 4,095 行**~~ — ✅ **2026-12-10 拆分第 1 期完成**：`ocr_engine.py` 4,095 → **2,944 行**（仅剩引擎层 + 工厂 + 常量），三层横切职责迁到 `blueprints/ocr/`：[`preprocess.py`](blueprints/ocr/preprocess.py) 427 行（图像预处理）、[`product_knowledge.py`](blueprints/ocr/product_knowledge.py) 338 行（产品名/单位/prompt 候选）、[`text_parse.py`](blueprints/ocr/text_parse.py) 527 行（字段归一化/行分组/paddleocr 解析）。门面 re-export 保持兼容，6 个 patch 私有函数的测试与 `from ... import` 引用全部不破。契约测试 `tests/test_ocr_engine_facade_contract.py`（3 条）锁住「patch 门面 → 传导到引擎链路」。⚠️ 拆分踩坑：`_apply_business_dict` 依赖的 `_complete_product_value` 等在 product_knowledge 层，忘记 import 会被 try/except 吞成「回退整图 OCR」→ 只有真实模型回归测试 `test_form_nolines_2026_08_16` 能抓到（已修，见 commit `ba2cf43`）。**引擎层 5 个类（约 2,400 行）留待第 2 期**，它们之间有真依赖（DeepSeek→PaddleOCR、MiniMax→DeepSeek、composite 组合三者），不能按算法一刀切。
+- **2026-12-10 提示词共享常量**：`ocr_engine.py` 顶部新增 `PROMPT_HR` / `PROMPT_RULE_UNIT_ALIAS` /
+  `PROMPT_RULE_SKIP_SUMMARY_ROWS` / `_build_yard_rule()`。原则是**只抽两条提示词里逐字相同的业务规则**
+  （Moonshot 读图片、DeepSeek 读 OCR 文字，开场白与字段说明本就不同，不能合并）；**已分叉的部分刻意保留**
+  —— 汇总行"特征2/4/5"DeepSeek 是加强版（多"件数/箱数/包数"一条），单位表 Moonshot 多一个"块"。
+  `MiniMaxEngine.STRUCT_PROMPT` 是**复用 DeepSeek 的对象**，不是第二份副本。校验方式：重构前后用
+  `scratchtools/_prompt_fingerprint.py` 打 8 个提示词属性的 md5，**逐个相同**才算没改文案；
+  契约测试 `tests/test_ocr_prompt_shared_rules.py`（7 条，已进 L2 清单）锁住单一来源 + 反内联。
       **连带技术债**：引擎白名单 `ocr_engine._VALID_ENGINES` 是唯一真源，但 shipping / inbound / loading 三个
       `ai-recognize` 端点**各自硬编码了一份 5 元组** → **加新引擎要改 4 处**。建议拆成 `ocr/engines/*` + `ocr/preprocess/*`，
       白名单只在 `__init__` 导出一份
@@ -2910,7 +2917,7 @@ L3 runner 清掉该变量后全量 **1403 passed / 2 skipped / 1 xfailed / 95 su
 | 层 | 文件 | 跑在哪 | 内容 | 耗时 |
 |---|---|---|---|---|
 | **L1 静态** | `.github/workflows/l1-static.yml` | GitHub 托管 | `compileall` + `git diff --check` + 文档守门 26 项 + `pip install --dry-run --no-deps` | ~30 s |
-| **L2 逻辑回归** | `.github/workflows/l2-logic.yml` | GitHub 托管 | `pytest @tests/ci_manifest.txt`（**565 条**，只装 8 个轻依赖，无 cv2/torch/playwright/jsdom） | ~60 s |
+| **L2 逻辑回归** | `.github/workflows/l2-logic.yml` | GitHub 托管 | `pytest @tests/ci_manifest.txt`（**572 条**，只装 8 个轻依赖，无 cv2/torch/playwright/jsdom） | ~60 s |
 | **L3 全量** | `.github/workflows/l3-full.yml` | **本机 self-hosted** | `pytest tests/`（**1405 条**收集；近期实跑 1403 passed / 2 skipped / 1 xfailed，用生产库/模型/API key） | ~13–16 min |
 
 **L2 清单怎么来**：`scratchtools/_screen_ci_tests.py` 筛（空库 + 静态排除重依赖文件 + 两轮稳定性复核）

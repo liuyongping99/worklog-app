@@ -41,6 +41,55 @@ from blueprints.ocr.text_parse import (  # noqa: E402
 
 
 
+# ── 跨引擎共享的提示词规则片段（2026-12-10 抽取）───────────────────────────
+# 为什么只抽这几段：MoonshotEngine 读**图片**、DeepSeekEngine 读**OCR 文字**，两种输入
+# 模式的开场白与字段说明必然不同（"图片里的" vs "OCR 文字"），不该合并；但**领域规则**
+# （单位归一 / 汇总行识别 / 码基计量）是业务口径，必须一字不差 —— 否则同一张单换个引擎
+# 就可能得出不同结果。所以只把逐字相同的部分提成常量，两条路径都引用，改一处即生效。
+# 校验方式：`scratchtools/_prompt_fingerprint.py` 比对重组前后各引擎提示词的 md5。
+# MiniMaxEngine 已直接复用 `DeepSeekEngine.STRUCT_PROMPT`（不重写），无需再抽。
+PROMPT_HR = '════════════════════════════════════════\n'
+
+# 单位归一：仅含两条真正逐字相同的行。第三行（桶/件/箱/张/kg）两引擎已分叉
+# （Moonshot 多一个"块"），属**刻意保留的差异**，留在各自提示词里，不在此处硬合并。
+PROMPT_RULE_UNIT_ALIAS = (
+    '  "支"/"PCS"/"pc"/"个"/"只" → "支"\n'
+    '  "码"/"y"/"Y"/"YDS" → "y"\n'
+)
+
+# 汇总行识别：标题行 + 判定说明 + 特征1（两引擎逐字相同）。
+# 特征2/4/5 两引擎词条不同（DeepSeek 是加强版，多"件数/箱数/包数"一条），故不并入。
+PROMPT_RULE_SKIP_SUMMARY_ROWS = (
+    PROMPT_HR
+    + '【关键规则 — 汇总行识别与跳过】\n'
+    + PROMPT_HR
+    + '以下特征的行是汇总/合计行，必须跳过，不能作为商品行，也不能把它的数字填入任何商品的 remark：\n'
+    + '  特征1: 包含"合计"/"总计"/"小计"/"共"/"总共"/"总数量"/"总金额"/"sum"/"total"等关键词\n'
+)
+
+
+def _build_yard_rule(yard_names):
+    """码基产品字段对齐规则块 —— 图片识别与文本识别两条路径共用。
+
+    原先在 ``recognize_text``（文本）与 ``recognize``（图片）里各写一份 11 行副本，
+    文案必须逐字一致：quantity 放码数、unit 填 y、"45支"进 remark。
+    空清单返回空串（调用方据此判断是否注入）。
+    """
+    if not yard_names:
+        return ''
+    return (
+        '\n' + PROMPT_HR
+        + '【关键规则 — 码基产品字段对齐(必须遵守)】\n'
+        + PROMPT_HR
+        + '以下产品按码(y)计量,字段必须这样填:\n'
+        + '  quantity = 码数(若文本里同时出现码数和支数,码数进 quantity)\n'
+        + '  unit = "y"\n'
+        + '  remark = 支数(形如"45支")\n'
+        + '即:若文本同时出现"45支"和码数(如 1642.5),码数进 quantity、unit 填 y、"45支"进 remark。\n'
+        + '码基产品清单: ' + '、'.join(yard_names) + '\n\n'
+    )
+
+
 class _EnvApiKey:
     """API Key 描述符 —— **每次访问时才读环境变量**。
 
@@ -410,16 +459,11 @@ class MoonshotEngine(BaseOCREngine):
         '批次号、仓位号、特殊要求等。确实没有才填空字符串）\n'
         '\n'
         '单位标准化：\n'
-        '  "支"/"PCS"/"pc"/"个"/"只" → "支"\n'
-        '  "码"/"y"/"Y"/"YDS" → "y"\n'
-        '  "桶" → "桶"、"件" → "件"、"箱" → "箱"、"张" → "张"、"kg" → "kg"、"块" → "块"\n'
+        + PROMPT_RULE_UNIT_ALIAS
+        + '  "桶" → "桶"、"件" → "件"、"箱" → "箱"、"张" → "张"、"kg" → "kg"、"块" → "块"\n'
         '\n'
-        '════════════════════════════════════════\n'
-        '【关键规则 — 汇总行识别与跳过】\n'
-        '════════════════════════════════════════\n'
-        '以下特征的行是汇总/合计行，必须跳过，不能作为商品行，也不能把它的数字填入任何商品的 remark：\n'
-        '  特征1: 包含"合计"/"总计"/"小计"/"共"/"总共"/"总数量"/"总金额"/"sum"/"total"等关键词\n'
-        '  特征2: 出现在表格末尾（所有商品行之后），且只有数量没有具体品名\n'
+        + PROMPT_RULE_SKIP_SUMMARY_ROWS
+        + '  特征2: 出现在表格末尾（所有商品行之后），且只有数量没有具体品名\n'
         '  特征3: 格式类似"共150支"、"合计：320y"、"TOTAL: 500"——只有数字+单位，没有商品名和规格\n'
         '  特征4: 数量明显大于前面所有商品数量之和（异常大）\n'
         '满足上述任意一条 → 汇总行 → 跳过不提取。\n'
@@ -1494,15 +1538,10 @@ class DeepSeekEngine(BaseOCREngine):
         '必须在 items 输出前**逐条**回答 "OCR 第 N 行的所有数字按出现顺序是: [列表]",然后按这个列表直接配对。\n'
         '     不要在脑子里"看着相近"自动交换。\n\n'
         '单位标准化规则：\n'
-        '  "支"/"PCS"/"pc"/"个"/"只" → "支"\n'
-        '  "码"/"y"/"Y"/"YDS" → "y"\n'
-        '  "桶" → "桶"、"件" → "件"、"箱" → "箱"、"张" → "张"、"kg" → "kg"\n\n'
-        '════════════════════════════════════════\n'
-        '【关键规则 — 汇总行识别与跳过】\n'
-        '════════════════════════════════════════\n'
-        '以下特征的行是汇总/合计行，必须跳过，不能作为商品行，也不能把它的数字填入任何商品的 remark：\n'
-        '  特征1: 包含"合计"/"总计"/"小计"/"共"/"总共"/"总数量"/"总金额"/"sum"/"total"等关键词\n'
-        '  特征2: 出现在所有商品行之后（OCR 文字的最后 1~2 行），且只有数量没有具体品名\n'
+        + PROMPT_RULE_UNIT_ALIAS
+        + '  "桶" → "桶"、"件" → "件"、"箱" → "箱"、"张" → "张"、"kg" → "kg"\n\n'
+        + PROMPT_RULE_SKIP_SUMMARY_ROWS
+        + '  特征2: 出现在所有商品行之后（OCR 文字的最后 1~2 行），且只有数量没有具体品名\n'
         '  特征3: 格式类似"共150支"、"合计：320y"、"TOTAL: 500"——只有数字+单位，没有商品名和规格\n'
         '  特征4: 数量明显大于前面所有商品数量之和（如单行200支，而前面商品都是10-50支）\n'
         '  特征5: 带有"件数"/"箱数"/"包数"等包装汇总词，且该数字不等于任何单个商品的数量\n'
@@ -2329,19 +2368,7 @@ class DeepSeekEngine(BaseOCREngine):
 
             # 注入码基产品清单(与图片路径完全一致,避免 quantity/unit 颠倒)
             yard_names = _load_yard_product_names()
-            yard_rule = ''
-            if yard_names:
-                yard_rule = (
-                    '\n════════════════════════════════════════\n'
-                    '【关键规则 — 码基产品字段对齐(必须遵守)】\n'
-                    '════════════════════════════════════════\n'
-                    '以下产品按码(y)计量,字段必须这样填:\n'
-                    '  quantity = 码数(若文本里同时出现码数和支数,码数进 quantity)\n'
-                    '  unit = "y"\n'
-                    '  remark = 支数(形如"45支")\n'
-                    '即:若文本同时出现"45支"和码数(如 1642.5),码数进 quantity、unit 填 y、"45支"进 remark。\n'
-                    '码基产品清单: ' + '、'.join(yard_names) + '\n\n'
-                )
+            yard_rule = _build_yard_rule(yard_names)
             # ── 2026-09-22 用户累积的「口语→结构化」补充提示词(全局注入)───
             # 见 _compose_user_supplements() 的设计:用户加一条 → 后续别再犯。
             user_supplements = _compose_user_supplements()
@@ -2675,19 +2702,7 @@ class MiniMaxEngine(BaseOCREngine):
         try:
             # 注入码基产品清单(与 DeepSeekEngine.recognize_text 同款)
             yard_names = _load_yard_product_names()
-            yard_rule = ''
-            if yard_names:
-                yard_rule = (
-                    '\n════════════════════════════════════════\n'
-                    '【关键规则 — 码基产品字段对齐(必须遵守)】\n'
-                    '════════════════════════════════════════\n'
-                    '以下产品按码(y)计量,字段必须这样填:\n'
-                    '  quantity = 码数(若文本里同时出现码数和支数,码数进 quantity)\n'
-                    '  unit = "y"\n'
-                    '  remark = 支数(形如"45支")\n'
-                    '即:若文本同时出现"45支"和码数(如 1642.5),码数进 quantity、unit 填 y、"45支"进 remark。\n'
-                    '码基产品清单: ' + '、'.join(yard_names) + '\n\n'
-                )
+            yard_rule = _build_yard_rule(yard_names)
             prompt = self.STRUCT_PROMPT + yard_rule + 'OCR 识别的文字如下：\n' + text
             client = openai.OpenAI(api_key=self.API_KEY, base_url=self.BASE_URL)
             response = client.chat.completions.create(
