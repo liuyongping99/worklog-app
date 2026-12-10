@@ -515,6 +515,8 @@ worklog-app/
 
 > 📌 这类「只在全量套件上下文里炸、单跑必过」的失败，第一反应应该是  
 > **「谁在抢同一个 `worklog_test.db`」**，而不是「我改的代码坏了」。  
+> ✅ **2026-12-09 已根治**：测试库改为**按进程唯一**（`worklog_test_<pid>.db`），
+> 并发 session 各用各的库 → 见 §42.1。
 > `tests/test_voice_api.py` 的 autouse fixture 里那句 `except sqlite3.OperationalError: pass`  
 > 就是锁竞争的旧痕迹 —— 它把错误吞了，所以竞争一直存在、一直没变成 ERROR，  
 > 直到 `init_db()` 也变成受害者才炸出来。
@@ -1548,10 +1550,10 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 - [x] ~~**`E:\BAK_upload` 快照链问题（增量不完整 / `--verify` 误报 / `prune` 硬删）**~~ — 2026-12-06 全天线整体下线，问题随之消失：`tools/backup_upload_dir.py` 与测试删除、6 份历史快照移入回收站（删除前 3 份大目录经核实 100% 被实时副本覆盖）、`FengYuan_Upload_Daily_Backup` 注销。改用 `backup_to_ebak()` 实时双写到 `E:\BAK\upload`，无快照链、无 `--verify` 误报、无 `prune`。凭证：`D:\BAK\ebak_upload_*_20261206*.json`
 - [x] ~~**`D:\worklog-app` 根目录散落 3 个库文件**~~ — 2026-12-07 对账：`os.path.exists` 实测 3 个文件（`worklog.db.bak_20260926_112321` / `worklog.db.bak_20260926_141116` / `worklog_20261028_2330.db`）**均已不在根目录**，判定已移走，红灯关闭
 - [x] ~~⚠️ **生产库 `product` 表的悬空外键 —— 「产品管理」新增商品当前是坏的**~~ — **2026-12-07 对账：已修，红灯关闭**。实测证据（只读，未动生产库）：① 当前 `product` DDL 只剩 `FOREIGN KEY (category_id) REFERENCES product_categories(id)`，**指向已 DROP 的 `product_weight_categories` 的 FK 子句已不在**；`weight_category_id INTEGER` 列保留但无 FK（符合旧修复脚本「只摘 FK、列保留」的产物形态）。② 用 `sqlite3.backup()` 把生产库载入 `:memory:`、`PRAGMA foreign_keys=ON` 下 `INSERT INTO product (product_code, product_name, category_id) VALUES (...)` **成功**（旧状态下必报 `no such table: main.product_weight_categories`）。③ 表仍有 50 张 / `integrity_check=ok`。**修复时点与操作记录未在日志中找到**（历史 memory 最后一次提及是 2026-11-14「未完成」）—— 谁在何时落库不明，但当前库状态已是修好的，不要再按「待拍板」处理。下方 §30 与「踩坑点」的旧描述同步标注失效。
-- [ ] **pytest 全量基线水位**（⚠️ 数字已多次漂移，2026-12-07 对账）：最新有据可查的完整基线是 2026-12-03 实测 `33 failed / 1286 passed / 3 skipped / 8 errors`（commit `88a0edb`）；本行旧值 `37 failed / 858 passed / 4 skipped / 8 errors`（2026-11-06）已作废，下方 CI 条的 `33/1227/4/8`（11-23）也非最新。**本次对账未重跑全量**（并发抢库会让失败数虚高，见「回归测试」段的并发警示），要刷新请串行实测。根因分组（2026-11-06 归类，可能已有部分修复）：① `ocr_engine` 无 `_enhance_wrinkle_label` 方法而测试在等它（`test_clahe_preprocessing` 7 + `test_paddleocr_wrinkle_param` 6）② CLAHE 性能预算 P95 14.5 s ≫ 300 ms（`test_compare_rows_wrinkle`）③ 测试与模板/前端实现漂移（`test_product_row_alignment` 4 + `test_inbound_verify_warning` 1 + `test_shipping_row_cell_count` 1）④ 页面请求没带 session → 拿到 302 登录跳转（`test_mobile_*` 8）⑤ fixture 缺失导致 ERROR（`test_compare_prompt_order575` 4 + `test_validation_rules` 4）。注意 12-06 的 API key 懒加载修复已让 `test_compare_prompt_order575` 从「靠顺序蒙混」变成稳定跳过。要治得按组来，不是一把梭
+- [x] ~~**pytest 全量基线水位**~~ — ✅ **2026-12-09 全量实测：0 failed / 1391 passed / 2 skipped / 1 xfailed / 95 subtests（943.11 s = 15 分 43 秒）** —— 红灯归零。旧值全部作废：`33 failed / 1286 passed / 3 skipped / 8 errors`（2026-12-03，commit `88a0edb`）、`33/1227/4/8`（11-23）、`37/858/4/8`（11-06）。治法**不是一把梭，是按根因分组逐组清**：① CLAHE / 预处理类断言过期 → 按 git 四条标准改断言 ② `inspect.getsource` 源码形态断言 → 改运行时行为断言 ③ 过期断言（移动端 DOM 结构变更等）→ 改写 ④ 真缺陷（`models.DB_PATH` 陈旧再导出、移动端标签按钮 class）→ 修生产代码 ⑤ **根因不在代码、在环境**：并发 pytest 抢同一个 `worklog_test.db` → 测试库按进程唯一化根治（§42.1）
 
 - [ ] **DB 里"引用但文件已丢"的断链图要治本**（2026-12-07 对账刷新：实测 **2,691 张**，DB 引用图片路径 11,011 条；10-28 旧值 3,142 已过期，期间下降主要是 `E:\BAK\upload` 实时双写补齐了一部分副本，但**断链本身未自愈**）。按月份归因需重跑体检脚本。九月那批**不是 10-28 事故造成的**，说明历史上也丢过 —— 需查清是"删明细只删文件不删行"还是别的路径导致，并补上自动清理/自愈逻辑
-- [ ] **引擎白名单 4 处重复**：`ocr_engine._VALID_ENGINES` 已是唯一真源，但 shipping / inbound / loading 三个 `ai-recognize` 端点各自硬编码了一份 5 元组 → 下次加引擎要改 4 处。建议蓝图改 `from blueprints.ocr_engine import _VALID_ENGINES`（或把 `_` 前缀去掉暴露成 `VALID_ENGINES`）
+- [x] ~~**引擎白名单 4 处重复**~~ — ✅ **2026-12-10 收敛**：`_VALID_ENGINES` + `VALID_ENGINES_HINT` 为唯一真源，shipping / inbound / loading 三端点改 `from blueprints.ocr_engine import _VALID_ENGINES, VALID_ENGINES_HINT`，删各自硬编码 5 元组与 hint 字面量。加引擎只改 `ocr_engine.py` 一处。（inbound 文本分支的 3 引擎特定约束语义不同，非重复，保留）
 - [ ] **`PaddleOCRMiniMaxEngine` 靠私有方法 + 第二份 PaddleOCR 模型**：`DeepSeekEngine.__init__` 里 `self._ocr_engine = PaddleOCREngine()` 是新建实例而非 `get_ocr_engine('paddleocr')` 单例，复合引擎复用它的 `_ocr_image` 后，`paddleocr` + `paddleocr_minimax` 同进程会加载两份 PaddleOCR 模型。建议把 `DeepSeekEngine.__init__` 改成取单例
 - [ ] **整单 `ai-match` 全单被过滤时返回误导性 400**：`records` 过滤后为空 → `ocr_text` 空 → 返回「没有可识别的行级图片」，实际语义是「本单全部明细都跳过 AI 比对」。建议在过滤后加早退分支给明确文案
 - [x] ~~**恢复 5 位真实人员**~~ — 已完成（2026-11-07）：从 `D:\BAK\worklog_20260718_1432_M1_complete_final.db` 恢复 阿海(2471/司机/男/1998-02-18) / 阿祥(2472/调度/男/1988-10-06) / 刘会(2473/文员/女/2000-05-10) / 阿荒(2474/打码/男/1997-04-05) / 调试员(2475/调度)。**沿用备份里的原始 id**（2471-2475 当前无人引用，插入不动 `sqlite_sequence`=6269，保留原始 created_at）；阿海原 `vehicle_id=405` 指向的车在 7 月就已删除 → **置 NULL**，避免悬空外键。恢复前已备份 `D:\BAK\worklog_20261107_0828_before_restore_staff.db`。登录页 `/login` 已能选到这 5 人，`/staff` 档案页正常显示
@@ -1579,11 +1581,11 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
       且 `audit_log` 记的是**被冒用的人名**。三个选项按成本排序：① 撤防火墙规则只本机用（1 分钟）② 给 `/m/*` 加共享口令（半天）
       ③ 启用 `staff.login_name` / `staff.password_hash`（**列已存在**，1~2 天）→ 建议 ② 先止血、③ 择期做
 - [x] ~~**【备份】`upload` 每日快照是「增量」不是「完整」**~~ — 2026-12-06 下线整条快照线解决：改为上传时实时双写 `E:\BAK\upload`（15 入口全覆盖），不再有快照链 / `--verify` / `prune`。详见备份约定节
-- [ ] 🔴 **【CI】无 CI + 33 条 pytest 长期红灯** —— 全量基线 33 failed / 1227 passed / 4 skipped / 8 errors
-      （2026-11-23 记录；失败项全是 OCR/CLAHE/移动端渲染类既有欠账）。每次改造都靠「人工比对 failed 数」防回归，
-      阶段 8/9 各花了一整轮。**建议加一个 GitHub Actions workflow**：只跑 `python -m pytest tests/ -q` + 断言 `failed ≤ 33`，
-      把基线钉成闸门；再把 33 条修掉或标 `xfail` 写清原因 → 红灯归零才有信息量
-- [ ] 🟡 **【拆分】`blueprints/ocr_engine.py` 已 4,095 行**（2026-12-07 实测；旧值 4,065 已漂移，含未提交的 API key 懒加载改动） —— 五引擎 + 三档预处理 + 后处理安全网 + mock 兼容全在一个模块。
+- [ ] 🟢 **【CI】无 CI —— 但 pytest 红灯已归零** —— ⭐ **2026-12-09 全量实测 0 failed / 1391 passed /
+      2 skipped / 1 xfailed**（旧基线 `33 failed / 8 errors` 已作废，见上方「pytest 全量基线水位」条）。
+      **建议加一个 GitHub Actions workflow**：只跑 `python -m pytest tests/ -q` + 断言 `failed == 0`，
+      把「红灯归零」钉成闸门；下次有人再写错断言，第一时间就红
+- [x] ~~**【拆分】`blueprints/ocr_engine.py` 已 4,095 行**~~ — ✅ **2026-12-10 拆分第 1 期完成**：`ocr_engine.py` 4,095 → **2,944 行**（仅剩引擎层 + 工厂 + 常量），三层横切职责迁到 `blueprints/ocr/`：[`preprocess.py`](blueprints/ocr/preprocess.py) 427 行（图像预处理）、[`product_knowledge.py`](blueprints/ocr/product_knowledge.py) 338 行（产品名/单位/prompt 候选）、[`text_parse.py`](blueprints/ocr/text_parse.py) 527 行（字段归一化/行分组/paddleocr 解析）。门面 re-export 保持兼容，6 个 patch 私有函数的测试与 `from ... import` 引用全部不破。契约测试 `tests/test_ocr_engine_facade_contract.py`（3 条）锁住「patch 门面 → 传导到引擎链路」。⚠️ 拆分踩坑：`_apply_business_dict` 依赖的 `_complete_product_value` 等在 product_knowledge 层，忘记 import 会被 try/except 吞成「回退整图 OCR」→ 只有真实模型回归测试 `test_form_nolines_2026_08_16` 能抓到（已修，见 commit `ba2cf43`）。**引擎层 5 个类（约 2,400 行）留待第 2 期**，它们之间有真依赖（DeepSeek→PaddleOCR、MiniMax→DeepSeek、composite 组合三者），不能按算法一刀切。
       **连带技术债**：引擎白名单 `ocr_engine._VALID_ENGINES` 是唯一真源，但 shipping / inbound / loading 三个
       `ai-recognize` 端点**各自硬编码了一份 5 元组** → **加新引擎要改 4 处**。建议拆成 `ocr/engines/*` + `ocr/preprocess/*`，
       白名单只在 `__init__` 导出一份
@@ -2339,7 +2341,7 @@ Get-Content "D:\BAK\logs\backup_$(Get-Date -Format 'yyyy-MM-dd').log" -Tail 20
 | 模型 | 22 个 .py | 9,724 行；**48 张表 / 64 索引 / 0 视图** |
 | 模板 | 60 个（50 主目录 + 10 mobile/） | 26,470 行 |
 | 前端 | JS 13 个模块 / CSS 3 个 | 4,927 行 JS + 1,449 行 CSS + `static/vendor/opencv.js` 9.9 MB（第三方，已本地化） |
-| 测试 | 138 个 .py | 27,995 行；⚠️ **基线 33 failed / 8 errors**（见「待办」红条） |
+| 测试 | 147 个 .py（顶层 144 + `tests/regression/` 3） | 29,951 行；✅ **基线 0 failed / 1391 passed / 2 skipped / 1 xfailed**（2026-12-09 实测，见 §42.3） |
 | 工具脚本 | 439 个 .py + 5 个 .js | 大半是一次性建档 / 演练脚本（审计凭证，`_` 前缀留 `tools/` 不删） |
 | 端点 | 288 方法 / 286 rule | ⚠️ **2026-11-20 快照，本次未复核**（未改路由） |
 | 数据 | `worklog.db` 27 MB / `upload/` 3.0 GB | 单机单文件；`upload/` 铁律只增不删 |
@@ -2445,8 +2447,8 @@ OCR 五引擎 + 三档预处理（form_nolines / glare / redstamp）· 摆放图
 1. **单文件体积** —— `ocr_engine.py` **4,065** / `shipping.py` 2,638 / `models/orders.py` 2,383（已从 3,157 拆出）/
    `shipping-records.html` 2,813 / `_helpers.py` 1,507 / `stock_posting.py` 1,195 / `models/inventory.py` 1,394。
    → 改 `ocr_engine.py` 前先想清楚要落在哪个类里，别再往里堆。
-2. **引擎白名单 4 处重复** —— `ocr_engine._VALID_ENGINES` 是唯一真源，但 shipping / inbound / loading
-   三个 `ai-recognize` 端点**各自硬编码了一份 5 元组** → **加新引擎要改 4 处**（已知技术债，见「待办」）。
+2. **引擎白名单** —— ✅ **2026-12-10 已收敛为唯一真源**：`ocr_engine._VALID_ENGINES` + `VALID_ENGINES_HINT`，
+   shipping / inbound / loading 三端点改 import 该常量，不再各自硬编码 5 元组（旧技术债已关闭）。
 3. **前端一致性** —— ✅ `product_row_utils.js`（665 行）**三页已统一引入**（2026-12-05，出货/入库/装柜）；
    但**页面 JS 仍全内联在模板里**（`shipping-records.html` 2,643 行 / `inbound-records.html` 2,420 / `loading-orders.html` 1,956）；
    ✅ 摆放图计数 JS 已三页统一（2026-12-09，`placement_count.js` 805 行，API 走 `window.PLACEMENT_API`）；
@@ -2473,8 +2475,8 @@ OCR 五引擎 + 三档预处理（form_nolines / glare / redstamp）· 摆放图
 | 🔴 立刻 | 收紧防火墙 / 给 `/m/*` 加口令（堵未授权改账） | 1 分钟 ~ 半天 |
 | 🔴 立刻 | `upload` 每日快照改**硬链接完整快照**（现为增量，单日不可独立恢复） | 半天 |
 | ~~🔴 立刻~~ ✅ | ~~根目录卫生~~ 2026-11-26 已归位 24 项至 `D:\BAK\worklog_cleanup_20261126_1924\`（清单 `ARCHIVED_SHA256.txt`），并补 `.gitignore`；NUL 受设备名限制无法物理移走、由 `/NUL` 规则覆盖；`node_modules/` 是项目零构建的既有目录、未动 | — |
-| 🔴 本轮 | 加 GitHub Actions：跑 pytest + 断言 `failed ≤ 33`，把基线钉成闸门 | 半天 |
-| 🟡 本轮 | 修那 33 条红灯，或标 `xfail` 写清原因 → 红灯归零才有信息量 | 1~2 天 |
+| 🟢 本轮 | 加 GitHub Actions：跑 pytest + 断言 `failed == 0`，把「红灯归零」钉成闸门（2026-12-09 已归零） | 半天 |
+| ~~🟡 本轮~~ ✅ | ~~修那 33 条红灯~~ — 2026-12-09 全量 0 failed / 1391 passed（见 §42.3） | — |
 | 🟡 下阶段 | 拆 `ocr_engine.py` → `ocr/engines/*` + `ocr/preprocess/*`，白名单只导出一份 | 1~2 天 |
 | ~~🟡 下阶段~~ ✅ | ~~`product_row_utils.js` 三页统一引入~~ — 2026-12-05 已完成（三页全接入 + 共享模块 4 个缺陷修复 + jsdom 行为契约测试） | — |
 | 🟡 下阶段 | 启用 `staff.login_name` / `password_hash`（**列已存在**） | 1~2 天 |
@@ -2643,6 +2645,11 @@ gray  = ['0.8-黑色']
   `wrinkle_labels/` / `eco_pangburger_redstamp/` / `black_rubber_sandwich_glare/`）。
 - **共享测试库会被别人清表** —— `tests/conftest.py` 全程共用 `worklog_test.db`，
   任何测试里 `DELETE FROM <业务表>` 都会影响后面所有测试。**测试要自建依赖，不要依赖库里的固定 id。**
+- ⭐ **更狠的一层：不只是「清表」，是「整个库被换掉」** —— 2026-12-09 实测：并行 session 跑 pytest 时，
+  后一个 session 的 `pytest_configure` 会**整体覆盖复制**生产库到同一个 `worklog_test.db`，
+  它的 `pytest_unconfigure` 又会**删掉**这个库 → 前一个 session 脚下的库凭空消失 →
+  一堆「像真回归」的红（`no such table: shipping_records` / `product_categories 为空` /
+  「测试库应有 11-24 的出货明细」…）。**根治：测试库按进程唯一**（`worklog_test_<pid>.db`，见 §42.1）。
 - **OCR 引擎的 mock 要对齐全家桶** —— `ocr_pipeline.RecordImageProcessor.extract_ocr` 调的是
   `extract_text_with_conf(...)`，只 mock `extract_text` 会让 pipeline 拿到 MagicMock 并解包失败 →
   OCR 文字为空 → 端点直接 400「OCR 无文字，无法判断」。
@@ -2777,3 +2784,111 @@ gray  = ['0.8-黑色']
 ⚠️ **不该共用的**（产品口径，不是重复）：装柜不注入自适应提示词、
 `is_no_ai_match` 的 400 拦截差异、各页 `mismatchIcon`/`invalidQtyIcon` 口径。
 
+
+## §42 测试基线归零 + 并发抢库根治（2026-12-09）
+
+### 42.1 ⭐ 根治「并发 pytest 抢同一个 worklog_test.db」
+
+**症状**（2026-12-09 15:08 全量回归，19 条红）：失败**全是「测试库像空库」家族** ——
+`no such table: shipping_records` / `product_categories 为空，无法造测试商品` /
+`测试库需要至少 2 个二级分类` / `测试库应有 11-24 的出货明细` / `应有已冲销明细` /
+`seed 脚本应已为「无纺布A白」创建按重量配置`。
+
+**排查（先证伪，再定位）**：
+
+1. **生产库完好** —— `worklog.db` 实测 `user_version=2`、51 张表、staff 54 /
+   product_categories 206（一级 1 · 二级 9 · 三级 87 · 四级 109）/ product 2119 /
+   shipping_orders 1435 / shipping_records 4032 / product_units 83
+   （`无纺布A白` 与 `无纺布 A白` 都已配 `["kg","斤"]`）/ stock_postings 132；
+   `shipping_records.id=2193` 在库（`三文治` / `1.2黑双` / 6589.5 / y / `191支`）
+   → **失败项要的每一条数据生产库里都在** → 不是「数据没了」，是「测试没读到那个库」。
+2. **不是单个文件切库未还原** —— 给每个候选泄漏源后面挂一个读共享库的探针
+   （`tests/test_stock_count_mobile.py`），单跑与两两组合**全绿**（探针单跑 28 passed；
+   `test_mobile_shipping_upload`→30 / `test_ocr_match_event_triggers`→35 /
+   `test_record_upload_match`→29 / `test_shipping_p1_fixes`→41 /
+   `test_shipping_yellow_manual_confirm`→34 / `test_shipping_board_no_image_btn`→37 /
+   `test_shipping_sanma_regex`→44 / `test_shipping_wrinkle_routing`→30）。
+3. **时间线对得上** —— 并行 session 在 14:59–15:00 提交了 `23eec37` + `add774f`；
+   **15:11:17 触发了 Flask dev server 自动重载**（那段时间有人在改代码）；
+   而我的全量回归正跑在 **15:08 → 15:24**。
+
+**根因（机制已实测证实；「当时确实有另一个 session 在跑」是按时间线推断的）**：
+`tests/conftest.py` 用**固定名** `worklog_test.db`。两个 session 并发时：
+
+- 后一个的 `pytest_configure` → `_copy_db_consistent(PROD_DB, TEST_DB)` **整体覆盖**前一个脚下的库；
+- 后一个的 `pytest_unconfigure` → `TEST_DB.unlink()` **把前一个的库删了**；
+- 前一个 session 继续跑 → `sqlite3.connect()` 重新建出一个 **0 字节空文件** → 「像空库」。
+
+**修法（根治，不是绕过）**：测试库**按进程唯一** —— `worklog_test_<pid>.db`
+（`WORKLOG_TEST_DB` 可显式指定；`KEEP_TEST_DB=1` 保留并打印路径；启动时清 6 小时前的孤儿库）。
+并发 session 各用各的库 → 互不干扰。
+
+**证据的边界（别说过头）**：
+
+- ✅ **机制是实测证明的** —— 两个 session 并发时后者覆盖复制 + 删除 → 前者读到 0 字节空库；
+  改成按进程唯一后，**同时跑两个 session 各 55 passed 全绿**（见 §42.1「验证」）。
+- ⚠️ **「当时确实有另一个 session 在跑」是推断，不是观测** —— 依据是时间线
+  （14:59–15:00 的提交 + 15:11:17 的 dev server 重载，正落在我 15:08–15:24 的全量跑区间内）；
+  我没有直接观测到那个进程。
+- ✅ **另一条曾被怀疑的路径已排除** —— 生产库 `user_version=2` → 测试库反向归一化
+  （`_normalize_test_db_to_real`）：红的那次与绿的那次走的是**同一条**归一化路径，
+  且归一化只改库存数量列的类型与量纲，与「表都读不到」这类症状对不上 → 不是它。
+
+⚠️ **这不是「偶发问题」，是这个仓库反复踩的坑** ——
+`docs/2026-11-27-试运行复盘与改进方向.md:390`「并发 pytest 会换掉你脚下的库 … 凭空多出 30 条像真回归的红」、
+`CLAUDE.md §32` 与「踩坑点」节都记过。**根治之前，任何「全量跑出来的红」都先排除这一条，再谈代码。**
+
+**验证**：原失败的 7 个文件 → **102 passed / 1 skipped**；全量 → **0 failed**。
+
+### 42.2 建档脚本扫描范围跟着归档走
+
+- `test_stock_product_retire.py::test_build_scripts_insert_without_retired_columns` 要求
+  `tools/` 里至少扫到 **12** 条 `INSERT INTO product`；commit `23eec37` 把一次性建档脚本
+  （`_insert_qb` / `_insert_zzb` / `_insert_324` …）从 `tools/` 归档到 `scratchtools/`
+  → 只剩 **1** 条 → 报「扫描范围可能失效」。
+- **修法**：`_tools_py_files()` 扫描范围扩到 **`tools/` + `scratchtools/`**
+  （两处都在库内；`scratchtools/` 只是被 `.gitignore` 挡住**新增**，已跟踪文件照常随 clone 走）
+  → 实测扫到 **16** 条，退役列 `stock_quantity` / `aux_quantity` **0 处**。
+- ⭐ **教训**：**静态扫描类测试是仓库级的** —— 脚本搬个目录就可能让它红；
+  这类红**通常不是你刚改的代码坏了**，而是「扫描范围失效」。看到先核对扫描范围。
+
+### 42.3 全量回归基线刷新（2026-12-09）
+
+| 项 | 值 |
+|---|---|
+| 命令 | `python -m pytest tests/ -q --tb=line -rf -p no:warnings` |
+| 结果 | **0 failed / 1391 passed / 2 skipped / 1 xfailed / 95 subtests** |
+| 耗时 | **943.11 s（15 分 43 秒）** |
+| 测试规模 | `tests/` **147 个 .py**（顶层 144 + `tests/regression/` 3）/ **29,951 行** |
+
+**历史基线全部作废**：`33 failed / 1286 passed / 3 skipped / 8 errors`（2026-12-03，commit `88a0edb`）、
+`33 / 1227 / 4 / 8`（11-23）、`37 / 858 / 4 / 8`（11-06）。
+
+⭐ **红灯是怎么清掉的**（不是一把梭，是按根因分组）：
+
+1. CLAHE / 预处理类断言过期 → 按 §40.1 四条标准改断言
+2. `inspect.getsource` 源码形态断言 → 改运行时行为断言
+3. 过期断言（移动端两段式缩略图 / 非 OCR 品类无拍照识别 / `<b>5</b>件` 结构）→ 改写
+4. 真缺陷 → **修生产代码**（`models.DB_PATH` 陈旧再导出改 PEP 562 动态取值、移动端标签按钮 class、tools 退役列清理）
+5. **环境根因**（并发抢库）→ §42.1 根治
+
+⚠️ **跑全量的规矩（2026-12-09 起）**：
+① **必须独占跑** —— 现在测试库按进程唯一，并发也不会互相踩，但**两份结果混在一起看仍然没法定位问题**；
+② 失败先分类：**「像空库」→ 先查 §42.1**；**「扫描/静态断言」→ 先查扫描范围**；**「行为断言」→ 才谈代码**。
+
+### 42.4 2026-12-10 OCR 拆分后复跑：16F+1E 是沙箱删除钩子，不是回归
+
+| 项 | 值 |
+|---|---|
+| 命令 | `KEEP_TEST_DB=1 python -m pytest tests/ -q --tb=line -rf -p no:warnings --basetemp=<独立目录>` |
+| 结果 | **16 failed / 1378 passed / 2 skipped / 1 xfailed / 1 error / 95 subtests passed**（833.62 s） |
+| 失败分布 | 16F + 1E **全部**在 `tests/test_vehicle_maintenance_images.py`，错误体统一是 `SystemExit: 1` + `[safe-delete][SAFE_DELETE_BULK_CONFIRM_REQUIRED]` |
+
+**根因**：WorkBuddy 沙箱的 safe-delete 守卫在**单轮累计删除 ≥50 个文件**后，对测试清理临时图
+（`tests/.tmp_vm_img_upload/...`）直接抛 `SystemExit(1)` → pytest 把清理动作记成 F/E。
+**不是代码回归**：该文件单跑 **16 passed**（退出码 1 同样来自 teardown 的删除守卫，发生在用例全绿之后）；
+OCR 门面契约 + 三引擎测试 **35 passed**，拆分四文件 `compileall` 通过。
+
+⭐ **判读规矩**：在这类沙箱里跑全量，看到「清临时文件」形状的 16F+1E 先归到**环境类**，
+不要当成刚改的代码坏了；要拿纯净基线请在无该钩子的环境跑（12-09 那次 0 failed 即如此）。
+`--basetemp` 用独立新目录 + `KEEP_TEST_DB=1` 只能避开 pytest 自身收尾的删除，避不开测试内部的图片清理。

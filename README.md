@@ -726,8 +726,11 @@ python -m pytest tests/ -v
 2. **✅ `upload` 已改为上传实时双写 E:\BAK\upload**(2026-12-06):原每日快照脚本/计划任务/`E:\BAK_upload` 全部下线,
    15 个上传入口全覆盖(含补齐的点数页),无快照链与恢复歧义。剩余风险:双写是 best-effort,E 盘不可写时只记 warning,
    需靠对账 `upload\` vs `E:\BAK\upload\` 发现缺口
-3. **🔴 无 CI + pytest 长期红灯**:全量基线 33 failed / 8 errors,每次改造只能靠「人工比对 failed 数」防回归。
-   建议加一个 GitHub Actions workflow 跑 pytest + 断言 `failed ≤ 33`,把基线钉成闸门
+3. **🟢 无 CI —— 但 pytest 红灯已归零**:2026-12-09 全量实测 **0 failed / 1391 passed / 2 skipped / 1 xfailed**
+   (旧基线 `33 failed / 8 errors` 已作废)。建议加一个 GitHub Actions workflow 跑 pytest + 断言 `failed == 0`,
+   把「红灯归零」钉成闸门 —— 下次有人写错断言第一时间就红。
+   ⚠️ 2026-12-10 在 WorkBuddy 沙箱复跑为 `16 failed / 1378 passed / 1 error`,全部来自 safe-delete 守卫
+   拦截测试清理临时图(`test_vehicle_maintenance_images.py`),单跑该文件 16 passed —— 属环境噪声,见 `CLAUDE.md §42.4`
 4. **任务流 M2**:打码抢单池 `coding-claim` / `coding-done` / `coding-release` 当前 501 占位;
    ⚠️ 且 `tasks` / `task_items` / `task_images` / `task_events` **4 张表全 0 行** —— 要么做完,要么明确标「实验性」
 5. **装柜自适应提示词未启用**:`loading_processor` 强制 `with_supplement=False`,后续看 YPP 准确率再决定

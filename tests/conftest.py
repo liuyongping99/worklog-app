@@ -157,19 +157,30 @@ def pytest_configure(config):
                     pass
 
 
+def _unlink_with_retry(path, attempts=4, delay=0.4):
+    """删文件，Windows 上偶发「进程刚退、句柄还没放」→ 重试几次。
+
+    删不掉不算致命：_cleanup_stale_test_dbs() 会在下次启动时把孤儿库清掉。
+    """
+    for i in range(attempts):
+        try:
+            if path.exists():
+                path.unlink()
+            return True
+        except OSError:
+            time.sleep(delay)
+    return False
+
+
 def pytest_unconfigure(config):
     """所有测试跑完清理。"""
     if TEST_DB.exists() and not os.environ.get('KEEP_TEST_DB'):
-        try:
-            TEST_DB.unlink()
-        except OSError:
-            pass
+        _unlink_with_retry(TEST_DB)
         # WAL 模式的副作用文件
         for ext in ('-wal', '-shm'):
             aux = TEST_DB.with_name(TEST_DB.name + ext)
             if aux.exists():
-                try: aux.unlink()
-                except OSError: pass
+                _unlink_with_retry(aux)
 
 
 @pytest.fixture(autouse=True)
