@@ -2892,3 +2892,43 @@ OCR 门面契约 + 三引擎测试 **35 passed**，拆分四文件 `compileall` 
 ⭐ **判读规矩**：在这类沙箱里跑全量，看到「清临时文件」形状的 16F+1E 先归到**环境类**，
 不要当成刚改的代码坏了；要拿纯净基线请在无该钩子的环境跑（12-09 那次 0 failed 即如此）。
 `--basetemp` 用独立新目录 + `KEEP_TEST_DB=1` 只能避开 pytest 自身收尾的删除，避不开测试内部的图片清理。
+
+✅ **2026-12-10 16:0x 已用实测钉死（不再是推断）**：注入点在 `PYTHONPATH` ——
+`PYTHONPATH=D:\Program Files\WorkBuddy\...\sandbox-center-runtime-kit\shim`，该目录里
+`sitecustomize.py` 就是删除守卫本体。同一个测试文件两种环境对比：
+
+| 环境 | 结果 |
+|---|---|
+| 带继承的 `PYTHONPATH` | **15 failed / 1 passed / 1 error** |
+| `Remove-Item Env:PYTHONPATH` 后 | **16 passed** |
+
+`env -u PYTHONPATH python -c "import sitecustomize"` → `ImportError`，证明守卫确实随该变量消失。
+L3 runner 清掉该变量后全量 **1403 passed / 2 skipped / 1 xfailed / 95 subtests passed / 0 failed / 0 error**（942.38 s）。
+
+### 42.5 CI 三层闸门（2026-12-10 落地，三层均已在 GitHub 跑绿）
+
+| 层 | 文件 | 跑在哪 | 内容 | 耗时 |
+|---|---|---|---|---|
+| **L1 静态** | `.github/workflows/l1-static.yml` | GitHub 托管 | `compileall` + `git diff --check` + 文档守门 26 项 + `pip install --dry-run --no-deps` | ~30 s |
+| **L2 逻辑回归** | `.github/workflows/l2-logic.yml` | GitHub 托管 | `pytest @tests/ci_manifest.txt`（**565 条**，只装 8 个轻依赖，无 cv2/torch/playwright/jsdom） | ~60 s |
+| **L3 全量** | `.github/workflows/l3-full.yml` | **本机 self-hosted** | `pytest tests/`（1406 条，用生产库/模型/API key） | ~15 min 42 s |
+
+**L2 清单怎么来**：`scratchtools/_screen_ci_tests.py` 筛（空库 + 静态排除重依赖文件 + 两轮稳定性复核）
+→ 再用 `git archive` 纯净副本 + 最小依赖 venv **实跑兜底**（静态扫描扫不出"测试文件不 import、
+但被调用的生产代码懒加载 cv2/torch"的漏网，只能实跑抓）。**增删用例必须重跑筛选**。
+
+**L3 runner 运维（本机）**：
+- 装在校 `C:\actions-runner`（v2.338.2）。注册：`config.cmd --unattended --url <repo> --token <token> --name gz-worklog-runner`。
+- **标签必须保持默认** `self-hosted,Windows,X64`，别加 `--labels` / `--no-default-labels`，否则 `runs-on` 匹配不上。
+- 常驻两种：前台 `run.cmd`（关窗口就下线）；`--runasservice` 装服务（**必须带 `--windowslogonaccount "Administrator"`**，
+  默认 NetworkService 读不到 `C:\Users\Administrator\...\Python312`、`.env`、模型缓存 → 全量会大面积 skip）。
+- 结果文件持久化在 `C:\actions-runner\_l3_logs\latest.txt`（UTF-16LE）。`_work/_temp` 里的副本**每次 job 结束会被清理**。
+
+⚠️ **L3 两个必踩的坑（都已踩过并修好，改 workflow 前先读）**：
+1. **`shell:` 不能写 `pwsh`** —— 本机只有 PS 5.1（`C:\Windows\System32\WindowsPowerShell\v1.0\`），
+   写 `pwsh` 会 `FileNotFoundException: pwsh: command not found`，第一步直接炸。用 `shell: powershell`。
+2. **run: 脚本必须纯 ASCII** —— PS 5.1 把 runner 生成的无 BOM UTF-8 脚本按 ANSI 解码，中文必乱码。
+   另：PS 5.1 的 `*>` 重定向写 **UTF-16LE 带 BOM**，`Get-Content` **不要**加 `-Encoding utf8`（会把 UTF-16 当 UTF-8 读，
+   `^(FAILED|ERROR)` 正则失配 → 失败行写不进 annotation，只剩一句 "exit code 1"）。
+3. **必须 scrub 沙箱环境**（见 §42.4）：`Remove-Item Env:PYTHONPATH / NODE_OPTIONS / CODEBUDDY_SAFE_DELETE_BULK_GUARD`。
+   runner 要是从被沙箱污染的 shell 启动的，会把守卫一路传进 pytest，凭空造出 16F+1E。

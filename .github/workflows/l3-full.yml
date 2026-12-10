@@ -15,6 +15,10 @@ name: L3 全量回归（self-hosted 本机）
 on:
   push:
     branches: [main]
+    # 纯文档改动不影响 pytest，不必占本机 15 分钟跑全量（L1 仍会跑文档守门）。
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   workflow_dispatch:
 
 permissions:
