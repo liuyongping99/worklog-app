@@ -249,7 +249,7 @@ def get_label_profile(product_name: str) -> LabelProfile:
 - 在低谷处切片 → 候选子图 list[np.ndarray]
 - **过滤**:丢掉高度 < `min_subimg_height` 的子图
 - **截断**:若子图数 > `cfg['max_subimgs']` → 只保留前 N 个(其余合并到最后一片)
-- 若过滤后 ≤ 1 个子图 → 返回 [原图](避免无意义切分)
+- 若过滤后 ≤ 1 个子图 → 返回原图（避免无意义切分）
 
 **`_compute_dynamic_row_split_params(h)`**:按图高计算 `min_gap_height` / `min_subimg_height`,对不同尺寸 label 自动适配:
 - `est_row_height = max(20, h // 12)`(假设 4-12 行布局)

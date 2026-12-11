@@ -608,7 +608,7 @@ def _compute_dynamic_row_split_params(h: int) -> dict:
 def _row_split_preprocess(img_np: np.ndarray, cfg: dict) -> list:
     """水平投影找行间隙 → 切片 → 过滤 + 截断 → 返回子图列表。
 
-    0 段或 1 段时返回 [原图](避免无意义切分)。
+    0 段或 1 段时返回原图（避免无意义切分）。
     """
     try:
         if img_np is None or img_np.size == 0 or img_np.ndim != 3 or img_np.shape[-1] != 3:
@@ -709,7 +709,7 @@ git commit -m "feat(ocr): _row_split_preprocess 自适应行切片
 - _compute_dynamic_row_split_params(h)按图高算 min_gap/min_subimg
 - _row_split_preprocess:水平投影 → 找密度低谷 → 切片 → 过滤 → 截断
 - max_subimgs 上限保护(避免切太细)
-- 0/1 段时返回 [原图](不切)
+- 0/1 段时返回原图（不切）
 - 异常降级:任何异常返回 [原图] + logger.warning
 - 单行图、单子图、2D 输入等边界 case 测过"
 ```
@@ -1303,7 +1303,7 @@ def extract_text(self, image_bytes, label_profile: Optional[LabelProfile] = None
         image_bytes: 图片字节流。
         label_profile: None = 通用 _ocr;LabelProfile 实例 = 走对应 OCR + 预处理。
 
-    preprocess_fn 可返回 np.ndarray(单图)或 list[np.ndarray](多图切片,逐图 OCR 后拼接)。
+    preprocess_fn 可返回 np.ndarray（单图）或 list[np.ndarray]（多图切片，逐图 OCR 后拼接）。
     """
     try:
         self._ensure_model()
