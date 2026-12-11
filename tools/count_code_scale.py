@@ -125,8 +125,8 @@ def main():
             continue
         if os.path.splitext(fn)[1].lower() not in EXTS:
             continue
-        if fn.startswith('.') or fn in ('CLAUDE.md', 'README.md'):
-            if fn in ('CLAUDE.md', 'README.md'):
+        if fn.startswith('.') or fn in ('CLAUDE.md', '开发说明README.MD'):
+            if fn in ('CLAUDE.md', '开发说明README.MD'):
                 root_files.append((fn, count_lines(p)))
             continue
         root_files.append((fn, count_lines(p)))

@@ -13,6 +13,7 @@
 | 后端接口的逐端点说明 / 参数 / 设计原则 | [`docs/guide/后端接口.md`](docs/guide/后端接口.md) |
 | 长期规划 / 演进路线 / 移动端形态决策 | [`docs/reference/roadmap.md`](docs/reference/roadmap.md) |
 | 面向人的功能介绍（能干什么、凭什么可信） | [`docs/reference/功能亮点.md`](docs/reference/功能亮点.md) |
+| 人类工程手册（系统怎么搭/模块实现/启动/踩坑） | [`开发说明README.MD`](开发说明README.MD) |
 | 任务流 M1 用户手册 | [`docs/reference/任务流M1手册.md`](docs/reference/任务流M1手册.md) |
 | 商品档案批量维护 SOP（可复用流程） | [`docs/runbook/商品档案批量维护SOP.md`](docs/runbook/商品档案批量维护SOP.md) |
 | 历史快照（体检 / 测试债 / 基线归零 / 库存阶段 / 长案例坑 / 试运行复盘） | [`docs/history/`](docs/history/) |
@@ -248,7 +249,7 @@ worklog-app/
 ├── start_server.bat        # Windows 启动脚本
 ├── setup_startup.ps1       # Windows 自启动 PowerShell 脚本
 ├── setup_firewall.bat      # 防火墙放行脚本（29 行）
-├── README.md               # 面向人看的项目说明（459 行 / 41,818 B）
+├── 开发说明README.MD       # 面向人的工程手册（系统怎么搭/模块实现/启动/踩坑）
 ├── paddle_engine_dump.py   # PaddleOCR 引擎调试转储（518 行）
 ├── patch_lines.txt         # 临时补丁片段（5 行）
 └── scratchpad.md           # 空占位文件
@@ -1082,7 +1083,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 - [x] ~~独立点数工具（会话 + 拍照 + 标记 + 导出 CSV）~~ — 已完成（2026-08-17）
 - [x] ~~出货 YPP 规则冲突核查页（`/shipping-ypp-review`）~~ — 已完成（2026-08-22）
 - [x] ~~OCR 糊图标记（`avg_conf < 0.5` → reason 追加"建议重拍"）~~ — 已完成（2026-08-10）
-- [x] ~~CLAUDE.md / README.md 数据对账（订单 758/199/22、audit 7023、ocr 1083、placement 2104、staff 7、product_units 77）~~ — 已完成（2026-08-23）
+- [x] ~~CLAUDE.md / 开发说明README.MD 数据对账（订单 758/199/22、audit 7023、ocr 1083、placement 2104、staff 7、product_units 77）~~ — 已完成（2026-08-23）
 - [x] ~~placement 期望值兜底（`unit='支'` + 备注无支数 → 用 quantity 核对）~~ — 已完成（2026-09-03，`_helpers.compute_placement_expected_zhi`）
 - [x] ~~拷贝纸/日本纸 行级双按钮 + 标签图落 `shipping_images(source='copy_paper_label')`~~ — 已完成（2026-09-09，`copy_paper_images` 专表废弃）
 - [x] ~~placement 三页对齐（入库补 12 端点 + 清点弹框移植；三页统一带 `/unload`）~~ — 已完成（2026-09-09）

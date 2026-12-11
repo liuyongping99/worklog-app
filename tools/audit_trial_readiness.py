@@ -6,7 +6,7 @@
   ② tools/ 构成:长期守门工具 vs 一次性建档/裁图脚本(堆积风险)
   ③ 全站原生弹框残留:alert/confirm/prompt(嵌入式浏览器里会冻页)
   ④ 模板内联 JS 体量:单页脚本块大小(前端复杂度集中点)
-  ⑤ 文档体量:CLAUDE.md / README.md / docs/ 的膨胀趋势
+  ⑤ 文档体量:CLAUDE.md / 开发说明README.MD / docs/ 的膨胀趋势
   ⑥ 数据库规模:表数与关键表行数
 
 用法:
@@ -162,7 +162,7 @@ def inline_js_size():
 
 def docs_size():
     sec("⑤ 文档体量")
-    for p in ('CLAUDE.md', 'README.md'):
+    for p in ('CLAUDE.md', '开发说明README.MD'):
         fp = os.path.join(ROOT, p)
         if os.path.exists(fp):
             print("  %-42s %6d 行" % (p, count(fp)))
