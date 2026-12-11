@@ -1460,7 +1460,7 @@ Get-Content "D:\BAK\logs\backup_$(Get-Date -Format 'yyyy-MM-dd').log" -Tail 20
 ## §40 2026-12-06 测试债清理（历史）
 
 📄 全文下沉 → [`docs/history/测试债清理.md`](docs/history/测试债清理.md)（190 行）。判定「断言过期」的四条标准与 5 类失败根因分类见正文 §40.1–§40.8。
-当前基线以 [`docs/history/测试基线归零.md`](docs/history/测试基线归零.md) §42.3 与下方「CI 三层闸门」为准。
+当前基线以本文件下方「CI 三层闸门」节为准（L3 实跑条数、L2 清单条数、已知抖动与复核命令都在那里）。[`docs/history/测试基线归零.md`](docs/history/测试基线归零.md) §42.3 是 2026-12-09 当时的历史基线，只作溯源，不作现状源。
 
 ## §41 三页共用化 · 摆放图计数 JS（历史）
 
