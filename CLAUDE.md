@@ -17,9 +17,11 @@
 | 任务流 M1 用户手册 | [`docs/reference/任务流M1手册.md`](docs/reference/任务流M1手册.md) |
 | 商品档案批量维护 SOP（可复用流程） | [`docs/runbook/商品档案批量维护SOP.md`](docs/runbook/商品档案批量维护SOP.md) |
 | 历史快照（体检 / 测试债 / 基线归零 / 库存阶段 / 长案例坑 / 试运行复盘） | [`docs/history/`](docs/history/) |
-| 技术设计方案与实施计划（superpowers 产物） | [`docs/superpowers/plans/`](docs/superpowers/plans/) · [`specs/`](docs/superpowers/specs/) |
+| 技术设计方案与实施计划（superpowers 产物，**规划稿非现状**） | [`docs/superpowers/plans/`](docs/superpowers/plans/) · [`specs/`](docs/superpowers/specs/) |
 
 命名约定：`guide/` = 日常查阅的活文档，`reference/` = 介绍与规划，`runbook/` = 操作流程，`history/` = 已归档快照（日期写在文件内首行，不进文件名）。
+
+> ⚠️ **`docs/superpowers/` 全是规划阶段产物，不是事实源**：`plans/` 与 `specs/` 里的方案、行数、端点、表结构、时间线都是动工前的设计稿，**与当前代码可能有偏差**。引用它们只能用来理解**设计意图和历史决策背景**；**任何现状事实（行数 / 端点 / 字段 / 口径 / 是否已实现）一律以实际代码与实测数据为准**（实测入口见 [`docs/guide/后端接口.md`](docs/guide/后端接口.md) 的复核命令）。不要把 superpowers 里的数字或"计划要做"当成现状抄进本文件或对外结论。
 
 > **数据快照 = 2026-11-06**。本文件所有行数 / 文件数 / 数据行数均为该日实测值。
 >
