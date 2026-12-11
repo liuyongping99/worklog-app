@@ -730,7 +730,7 @@ python -m pytest tests/ -v
    (旧基线 `33 failed / 8 errors` 已作废)。建议加一个 GitHub Actions workflow 跑 pytest + 断言 `failed == 0`,
    把「红灯归零」钉成闸门 —— 下次有人写错断言第一时间就红。
    ⚠️ 2026-12-10 在 WorkBuddy 沙箱复跑为 `16 failed / 1378 passed / 1 error`,全部来自 safe-delete 守卫
-   拦截测试清理临时图(`test_vehicle_maintenance_images.py`),单跑该文件 16 passed —— 属环境噪声,见 `CLAUDE.md §42.4`
+   拦截测试清理临时图(`test_vehicle_maintenance_images.py`),单跑该文件 16 passed —— 属环境噪声,见 `docs/history/2026-12-09-测试基线归零.md` §42.4
 4. **任务流 M2**:打码抢单池 `coding-claim` / `coding-done` / `coding-release` 当前 501 占位;
    ⚠️ 且 `tasks` / `task_items` / `task_images` / `task_events` **4 张表全 0 行** —— 要么做完,要么明确标「实验性」
 5. **装柜自适应提示词未启用**:`loading_processor` 强制 `with_supplement=False`,后续看 YPP 准确率再决定

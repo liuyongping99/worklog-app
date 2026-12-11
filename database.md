@@ -1,17 +1,18 @@
 # 数据库表与模式说明（`worklog.db`）
 
-> 从 `CLAUDE.md`「## 数据库」节抽离（2026-12-05）。`CLAUDE.md` 只保留每表一行的简要说明，本文件是表级详细文档。
+> 从 `CLAUDE.md`「## 数据库」节抽离（2026-12-05 抽离，2026-12-11 复核行数）。`CLAUDE.md` 现只留表名速查与链接，本文件是表级详细文档。
 >
-> **实测口径**（2026-12-05 15:59，只读连接）：SQLite / WAL，`user_version=2`；
+> **实测口径**（2026-12-11，只读连接）：SQLite / WAL，`user_version=2`；
 > **50 张表**（49 张业务表 + 1 张临时表 `_cleanup_safety_2026_07_30`）、**67 个索引**（53 显式 + 14 个 UNIQUE 隐式 autoindex）、**0 个视图**。
-> `CLAUDE.md` §39 的「48 张表 / 64 索引」是 2026-11-26 历史快照：此后新增了 `utility_patrols` / `utility_patrol_images` 两张表，索引随 UNIQUE 约束增加。
+> `docs/history/2026-11-26-全面体检.md` §39.2 的「48 张表 / 64 索引」是 2026-11-26 历史快照：此后新增了 `utility_patrols` / `utility_patrol_images` 两张表，索引随 UNIQUE 约束增加。
 >
-> ⚠️ **表行数是活库快照，会随使用漂移** —— 对账/刷新流程：
-> 1. `python tools/_compare_database_md.py` —— 只读连接，输出行数 / 表集合 / 字段 / 索引 / source 分布漂移清单
-> 2. `python tools/_sync_database_md_snapshots.py` —— 按实测写回本文件与 `CLAUDE.md` 的当前快照（带命中断言，`newline=''` 保 LF）
-> 3. 重跑第 1 步确认 0 漂移，再跑 `tools/audit_claude_md_section_f.py`
-> ⚠️ `tools/_audit_claude_md.py` 只**打印**事实数据、不写文档，且会 `create_app()` 连带触发 `init_db()`（写操作），别当刷新命令用。
-> 本文件的行数统一标 2026-12-05 15:59 实测值；字段/约束来自 `sqlite_master` + `PRAGMA table_info/index_list/foreign_key_list`。
+> ⚠️ **表行数是活库快照，会随使用漂移** —— 对账/刷新流程（脚本都在 `scratchtools/`，不属主程序引用）：
+> 1. `python scratchtools/_compare_database_md.py` —— 只读连接，输出行数 / 表集合 / 字段 / 索引 / source 分布漂移清单
+> 2. `python scratchtools/_refresh_database_md_rows.py --apply` —— 按结构定位 + 实测取数写回**本文件**（幂等，可反复跑；先不带 `--apply` 演练看 diff）
+> 3. 重跑第 1 步确认 0 漂移，再跑 `python tools/audit_claude_md_section_f.py`
+> ⚠️ `scratchtools/_audit_claude_md.py` 只**打印**事实数据、不写文档，且会 `create_app()` 连带触发 `init_db()`（写操作），别当刷新命令用。
+> ⚠️ `scratchtools/_sync_database_md_snapshots.py` 是 2026-12-05 的**一次性**脚本（写死旧值 + 命中即断言），数字变了会直接失败 → 刷新请用第 2 步。
+> 本文件的行数统一标 2026-12-11 实测值；字段/约束来自 `sqlite_master` + `PRAGMA table_info/index_list/foreign_key_list`。
 
 ## 目录
 
@@ -41,7 +42,7 @@
 | 入库 | `inbound_orders` | `inbound_records` | `inbound_images` |
 | 装柜 | `loading_orders` | `loading_order_records` | `loading_order_images` |
 
-2026-12-05 实测：出货 1,404 订单 / 3,935 记录 / 9,381 图片；入库 403 / 1,268 / 1,150；装柜 28 / 138 / 322。
+2026-12-11 实测：出货 1,448 订单 / 4,056 记录 / 9,732 图片；入库 413 / 1,303 / 1,174；装柜 28 / 138 / 322。
 
 ### 通用模式
 
@@ -75,12 +76,12 @@
 | `manual_count` | INTEGER | 直接录入的支数 |
 | `is_unload` | INTEGER | 卸货标记，默认 0 |
 
-**`source` 实测分布（2026-12-05）**：
+**`source` 实测分布（2026-12-11）**：
 
 | 业务 | upload | placement | ai | copy_paper_label |
 | --- | --- | --- | --- | --- |
-| 出货 | 5,260 | 3,035 | 1,002 | 84 |
-| 入库 | 835 | 28 | 287 | 未接入 |
+| 出货 | 5,402 | 3,188 | 1,054 | 88 |
+| 入库 | 849 | 28 | 297 | 未接入 |
 | 装柜 | 272 | 39 | 11 | 0 |
 
 > 装柜 `copy_paper_label` 仍为 0（2026-10-15 PC + 移动端 UI 已就绪，待真机首次上传后回填非零值）。
@@ -88,7 +89,7 @@
 
 ### `shipping_orders` — 出货订单头
 
-**行数**：1,404　**模型**：`ShippingOrder`（`models/orders.py`）
+**行数**：1,448　**模型**：`ShippingOrder`（`models/orders.py`）
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -107,33 +108,33 @@
 
 ### `shipping_records` — 出货明细
 
-**行数**：3,935　**模型**：`ShippingRecord`
+**行数**：4,056　**模型**：`ShippingRecord`
 字段：`id` / `order_pk` / `product_name` / `specification` / `quantity`(TEXT) / `unit`(默认 `支`) / `remark` / `created_at` / `sort_order` / `verified` / `verified_warnings`(JSON)。
 **索引**：`idx_shipping_records_order_pk`（**非 UNIQUE**，仅加速按单查询）；FK `order_pk → shipping_orders.id`。
 **注意**：`remark` 是 YPP 支数/散码与单位提示的源头（`check_remark` / `calc_hint` / `get_ypp` 在 `blueprints/_helpers.py`）。
 
 ### `shipping_images` — 出货图片
 
-**行数**：9,381　**模型**：`ShippingImage`
+**行数**：9,732　**模型**：`ShippingImage`
 字段：通用图片表 20 列（见上）。
 **约束**：FK `order_pk → shipping_orders.id`；索引 `idx_shipping_images_order_pk` / `idx_shipping_images_record_pk`。
 **注意**：`source_tag` 白名单三页一致；`copy_paper_label` 是免 AI 比对标签图唯一入口（不做 OCR）。
 
 ### `inbound_orders` — 入库订单头
 
-**行数**：403　**模型**：`InboundOrder`
+**行数**：413　**模型**：`InboundOrder`
 字段：`id` / `date` / `supplier` / `order_num` / `created_at` / `is_locked` / `order_note` / `user_id` / `doc_number` / `img_cols` / `warehouse_id`。
 ⚠️ 入库订单**没有** `customer`，只有 `supplier`；`date` / `supplier` / `is_locked` 是基本字段。
 
 ### `inbound_records` — 入库明细
 
-**行数**：1,268　**模型**：`InboundRecord`
+**行数**：1,303　**模型**：`InboundRecord`
 字段同 `shipping_records`（`order_pk` / `product_name` / `specification` / `quantity` / `unit` / `remark` / `sort_order` / `verified` / `verified_warnings`）。
 **约束**：FK `order_pk → inbound_orders.id`。
 
 ### `inbound_images` — 入库图片
 
-**行数**：1,150　**模型**：`InboundImage`
+**行数**：1,174　**模型**：`InboundImage`
 字段：通用图片表 20 列。
 **约束**：FK `order_pk → inbound_orders.id`。
 **注意**：入库页尚未接入 `copy_paper_label`（缺端点 + 前端守卫 + 移动端标签按钮）；`placement` 已投入使用。
@@ -165,7 +166,7 @@
 
 | 表 | 归属 | 行数 | `image_id` 指向 | 图来源 |
 | --- | --- | --- | --- | --- |
-| `placement_marks` | 出货摆放图点击标记 | 11,433 | `shipping_images.id` | `shipping_images(source='placement')` |
+| `placement_marks` | 出货摆放图点击标记 | 12,069 | `shipping_images.id` | `shipping_images(source='placement')` |
 | `inbound_placement_marks` | 入库摆放图点击标记 | 65 | `inbound_images.id` | `inbound_images(source='placement')` |
 | `loading_placement_marks` | 装柜摆放图点击标记 | 0 | `loading_order_images.id` | `loading_order_images(source='placement')` |
 
@@ -256,7 +257,7 @@
 - `idx_pc_parent` / `idx_parent` — 都建在 `parent_id` 上（重复）
 - FK `parent_id → product_categories.id`（自引用）；三级索引对是历史重复创建，别误以为有额外语义
 
-**实测层级（2026-12-05）**：
+**实测层级（2026-12-11）**：
 
 | level | 行数 | 编码长度 | 含义 | 示例 |
 | --- | --- | --- | --- | --- |
@@ -270,7 +271,7 @@
 **树完整性（只读实测）**：206 行无重码、无父缺失、**所有子节点编码都以父编码为前缀**；根 `0` 的 `parent_id IS NULL`。`product.category_id` 落点：level 2 有 20 个商品、level 3 有 841 个、level 4 有 1,258 个 —— 商品主要挂在最细层。
 
 **业务用途**：
-- `product.category_id` 外键指向本表；批量维护时的 `category_id` 双断言见 `CLAUDE.md` 末「商品档案批量维护 SOP」
+- `product.category_id` 外键指向本表；批量维护时的 `category_id` 双断言见 [`docs/runbook/商品档案批量维护SOP.md`](docs/runbook/商品档案批量维护SOP.md)
 - **品类码 `0105`–`0108` 用于免 AI 比对判定**：`NO_AI_MATCH_CATEGORY_CODES = ('0105','0106','0107','0108')`。注意标准名「**腊**光纸」与 `shipping_records` 里实际写的「**蜡**光纸」是同一个品类，代码关键词含两个字，别当错别字删
 - 分类树曾按 `category_code` 排序整理（见 `CLAUDE.md` 已办项）；新增节点必须保证编码前缀 = 父编码，否则前缀判定失效
 
@@ -293,7 +294,7 @@
 
 ### `product_stock` — 当前库存（仓库 × SKU）
 
-**行数**：586　**模型**：`ProductStock`
+**行数**：645　**模型**：`ProductStock`
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -307,11 +308,11 @@
 
 **约束**：`UNIQUE(warehouse_id, product_id)`（隐式 autoindex）+ `idx_product_stock_wh` / `idx_product_stock_product`。
 
-⭐ **逐 SKU 上线**：2,119 个 SKU 中仅 586 个有 `product_stock` 行。上线**没有「改 flag」后门**——合法入口只有「盘点」（余额=实盘数）与「归零」（余额真 0）；`is_tracking=0` 对外显示 0 + 灰角标，与「真 0」是两回事。停用不写流水、内部累计保留；重新启用必须重走盘点/归零。
+⭐ **逐 SKU 上线**：2,119 个 SKU 中仅 645 个有 `product_stock` 行。上线**没有「改 flag」后门**——合法入口只有「盘点」（余额=实盘数）与「归零」（余额真 0）；`is_tracking=0` 对外显示 0 + 灰角标，与「真 0」是两回事。停用不写流水、内部累计保留；重新启用必须重走盘点/归零。
 
 ### `stock_ledger` — 库存流水（一切的唯一来源）
 
-**行数**：823　**模型**：`StockLedger`
+**行数**：1,042　**模型**：`StockLedger`
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -343,7 +344,7 @@
 
 ### `stock_postings` — 过账批次
 
-**行数**：91　**模型**：`StockPosting`
+**行数**：144　**模型**：`StockPosting`
 字段：`id` / `biz_type` NN 默认 `inbound` / `order_pk` NN / `warehouse_id` NN / `posted_at` NN / `operator_id` / `operator_name` / `status` NN 默认 `posted`（`posted` / `reversed`）/ `reversed_at` / `posted_count` NN / `posted_qty` NN（×10000 物理值）/ `skipped_count` NN / `note`。
 **约束**：`idx_stock_postings_order`；FK `warehouse_id → warehouses.id`。一次点「过账」= 一个批次。
 
@@ -356,13 +357,13 @@
 
 ### `stock_counts` — 盘点单
 
-**行数**：77　**模型**：`StockCount`
+**行数**：98　**模型**：`StockCount`
 字段：`id` / `warehouse_id` NN 默认 1 / `title` NN / `remark` / `status` NN 默认 `open`（`open` / `closed`）/ `total_items` / `counted_items` / `diff_items` / `created_by` / `created_at` NN / `as_of` NN ⭐基准时点 / `closed_at`。
 **约束**：FK `warehouse_id → warehouses.id`。前端 `/stock-count`、移动端 `/m/stock-count` 均已接。
 
 ### `stock_count_items` — 盘点明细
 
-**行数**：178　**模型**：`StockCountItem`
+**行数**：228　**模型**：`StockCountItem`
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -394,14 +395,14 @@
 
 ### `audit_log` — 操作审计日志
 
-**行数**：23,130　**模型**：`AuditLog`
+**行数**：23,977　**模型**：`AuditLog`
 字段：`id` PK / `action` NN / `entity_type` / `entity_id` / `user_id` / `detail` / `created_at` NN。
 **索引**：`idx_audit_log_entity` / `idx_audit_log_created_at`。
 **用途**：所有改账操作留痕（含定点迁移那次 `stock_ledger` 重建）。移动端 `/m/*` 可任意设 `session.operator_id` 时，这里记的是被冒用的人名（安全高风险区）。
 
 ### `ocr_match_event` — OCR 标签匹配事件
 
-**行数**：5,294　**模型**：`OcrMatchEvent`
+**行数**：5,534　**模型**：`OcrMatchEvent`
 
 | 字段 | 说明 |
 | --- | --- |
@@ -481,7 +482,7 @@
 | `fire_check_images` | 5 | `id` / `record_pk` NN / `file_name` NN / `month_dir` NN / `original_name` / `created_at`；`idx_fire_check_images_record_pk` |
 | `stock_out_items` | 3 | `id` / `name` NN / `color` NN / `created_at` NN — 缺货登记 |
 | `voice_phrase_mapping` | 0 | `id` / `phrase` NN / `product_id` NN → `product.product_id` / `spec_hint` / `source` NN 默认 `user_confirmed` / `use_count` NN / `status` NN 默认 `pending` / `created_at` / `last_used_at`；索引 `idx_voice_phrase` / `idx_voice_status` + 隐式。**三档管线写完了，自学习没跑起来（0 行）** |
-| `daily_order_check` | 42 | `id` / `scope` NN 默认 `shipping`（`shipping`/`inbound`/`loading`）/ `date` NN / `manual_total` NN / `remark` NN / `user_id` / `created_at` / `updated_at`；**`UNIQUE(scope, date)`** → 一天一条，重复填是 upsert 不是追加；`idx_daily_order_check_scope_date` |
+| `daily_order_check` | 47 | `id` / `scope` NN 默认 `shipping`（`shipping`/`inbound`/`loading`）/ `date` NN / `manual_total` NN / `remark` NN / `user_id` / `created_at` / `updated_at`；**`UNIQUE(scope, date)`** → 一天一条，重复填是 upsert 不是追加；`idx_daily_order_check_scope_date` |
 
 ---
 
@@ -489,13 +490,13 @@
 
 ### `utility_patrols` — 水电巡检记录
 
-**行数**：1
+**行数**：2
 字段：`id` / `date` NN / `location` / `water_reading` REAL / `electric_reading` REAL / `fault_info` / `status` NN 默认 `normal` / `remark` / `user_id` / `created_at` / `updated_at`。
 **索引**：`idx_utility_patrols_date` / `idx_utility_patrols_status`。
 
 ### `utility_patrol_images` — 巡检图片
 
-**行数**：2
+**行数**：4
 字段：`id` / `record_pk` NN → `utility_patrols.id` / `file_name` NN / `month_dir` NN / `original_name` / `created_at`。
 **索引**：`idx_utility_patrol_images_record_pk`。结构与 `fire_check_images` / `vehicle_maintenance_images` 同构（挂 `record_pk` + `month_dir`）。
 
@@ -546,4 +547,4 @@
 ### 11.4 维护 SOP 索引
 
 商品档案批量维护四步（缺一不可）：**WAL 备份 → 备份内存副本演练 → 显式清单 + 断言事务 → 独立进程复核**。
-「清空后插入」= 同事务 `DELETE` + `INSERT`（显式 id 清单 + `category_id` 双断言），总数不变；编号集合也可能位移，删前必须按「节点内编号集合 == 显式 id 清单」双断言。详细 SOP 见 `CLAUDE.md` 末「商品档案批量维护 SOP」。
+「清空后插入」= 同事务 `DELETE` + `INSERT`（显式 id 清单 + `category_id` 双断言），总数不变；编号集合也可能位移，删前必须按「节点内编号集合 == 显式 id 清单」双断言。详细 SOP 见 [`docs/runbook/商品档案批量维护SOP.md`](docs/runbook/商品档案批量维护SOP.md)。

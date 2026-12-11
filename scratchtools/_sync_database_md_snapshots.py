@@ -1,5 +1,8 @@
 # -*- coding: utf-8 -*-
-"""按 2026-12-05 15:59 只读实测，同步 database.md 与 CLAUDE.md 的行数快照。"""
+"""按 2026-12-05 15:59 只读实测，同步 database.md 的行数快照。
+
+（2026-12-11 起 CLAUDE.md 简表已下沉为「表名速查 + 链接」，本脚本不再写 CLAUDE.md。）
+"""
 import sqlite3
 from pathlib import Path
 
@@ -64,32 +67,9 @@ for old, new in REPL_DB:
 dbp.write_text(db, encoding='utf-8', newline='')
 print(f'database.md 替换 {hits} 处')
 
-# CLAUDE.md 简表：按整行精确替换（§39 历史快照不动）
-clp = ROOT / 'CLAUDE.md'
-cl = clp.read_text(encoding='utf-8')
-OLD_DESC = {
-    'shipping_images': '出货图片（行级图 + 摆放图 + 标签图）',
-    'placement_marks': '出货摆放图点击标记',
-    'product_stock': '当前库存（仓库 × SKU，`UNIQUE(warehouse_id, product_id)`）',
-    'stock_ledger': '**库存流水，一切的唯一来源**，`UNIQUE(uniq_key)` + 3 个守卫触发器',
-    'stock_postings': '过账批次（status: posted/reversed）',
-    'stock_counts': '盘点单（status: open/closed，带 `as_of` 基准时点）',
-    'stock_count_items': '盘点明细，`UNIQUE(count_id, product_id)`，`counted_at` 是并发令牌',
-    'audit_log': '操作审计日志',
-    'ocr_match_event': 'OCR 匹配事件（record_ocr / ai_match / human_verify），**不参与半角化**',
-    'daily_order_check': '日终盘点手填单据总量，`UNIQUE(scope, date)`',
-}
-OLD_NUM = {'shipping_images': '9,359', 'placement_marks': '11,397',
-           'product_stock': '570', 'stock_ledger': '796', 'stock_postings': '90',
-           'stock_counts': '73', 'stock_count_items': '161', 'audit_log': '23,092',
-           'ocr_match_event': '5,274', 'daily_order_check': '41'}
-hits2 = 0
-for t, desc in OLD_DESC.items():
-    old = f'| `{t}` | {desc} | {OLD_NUM[t]} |'
-    new = f'| `{t}` | {desc} | {R[t]:,} |'
-    n = cl.count(old)
-    assert n == 1, f'CLAUDE.md 期望 1 处命中，实际 {n}: {old[:55]}'
-    cl = cl.replace(old, new, 1)
-    hits2 += 1
-clp.write_text(cl, encoding='utf-8', newline='')
-print(f'CLAUDE.md 替换 {hits2} 处')
+# CLAUDE.md 简表：2026-12-11 起已下沉（该节只留表名速查 + 链接，不再存行数）→
+# 本脚本只维护 database.md，不再写 CLAUDE.md。
+# 理由：行数会漂移，两边各存一份就得每次同步两处；下沉后单一数据源 = database.md。
+# 若要恢复：先把 CLAUDE.md「### 表名速查」换回带行数的表，再从这里接回 OLD_DESC/OLD_NUM。
+print('CLAUDE.md 简表已下沉（2026-12-11），本脚本只同步 database.md')
+

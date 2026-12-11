@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
-"""一次性对账脚本：database.md 的快照 vs worklog.db 只读实测。"""
-import json
+"""只读对账脚本：database.md 的快照 vs worklog.db 实测（不写任何文件）。"""
 import re
 import sqlite3
 from pathlib import Path
@@ -88,7 +87,7 @@ for grp in ('shipping', 'inbound', 'loading'):
         else (f'{grp}_orders', f'{grp}_records', f'{grp}_images')
     print(' ', grp, [actual[t]['rows'] for t in names])
 
-# 7. 文档里声明的刷新脚本是否真的存在
-import os
-for p in ('tools/_audit_claude_md.py',):
+# 7. 文档里声明的刷新脚本是否真的存在（2026-12-11 修正路径：这些脚本都在 scratchtools/）
+for p in ('scratchtools/_refresh_database_md_rows.py',
+          'scratchtools/_audit_claude_md.py'):
     print('\n刷新脚本存在:', p, (ROOT / p).is_file())
