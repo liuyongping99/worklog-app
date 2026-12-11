@@ -4,7 +4,7 @@
 >
 > **实测口径**（2026-12-11，只读连接）：SQLite / WAL，`user_version=2`；
 > **50 张表**（49 张业务表 + 1 张临时表 `_cleanup_safety_2026_07_30`）、**67 个索引**（53 显式 + 14 个 UNIQUE 隐式 autoindex）、**0 个视图**。
-> `docs/history/2026-11-26-全面体检.md` §39.2 的「48 张表 / 64 索引」是 2026-11-26 历史快照：此后新增了 `utility_patrols` / `utility_patrol_images` 两张表，索引随 UNIQUE 约束增加。
+> `docs/history/全面体检.md` §39.2 的「48 张表 / 64 索引」是 2026-11-26 历史快照：此后新增了 `utility_patrols` / `utility_patrol_images` 两张表，索引随 UNIQUE 约束增加。
 >
 > ⚠️ **表行数是活库快照，会随使用漂移** —— 对账/刷新流程（脚本都在 `scratchtools/`，不属主程序引用）：
 > 1. `python scratchtools/_compare_database_md.py` —— 只读连接，输出行数 / 表集合 / 字段 / 索引 / source 分布漂移清单
@@ -271,7 +271,7 @@
 **树完整性（只读实测）**：206 行无重码、无父缺失、**所有子节点编码都以父编码为前缀**；根 `0` 的 `parent_id IS NULL`。`product.category_id` 落点：level 2 有 20 个商品、level 3 有 841 个、level 4 有 1,258 个 —— 商品主要挂在最细层。
 
 **业务用途**：
-- `product.category_id` 外键指向本表；批量维护时的 `category_id` 双断言见 [`docs/runbook/商品档案批量维护SOP.md`](docs/runbook/商品档案批量维护SOP.md)
+- `product.category_id` 外键指向本表；批量维护时的 `category_id` 双断言见 [`docs/runbook/商品档案批量维护SOP.md`](../runbook/商品档案批量维护SOP.md)
 - **品类码 `0105`–`0108` 用于免 AI 比对判定**：`NO_AI_MATCH_CATEGORY_CODES = ('0105','0106','0107','0108')`。注意标准名「**腊**光纸」与 `shipping_records` 里实际写的「**蜡**光纸」是同一个品类，代码关键词含两个字，别当错别字删
 - 分类树曾按 `category_code` 排序整理（见 `CLAUDE.md` 已办项）；新增节点必须保证编码前缀 = 父编码，否则前缀判定失效
 
@@ -547,4 +547,4 @@
 ### 11.4 维护 SOP 索引
 
 商品档案批量维护四步（缺一不可）：**WAL 备份 → 备份内存副本演练 → 显式清单 + 断言事务 → 独立进程复核**。
-「清空后插入」= 同事务 `DELETE` + `INSERT`（显式 id 清单 + `category_id` 双断言），总数不变；编号集合也可能位移，删前必须按「节点内编号集合 == 显式 id 清单」双断言。详细 SOP 见 [`docs/runbook/商品档案批量维护SOP.md`](docs/runbook/商品档案批量维护SOP.md)。
+「清空后插入」= 同事务 `DELETE` + `INSERT`（显式 id 清单 + `category_id` 双断言），总数不变；编号集合也可能位移，删前必须按「节点内编号集合 == 显式 id 清单」双断言。详细 SOP 见 [`docs/runbook/商品档案批量维护SOP.md`](../runbook/商品档案批量维护SOP.md)。

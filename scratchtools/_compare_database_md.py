@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""只读对账脚本：database.md 的快照 vs worklog.db 实测（不写任何文件）。"""
+"""只读对账脚本：docs/guide/database.md 的快照 vs worklog.db 实测（不写任何文件）。"""
 import re
 import sqlite3
 from pathlib import Path
 
 ROOT = Path('D:/WORKLOG-APP')
-doc = (ROOT / 'database.md').read_text(encoding='utf-8')
+doc = (ROOT / 'docs/guide/database.md').read_text(encoding='utf-8')
 lines = doc.splitlines()
 
 con = sqlite3.connect('file:D:/WORKLOG-APP/worklog.db?mode=ro', uri=True)

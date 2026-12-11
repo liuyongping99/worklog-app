@@ -10,7 +10,7 @@
   session 抢同一个库 —— 后一个在 pytest_configure 里整体覆盖复制、在
   pytest_unconfigure 里删掉, 前一个 session 脚下的库凭空消失, 表现为
   一堆「像真回归」的红(no such table / product_categories 为空 / 明细找不到)。
-  这在 docs/2026-11-27-试运行复盘与改进方向.md 与 CLAUDE.md §32 都记过。
+  这在 docs/history/试运行复盘与改进方向.md 与 CLAUDE.md §32 都记过。
   唯一化后各 session 各用各的库, 并发互不干扰。
 
 如果想保留测试 db 方便调试, 设环境变量 KEEP_TEST_DB=1(文件名带 pid, 看名字找)。

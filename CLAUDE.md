@@ -2,15 +2,33 @@
 
 此文件为 Claude Code (claude.ai/code) 在本仓库中工作时提供指导。
 
+## 文档地图（2026-12-11 重组）
+
+查东西先按这张表定位，别在本文件里翻细节。本文件只留**口径 + 索引 + 守门规则**，详述全在 `docs/`：
+
+| 要查什么 | 去哪 |
+| --- | --- |
+| 表结构 / 字段 / 索引 / 外键 / 行数 / 跨表口径 | [`docs/guide/database.md`](docs/guide/database.md) |
+| 各功能的实现细节（按 § 编号，如 §3 OCR 引擎 / §12 导入校验 / §21 摆放图） | [`docs/guide/关键实现细节.md`](docs/guide/关键实现细节.md) |
+| 后端接口的逐端点说明 / 参数 / 设计原则 | [`docs/guide/后端接口.md`](docs/guide/后端接口.md) |
+| 长期规划 / 演进路线 / 移动端形态决策 | [`docs/reference/roadmap.md`](docs/reference/roadmap.md) |
+| 面向人的功能介绍（能干什么、凭什么可信） | [`docs/reference/功能亮点.md`](docs/reference/功能亮点.md) |
+| 任务流 M1 用户手册 | [`docs/reference/任务流M1手册.md`](docs/reference/任务流M1手册.md) |
+| 商品档案批量维护 SOP（可复用流程） | [`docs/runbook/商品档案批量维护SOP.md`](docs/runbook/商品档案批量维护SOP.md) |
+| 历史快照（体检 / 测试债 / 基线归零 / 库存阶段 / 长案例坑 / 试运行复盘） | [`docs/history/`](docs/history/) |
+| 技术设计方案与实施计划（superpowers 产物） | [`docs/superpowers/plans/`](docs/superpowers/plans/) · [`specs/`](docs/superpowers/specs/) |
+
+命名约定：`guide/` = 日常查阅的活文档，`reference/` = 介绍与规划，`runbook/` = 操作流程，`history/` = 已归档快照（日期写在文件内首行，不进文件名）。
+
 > **数据快照 = 2026-11-06**。本文件所有行数 / 文件数 / 数据行数均为该日实测值。
 >
-> **局部更新 = 2026-11-02**：车辆维护记录改字段 + 挂图片一节（[关键实现细节.md §26](关键实现细节.md)）涉及的条目已重新实测并同步（表数 38、路由 250/252、`models/basic.py` / `blueprints/basic_records.py` / `templates/vehicle-maintenance.html` 行数、测试与工具脚本计数）。**其余条目仍是 2026-10-28 的快照**，与当前代码已有漂移（出货/入库/装柜侧的在改内容未纳入本次对账）。
+> **局部更新 = 2026-11-02**：车辆维护记录改字段 + 挂图片一节（[关键实现细节.md §26](docs/guide/关键实现细节.md)）涉及的条目已重新实测并同步（表数 38、路由 250/252、`models/basic.py` / `blueprints/basic_records.py` / `templates/vehicle-maintenance.html` 行数、测试与工具脚本计数）。**其余条目仍是 2026-10-28 的快照**，与当前代码已有漂移（出货/入库/装柜侧的在改内容未纳入本次对账）。
 >
-> **局部更新 = 2026-11-08**：消防检查记录挂图片一节（[关键实现细节.md §27](关键实现细节.md)）涉及的条目已重新实测并同步（表数 40、`models/fire_check.py` 197 行 / `FireCheckImage`、`blueprints/basic_records.py` 298 行 + 2 个端点、`templates/fire-checks.html` 612 行、测试 `tests/test_fire_check_images.py` 12 用例）。
+> **局部更新 = 2026-11-08**：消防检查记录挂图片一节（[关键实现细节.md §27](docs/guide/关键实现细节.md)）涉及的条目已重新实测并同步（表数 40、`models/fire_check.py` 197 行 / `FireCheckImage`、`blueprints/basic_records.py` 298 行 + 2 个端点、`templates/fire-checks.html` 612 行、测试 `tests/test_fire_check_images.py` 12 用例）。
 >
 > **工作目录 = `D:\worklog-app`**（唯一真实目录）。数据库备份统一走 `D:\BAK\`，不再用项目内的 `_safe-snapshot`。
 >
-> 数字会随开发漂移；判断"文档是否与代码一致"时以实测为准，刷新方式见 [`后端接口.MD`](后端接口.MD) 中的复核命令。
+> 数字会随开发漂移；判断"文档是否与代码一致"时以实测为准，刷新方式见 [`后端接口.MD`](docs/guide/后端接口.md) 中的复核命令。
 
 ## 项目概述
 
@@ -18,11 +36,11 @@
 
 - **工作日志**：工作经验、错误经验、待办事项、公司通知、车辆维护
 - **订单管理**：出货 / 入库 / 装柜三套平行订单（同一套架构三份实现，端点同构、主键隔离）。一条订单的完整生命周期：
-  - **a. 订单来源(录入订单) —— 单据 OCR + LLM 结构化导入**：装车单 / 同价调拨单等**纸质或截图单据** → PaddleOCR 抽文本 → DeepSeek / MiniMax 等大模型结构化为 JSON → 落 `*_records` 明细行（品名 / 规格 / 单位 / 数量 / 备注）。明细**主要通过智能添加弹框的 OCR + LLM 路径导入**（4 引擎可选：`moonshot` / `paddleocr+minimax组合` / `paddleocr+deepseek组合` / `paddleocr纯本地`，详见 [关键实现细节.md §3](关键实现细节.md)），手敲为辅助；OCR 原文与 AI 原始返回存 `ocr_match_event.ocr_text` / `ai_raw_response`，AI 比对相似度存 `ai_match_score`，供人工复核。
-  - **b. 商品行每行两类图片 —— 行级图 + 摆放图**：每个商品明细行可挂 **行级图**（`source='upload'` / `'ai'` / `'copy_paper_label'`，OCR + AI 比对或纯存档用）和 **摆放图**（`source='placement'`，清点支数用）。两类图**同表不同 source**，可同时存在、互不干扰。`copy_paper_label` 是不跑 OCR 的「免 AI 比对标签图」（详见 §e + [关键实现细节.md §22](关键实现细节.md)），与 upload/ai 共存但走不同端点。行级图见 [关键实现细节.md §6](关键实现细节.md) + 「图片匹配流水线」，摆放图见 [关键实现细节.md §21](关键实现细节.md)。
+  - **a. 订单来源(录入订单) —— 单据 OCR + LLM 结构化导入**：装车单 / 同价调拨单等**纸质或截图单据** → PaddleOCR 抽文本 → DeepSeek / MiniMax 等大模型结构化为 JSON → 落 `*_records` 明细行（品名 / 规格 / 单位 / 数量 / 备注）。明细**主要通过智能添加弹框的 OCR + LLM 路径导入**（4 引擎可选：`moonshot` / `paddleocr+minimax组合` / `paddleocr+deepseek组合` / `paddleocr纯本地`，详见 [关键实现细节.md §3](docs/guide/关键实现细节.md)），手敲为辅助；OCR 原文与 AI 原始返回存 `ocr_match_event.ocr_text` / `ai_raw_response`，AI 比对相似度存 `ai_match_score`，供人工复核。
+  - **b. 商品行每行两类图片 —— 行级图 + 摆放图**：每个商品明细行可挂 **行级图**（`source='upload'` / `'ai'` / `'copy_paper_label'`，OCR + AI 比对或纯存档用）和 **摆放图**（`source='placement'`，清点支数用）。两类图**同表不同 source**，可同时存在、互不干扰。`copy_paper_label` 是不跑 OCR 的「免 AI 比对标签图」（详见 §e + [关键实现细节.md §22](docs/guide/关键实现细节.md)），与 upload/ai 共存但走不同端点。行级图见 [关键实现细节.md §6](docs/guide/关键实现细节.md) + 「图片匹配流水线」，摆放图见 [关键实现细节.md §21](docs/guide/关键实现细节.md)。
   - **c. 商品行级图 OCR(核对商品标签) → LLM 与数据库规格比对**：行级图上传后跑 PaddleOCR 取文本（部分商品标签不含颜色信息时还会抽取背景色），再交 DeepSeek / MiniMax 等大模型与该明细行的**数据库规格**（`product_name` / `specification`）做语义比对，产出 `match_status` 与 ✓⚠✗ 徽标；比对**只给结论、不改写品名/规格列**（页面规格永远以数据库为准）。判定源头由 `_helpers.check_remark` / `check_piece_mismatch` 驱动（同一套函数被 §f「导入即校验」复用，**与 YPP 无关**——YPP 是 §d 摆放图的支数换算）。
   - **d. 商品摆放图点数(用于点数) → 与备注拆出的期望比对**：摆放图用于点击计数、清点散码、卸货取负，得出 `effective_zhi`（口径：`manual_count` 优先 → 回落 `n_marks` → `is_unload=1` 取负），再与**备注拆出的期望值**做比对：① 期望支数 `compute_placement_expected_zhi(remark, qty, unit)`（从备注拆 `X支*Yy` / `X支+Yy`；当 unit ∈ 支/令/张/桶 且备注无支数时**用 quantity 兜底**）；② 期望散码 `parse_loose_yards(remark)`（先抠掉乘法项再加散码）。任一不一致即 `placement_match=False`，前端按绿/红/黄徽章提示。
-  - **e. 商品行免 AI 比对标签图（手写/不规则标签的免比对逃生口）**：部分商品的标签是**不规则手写信息**（`product_categories` 0105=日本纸 / 0106=快巴纸 / 0107=拷贝纸 / 0108=**腊光纸**——注：DB 源品类标准叫「腊光纸」，但实际 `shipping_records` 4 行都用「**蜡**光纸」，代码关键字含两个字），既跑不了可靠 OCR，AI 比对必然误判 ✗。这类行改用**「免 AI 比对标签图」按钮**上传：图片正常存档（`source='copy_paper_label'`），但**跳过 OCR 抽取、跳过 LLM 比对**，页面上品名规格仍取自数据库（详见 [关键实现细节.md §22](关键实现细节.md)）。
+  - **e. 商品行免 AI 比对标签图（手写/不规则标签的免比对逃生口）**：部分商品的标签是**不规则手写信息**（`product_categories` 0105=日本纸 / 0106=快巴纸 / 0107=拷贝纸 / 0108=**腊光纸**——注：DB 源品类标准叫「腊光纸」，但实际 `shipping_records` 4 行都用「**蜡**光纸」，代码关键字含两个字），既跑不了可靠 OCR，AI 比对必然误判 ✗。这类行改用**「免 AI 比对标签图」按钮**上传：图片正常存档（`source='copy_paper_label'`），但**跳过 OCR 抽取、跳过 LLM 比对**，页面上品名规格仍取自数据库（详见 [关键实现细节.md §22](docs/guide/关键实现细节.md)）。
   - **f. 商品明细导入即校验（数量 ↔ 换算规则当场对账）**：明细一落库就按该行匹配到的换算规则做**数量校验**，当场算出期望值与 `quantity` 的偏差，不把问题留到事后：① **按 y（码）卖的商品** → 走 **YPP 规则**（`get_ypp` 取 `product_units.yards_per_piece`／100.0），备注里的 `X支*Yy` / `X支+Yy` 反解出期望码数与 `quantity` 比对；② **纸类按「件」收的商品** → 走**件数换算规则**（`get_piece_conversion` 取 `piece_conversions.units_per_piece`），备注里的 `X件` / `X件+Zs张` 反解出期望张数与 `quantity` 比对；备注用 `*` 显式写了单支/单件码数时以备注为准（`extract_pieces_from_remark` 的 `per_piece_override` 字段）。**不匹配的行立即打错误提示标志**（`mismatch` / `piece_mismatch`），偏差 ≤0.01 视为一致；单件/单支偏差 `info`（粉），多件/多支偏差 `warn`（红）。判定走 `_helpers.annotate_import_validation()`，标志**只在响应体里、不落库**，前端导入后立即显示（详见 §12）。
   - **g. 商品分类提示词**：商品标签上的名称 / 规格与系统里的品名 / 规格常有出入，故另有一套分类提示词系统，把原厂标签映射到本系统的商品名称与规格上；实际映射不上时可随时调提示词，交由 LLM 判别后直接匹配（详见「自适应提示词系统」）。
 - **商品资料**：商品单位、商品分类（3 级树）、产品库（1000+ SKU）、件数换算规则
@@ -54,30 +72,30 @@
   - rapidfuzz 为本地模糊匹配（标签行匹配），Pillow 为标签背景色检测（黑/白磅布三文治），numpy 为图像预处理底层数组，requests 为百度语音 ASR
   - ⚠️ **三个 cv2 包必须同版本**（`opencv-python` / `opencv-contrib-python` / `opencv-python-headless`）：都往 `site-packages/cv2/` 写文件，版本不一致就是混装、`import cv2` 直接报错。已在 `requirements.txt` 里锁死 `==5.0.0.93`
 - **五引擎 key 对照表**（`moonshot` / `paddleocr` / `deepseek` / `minimax` / `paddleocr_minimax`）  
-  见 [关键实现细节.md §3](关键实现细节.md)「OCR 引擎抽象层」表格（含类名 / 类型 / 适用场景）；  
+  见 [关键实现细节.md §3](docs/guide/关键实现细节.md)「OCR 引擎抽象层」表格（含类名 / 类型 / 适用场景）；  
   **各引擎的 API Key 见「环境变量」表格**，未配置的引擎只影响自己那一档，不影响其他引擎。  
   ⚠️ **别被「五个引擎」误导成要装五个包** —— 5 个引擎**共用 3 个 HTTP API**（都走 `openai` 库）
   ⚠️ **后端 5 个可用 ≠ 前端 5 个可选**：`ai-recognize` API 收 5 个 key，但共享弹窗 `_smart_add_modal.html` 只列 4 个 —— **`minimax` 不进下拉**，仅作 DeepSeek 截断时的内部 fallback；要用纯 `minimax` 得直接调 API。
   - 1 个本地 OCR 库；**硬依赖仍是 7 个**（Flask / openai / python-dotenv / rapidfuzz / Pillow / numpy / requests），  
     PaddleOCR 由 `ocr_engine` 顶层惰性加载，**没装也能起服务**（只是 OCR 引擎不可用）。
-- **语音录入三档降级管线**（`POST /api/v1/voice/recognize`，仅出货页有入口，详见 [关键实现细节.md §24](关键实现细节.md)）——  
+- **语音录入三档降级管线**（`POST /api/v1/voice/recognize`，仅出货页有入口，详见 [关键实现细节.md §24](docs/guide/关键实现细节.md)）——  
   顺序：**百度语音 API** → **LLM 纠错/补全** → **本地 RapidFuzz 兜底**。  
   ⚠️ **百度不可用自动降级 LLM**：`.env` 没配 `BAIDU_API_KEY` / `BAIDU_SECRET_KEY` 就跳过第一档，  
   **不会让功能挂掉**。实现拆在 `blueprints/voice_{pipeline,baidu,llm,fuzzy}.py` 四个子模块。  
   ⚠️ **别把百度语音漏出「AI 集成」清单** —— 它不是 OCR 引擎，但同属「AI 集成」，  
   依赖（`BAIDU_API_KEY` / `BAIDU_SECRET_KEY`）也写在下方「环境变量」表里。
 
-## 数据库文档索引（[`database.md`](database.md)）
+## 数据库文档索引（[`database.md`](docs/guide/database.md)）
 
-- **文件**：[`database.md`](database.md) —— 表级详细文档；本文件「## 数据库（50 张表）」节**只留表名速查 + 链接，不再保存行数**（2026-12-11 下沉，行数两边同步的负担一并去掉）。
+- **文件**：[`database.md`](docs/guide/database.md) —— 表级详细文档；本文件「## 数据库（50 张表）」节**只留表名速查 + 链接，不再保存行数**（2026-12-11 下沉，行数两边同步的负担一并去掉）。
 - **更新日期**：2026-12-11（表/索引数只读实测复核；详细字段口径仍是 12-05 那次刷新）。
-- **当前口径**：SQLite / WAL，`user_version=2`；**50 张表**（49 业务 + 1 临时）、**67 个索引**（53 显式 + 14 隐式 autoindex）、**0 个视图**。行数只在 database.md 里维护，口径变更跑对账脚本刷新。
+- **当前口径**：SQLite / WAL，`user_version=2`；**50 张表**（49 业务 + 1 临时）、**67 个索引**（53 显式 + 14 隐式 autoindex）、**0 个视图**。行数只在 docs/guide/database.md 里维护，口径变更跑对账脚本刷新。
 - **何时读**：查字段 / 类型 / 索引 / 外键、跨表约定（图片绝对路径、定点整数 ×10000、流水只追加、文本快照、YPP）时读它；批量维护 SOP 仍在本文件末。
-- **刷新流程**：`python scratchtools/_compare_database_md.py`（只读对账）→ `python scratchtools/_refresh_database_md_rows.py --apply`（按实测写回 database.md，幂等）→ 重跑对账确认 0 漂移。⚠️ `scratchtools/_audit_claude_md.py` 只打印事实、不写文档，且会 `create_app()` 触发 `init_db()`（写操作），别当刷新命令用；`_sync_database_md_snapshots.py` 是 2026-12-05 的一次性脚本，数字一变就断言失败，别再用。
+- **刷新流程**：`python scratchtools/_compare_database_md.py`（只读对账）→ `python scratchtools/_refresh_database_md_rows.py --apply`（按实测写回 docs/guide/database.md，幂等）→ 重跑对账确认 0 漂移。⚠️ `scratchtools/_audit_claude_md.py` 只打印事实、不写文档，且会 `create_app()` 触发 `init_db()`（写操作），别当刷新命令用；`_sync_database_md_snapshots.py` 是 2026-12-05 的一次性脚本，数字一变就断言失败，别再用。
 
-## 后端接口文档索引（[`后端接口.MD`](后端接口.MD)）
+## 后端接口文档索引（[`后端接口.MD`](docs/guide/后端接口.md)）
 
-- **文件**：[`后端接口.MD`](后端接口.MD) —— 后端接口的**唯一详述源**（接口设计原则 / 主地址速览 / 逐接口说明三层）；本文件开头与「## 后端接口」节仅保留入口引用，详细索引见本节。
+- **文件**：[`后端接口.MD`](docs/guide/后端接口.md) —— 后端接口的**唯一详述源**（接口设计原则 / 主地址速览 / 逐接口说明三层）；本文件开头与「## 后端接口」节仅保留入口引用，详细索引见本节。
 - **更新日期**：2026-12-05（按代码实测刷新）。
 - **当前口径**：**303 个端点方法 / 301 条 rule**、26 个 Blueprint 实例 / 22 个蓝图文件；页面路由 73 条（含 `/m/*`），REST API 规则 156 条。
 - **何时读**：查接口方法 / 参数 / 业务口径 / 注意事项、三页同构与主键隔离约定时读它；新增或改接口先对齐文首「接口设计原则」10 条。
@@ -238,15 +256,15 @@ worklog-app/
 
 ## 后端接口
 
-接口主地址速览与逐接口详细说明见 [`后端接口.MD`](后端接口.MD)。
+接口主地址速览与逐接口详细说明见 [`后端接口.MD`](docs/guide/后端接口.md)。
 
 ## 数据库（50 张表）
 
 > 库：`worklog.db`（SQLite / WAL，`user_version=2`）。**50 张表** = 49 业务表 + 1 临时表
 > `_cleanup_safety_2026_07_30`；**67 索引**（53 显式 + 14 个 UNIQUE 隐式 autoindex）/ 0 视图（2026-12-11 只读实测）。
 >
-> 📘 **字段 / 索引 / 外键 / 业务口径 / 行数全在 [`database.md`](database.md)**（按域分组）。
-> 本文件只留表名索引，**不再保存行数** —— 行数随使用漂移，以 database.md 与只读实测为准。
+> 📘 **字段 / 索引 / 外键 / 业务口径 / 行数全在 [`database.md`](docs/guide/database.md)**（按域分组）。
+> 本文件只留表名索引，**不再保存行数** —— 行数随使用漂移，以 docs/guide/database.md 与只读实测为准。
 
 ### 表名速查（按域，共 50）
 
@@ -263,7 +281,7 @@ worklog-app/
 | 水电巡检 | 2 | `utility_patrols` `utility_patrol_images` |
 | 临时表 | 1 | `_cleanup_safety_2026_07_30` |
 
-### 三条跨表口径（细节去 database.md）
+### 三条跨表口径（细节去 docs/guide/database.md）
 
 - **订单三套同构、主键隔离**：均为「订单 → 记录/明细 → 图片」；图片表统一带 `source`
   （`upload` / `ai` / `placement` / `copy_paper_label`）与摆放图计数列；**计数点在图片表，不在 marks 表**。
@@ -274,13 +292,13 @@ worklog-app/
 
 ## 关键实现细节
 
-> **📄 已拆出**：§1–§11 / §13–§19 / §21–§29 共 27 个子节（564 行）的实现说明已迁到 [`关键实现细节.md`](关键实现细节.md)，
+> **📄 已拆出**：§1–§11 / §13–§19 / §21–§29 共 27 个子节（564 行）的实现说明已迁到 [`关键实现细节.md`](docs/guide/关键实现细节.md)，
 > 按模块组织的稳定参考；下表是索引，正文去新文件看。
 >
 > **本节保留**：§12（导入即校验）、§20（YPP 核查）—— 被 `tools/audit_claude_md_section_f.py` 断言绑定；
 > §30–§38 —— 踩坑记录性质，与「踩坑点」节同域。
 >
-> | § | 已拆出主题（详见 [`关键实现细节.md`](关键实现细节.md)） |
+> | § | 已拆出主题（详见 [`关键实现细节.md`](docs/guide/关键实现细节.md)） |
 > |---| - |
 | 1 | 登录与权限（T6 新增） |
 | 2 | 任务流状态机（任务流 M1） |
@@ -429,7 +447,7 @@ worklog-app/
 > 📌 这类「只在全量套件上下文里炸、单跑必过」的失败，第一反应应该是  
 > **「谁在抢同一个 `worklog_test.db`」**，而不是「我改的代码坏了」。  
 > ✅ **2026-12-09 已根治**：测试库改为**按进程唯一**（`worklog_test_<pid>.db`），
-> 并发 session 各用各的库 → 见 [`docs/history/2026-12-09-测试基线归零.md`](docs/history/2026-12-09-测试基线归零.md) §42.1。
+> 并发 session 各用各的库 → 见 [`docs/history/测试基线归零.md`](docs/history/测试基线归零.md) §42.1。
 > `tests/test_voice_api.py` 的 autouse fixture 里那句 `except sqlite3.OperationalError: pass`  
 > 就是锁竞争的旧痕迹 —— 它把错误吞了，所以竞争一直存在、一直没变成 ERROR，  
 > 直到 `init_db()` 也变成受害者才炸出来。
@@ -714,7 +732,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 
 ## 库存业务现行口径（原 §34–§37，阶段 6–9）
 
-> 阶段 6–9 的完整过程（文件清单 / 浏览器实测 / 踩坑 / 回归基线）已逐字下沉到 [`docs/history/stock-stage-6-9.md`](docs/history/stock-stage-6-9.md)。
+> 阶段 6–9 的完整过程（文件清单 / 浏览器实测 / 踩坑 / 回归基线）已逐字下沉到 [`docs/history/库存阶段6-9.md`](docs/history/库存阶段6-9.md)。
 > 本节只留**今天仍在约束代码**的口径；下文的 §34–§37 指该文件对应章节。
 
 **写路径唯一**：移动端盘点 / 建单 / 预览 / 提交全走阶段 5 同一套 REST（`/api/v1/stock/counts*`）与同一服务层 `blueprints/stock_counting.py`。「复制一条写路径 = 两套逻辑 = 两套 bug」（§34）。静态扫描断言守着这条。
@@ -1088,7 +1106,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 - [x] ~~**`E:\BAK_upload` 快照链问题（增量不完整 / `--verify` 误报 / `prune` 硬删）**~~ — 2026-12-06 全天线整体下线，问题随之消失：`tools/backup_upload_dir.py` 与测试删除、6 份历史快照移入回收站（删除前 3 份大目录经核实 100% 被实时副本覆盖）、`FengYuan_Upload_Daily_Backup` 注销。改用 `backup_to_ebak()` 实时双写到 `E:\BAK\upload`，无快照链、无 `--verify` 误报、无 `prune`。凭证：`D:\BAK\ebak_upload_*_20261206*.json`
 - [x] ~~**`D:\worklog-app` 根目录散落 3 个库文件**~~ — 2026-12-07 对账：`os.path.exists` 实测 3 个文件（`worklog.db.bak_20260926_112321` / `worklog.db.bak_20260926_141116` / `worklog_20261028_2330.db`）**均已不在根目录**，判定已移走，红灯关闭
 - [x] ~~⚠️ **生产库 `product` 表的悬空外键 —— 「产品管理」新增商品当前是坏的**~~ — **2026-12-07 对账：已修，红灯关闭**。实测证据（只读，未动生产库）：① 当前 `product` DDL 只剩 `FOREIGN KEY (category_id) REFERENCES product_categories(id)`，**指向已 DROP 的 `product_weight_categories` 的 FK 子句已不在**；`weight_category_id INTEGER` 列保留但无 FK（符合旧修复脚本「只摘 FK、列保留」的产物形态）。② 用 `sqlite3.backup()` 把生产库载入 `:memory:`、`PRAGMA foreign_keys=ON` 下 `INSERT INTO product (product_code, product_name, category_id) VALUES (...)` **成功**（旧状态下必报 `no such table: main.product_weight_categories`）。③ 表仍有 50 张 / `integrity_check=ok`。**修复时点与操作记录未在日志中找到**（历史 memory 最后一次提及是 2026-11-14「未完成」）—— 谁在何时落库不明，但当前库状态已是修好的，不要再按「待拍板」处理。下方 §30 与「踩坑点」的旧描述同步标注失效。
-- [x] ~~**pytest 全量基线水位**~~ — ✅ **2026-12-09 全量实测：0 failed / 1391 passed / 2 skipped / 1 xfailed / 95 subtests（943.11 s = 15 分 43 秒）** —— 红灯归零。旧值全部作废：`33 failed / 1286 passed / 3 skipped / 8 errors`（2026-12-03，commit `88a0edb`）、`33/1227/4/8`（11-23）、`37/858/4/8`（11-06）。治法**不是一把梭，是按根因分组逐组清**：① CLAHE / 预处理类断言过期 → 按 git 四条标准改断言 ② `inspect.getsource` 源码形态断言 → 改运行时行为断言 ③ 过期断言（移动端 DOM 结构变更等）→ 改写 ④ 真缺陷（`models.DB_PATH` 陈旧再导出、移动端标签按钮 class）→ 修生产代码 ⑤ **根因不在代码、在环境**：并发 pytest 抢同一个 `worklog_test.db` → 测试库按进程唯一化根治（[`docs/history/2026-12-09-测试基线归零.md`](docs/history/2026-12-09-测试基线归零.md) §42.1）
+- [x] ~~**pytest 全量基线水位**~~ — ✅ **2026-12-09 全量实测：0 failed / 1391 passed / 2 skipped / 1 xfailed / 95 subtests（943.11 s = 15 分 43 秒）** —— 红灯归零。旧值全部作废：`33 failed / 1286 passed / 3 skipped / 8 errors`（2026-12-03，commit `88a0edb`）、`33/1227/4/8`（11-23）、`37/858/4/8`（11-06）。治法**不是一把梭，是按根因分组逐组清**：① CLAHE / 预处理类断言过期 → 按 git 四条标准改断言 ② `inspect.getsource` 源码形态断言 → 改运行时行为断言 ③ 过期断言（移动端 DOM 结构变更等）→ 改写 ④ 真缺陷（`models.DB_PATH` 陈旧再导出、移动端标签按钮 class）→ 修生产代码 ⑤ **根因不在代码、在环境**：并发 pytest 抢同一个 `worklog_test.db` → 测试库按进程唯一化根治（[`docs/history/测试基线归零.md`](docs/history/测试基线归零.md) §42.1）
 
 - [ ] **DB 里"引用但文件已丢"的断链图要治本**（2026-12-07 对账刷新：实测 **2,691 张**，DB 引用图片路径 11,011 条；10-28 旧值 3,142 已过期，期间下降主要是 `E:\BAK\upload` 实时双写补齐了一部分副本，但**断链本身未自愈**）。按月份归因需重跑体检脚本。九月那批**不是 10-28 事故造成的**，说明历史上也丢过 —— 需查清是"删明细只删文件不删行"还是别的路径导致，并补上自动清理/自愈逻辑
 - [x] ~~**引擎白名单 4 处重复**~~ — ✅ **2026-12-10 收敛**：`_VALID_ENGINES` + `VALID_ENGINES_HINT` 为唯一真源，shipping / inbound / loading 三端点改 `from blueprints.ocr_engine import _VALID_ENGINES, VALID_ENGINES_HINT`，删各自硬编码 5 元组与 hint 字面量。加引擎只改 `ocr_engine.py` 一处。（inbound 文本分支的 3 引擎特定约束语义不同，非重复，保留）
@@ -1101,7 +1119,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 - [ ] **2026-10-09 `copy_paper` → `no_ai_label` rename 残留二次扫尾**（2026-10-17）：上一条修过一波（变量名/后端逻辑），但 CSS 选择器 + 模板水印文案没扫干净，直到 2026-10-17 用户报出货页「日本纸标签图上传后没红框」才暴露：① `templates/shipping-records.html:210` 红框 CSS 选择器仍写 `.copy-paper-label-btn` → 改成 `.no-ai-label-btn`（漏改导致出货页上传标签图后红框不生效）② 两页「统一按钮尺寸」CSS 选择器列表漏 `.no-ai-label-btn`（漏改导致免 AI 比对标签图按钮比普通图按钮大）③ 两页「标签图水印」硬编码 "拷贝纸标签" / "标签图"，而不是显示该 record 的 `品名 · 规格`（漏改导致 0105-0108 行上传后看不出是哪条明细）。三处都已修，但**入库页**没接免 AI 比对入口（`copy-paper-images` 端点都缺，见上一条），意味着上述三类残留一旦入库页接入口，还会再出现一次；扫尾时一并核对入库页 CSS 选择器 / 水印文案是否同步改对
 - [ ] **入库页对齐出货/装柜免 AI 比对标签图**：`inbound.py` 缺 `POST /api/v1/inbound-orders/records/<rid>/copy-paper-images` 端点 + `inbound-records.html` 普通 �️ 无 `is_no_ai_match` 守卫 + `mobile/inbound-order.html` 缺标签按钮/缩略图/fetch 脚本;工作量可沿用本次装柜改完归纳的标准模式(后端 copy-paper-images 端点 + 前端双按钮 + mobile handler + enrich helper,单页对齐)
 - [x] ~~**`product_row_utils.js` 只被装柜页引用**（出货/入库内联复制了同名函数）~~ — 已完成（2026-12-05）：出货 / 入库 / 装柜三页全部引入 `static/js/product_row_utils.js`，本地同名函数改成薄包装委托（`ProductRowUtils.findPieceConversion` / `checkPieceMismatch` / `refreshRemarkSummary` 等）；顺带修掉共享模块里 4 个既有缺陷（汇总行「明细支数」双「支」、`getUnitHint` 漏「支+码」的加号、汇总行文案与三页服务端渲染不一致、`autoFillQtyFromRemark` 认不出 `input[data-field=...]`）；行为契约由 `tests/render_product_row_summary.js` + `tests/test_product_row_utils_shared.py` 锁住。⚠️ 图标函数（`mismatchIcon` / `invalidQtyIcon`）仍各页本地保留 —— 各页可见口径不同，属产品决定，不在重构范围
-- [x] ~~**车辆维护记录只能增删、不能改；也没有图片**~~ — 已完成（2026-11-02）：新增 `vehicle_maintenance_images` 表 + 2 个图片端点（上传多张 / 删图）+ `POST /vehicle-maintenance/edit/<id>` 改记录；页面每条记录下方加「图片子行」（缩略图网格 + 计数 + 「📷 添加图片」磁贴），点磁贴开「添加图片」弹框（**支持 Ctrl+V 直接粘贴截图** + 多选文件 + 待上传队列）；删记录级联删图。详见 [关键实现细节.md §26](关键实现细节.md)
+- [x] ~~**车辆维护记录只能增删、不能改；也没有图片**~~ — 已完成（2026-11-02）：新增 `vehicle_maintenance_images` 表 + 2 个图片端点（上传多张 / 删图）+ `POST /vehicle-maintenance/edit/<id>` 改记录；页面每条记录下方加「图片子行」（缩略图网格 + 计数 + 「📷 添加图片」磁贴），点磁贴开「添加图片」弹框（**支持 Ctrl+V 直接粘贴截图** + 多选文件 + 待上传队列）；删记录级联删图。详见 [关键实现细节.md §26](docs/guide/关键实现细节.md)
 - [x] ~~推送本地 commits 到 GitHub~~ — 2026-12-07 对账：`git status -sb` = `## main...origin/main`（无 ahead/behind），本地 `main` / `origin/main` / GitHub `refs/heads/main` 三方一致；12-06 已 push 至 `5b6b72a`。当前通道 `git push origin main` 正常（curl 的 TLS 失败≠GitHub 被墙，见 [[GitHub 需要梯子]]）
 - [x] ~~D 盘数据库备份~~ — 常态执行，脚本 `D:\BAK\_backup_now.py` + `D:\BAK\_verify_backup.py`（最近一份 `worklog_20260927_1927.db`，校验 MATCH）
 - [ ] task_flow.py 中 `coding-claim`/`coding-done`/`coding-release` 三个端点 501 占位 → M2 实现
@@ -1109,10 +1127,10 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 - [ ] 入库 align 复制至出货：核对入库对齐逻辑能否让出货也用上（2026-08-13 在 inbound.py 加，未在 shipping.py 同步）
 - [ ] 入库/装柜**缺 `/re-ocr` 端点**（出货页独占）→ 若需三页一致可补
 - [ ] 入库页**缺 copy-paper 上传端点**（出货/装柜已有）
-- [ ] **商品编号已接 入库 + 出货 两页**（入库 2026-11-13 / 出货 2026-11-14，均改独立列，见 [关键实现细节.md §28](关键实现细节.md)）；**装柜页 `/loading-orders` 与移动端 `templates/mobile/inbound-order.html` 仍未接**。接的时候复用 `Product.get_code_lookup()` + `Product.match_code()`，渲染走独立 `<td class="product-code-cell">`（别内嵌进 `.spec-cell`，会污染其 `textContent`）；目标页若用 `buildShippingRecordRow` 插行，按表头 `th.product-code-col` 补 td，同时同步所有 `tds[n]` 索引与规格 `th.spec-cell`；未匹配占位按页面需求选 `—` 或钩子 `window.productCodeMissingHtml`
+- [ ] **商品编号已接 入库 + 出货 两页**（入库 2026-11-13 / 出货 2026-11-14，均改独立列，见 [关键实现细节.md §28](docs/guide/关键实现细节.md)）；**装柜页 `/loading-orders` 与移动端 `templates/mobile/inbound-order.html` 仍未接**。接的时候复用 `Product.get_code_lookup()` + `Product.match_code()`，渲染走独立 `<td class="product-code-cell">`（别内嵌进 `.spec-cell`，会污染其 `textContent`）；目标页若用 `buildShippingRecordRow` 插行，按表头 `th.product-code-col` 补 td，同时同步所有 `tds[n]` 索引与规格 `th.spec-cell`；未匹配占位按页面需求选 `—` 或钩子 `window.productCodeMissingHtml`
 - [x] ~~重复代码：`placement_count.js` 与 `loading_placement_count.js` 两份摆放图计数实现~~ —— ✅ **2026-12-09 已合并为一份公共模块**（见 §41）：装柜副本删除，三页统一引 `static/js/placement_count.js`，API 前缀走 `window.PLACEMENT_API`
 
-**2026-11-26 全面体检新增（详见 [`docs/history/2026-11-26-全面体检.md`](docs/history/2026-11-26-全面体检.md)）**：
+**2026-11-26 全面体检新增（详见 [`docs/history/全面体检.md`](docs/history/全面体检.md)）**：
 
 - [ ] 🔴 **【安全】局域网暴露 + 无密码 + `/m/*` 可任意设身份** —— `setup_firewall.bat` 放行 5050 给 Private 网络，
       而登录是「选人即登录」无密码，`POST /m/stock-count/identity` 让任何人能写 `session.operator_id` → **账本可被未授权改写**，
@@ -1148,7 +1166,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
       ⚠️ `static/vendor/` 当前**未被 git 跟踪**（`?? static/vendor/`）→ 提交时记得 `git add`（9.9 MB 单文件，注意仓库体积）
 - [x] ~~🟡 **【文档】`/stock-ledger`（📜 库存流水页）从未写进 CLAUDE.md**~~ — 2026-12-07 对账：已写进，本文件 2494 行有独立段落（端点 `blueprints/stock.py:340` / 模板 166 行 / 测试 `test_stock_ledger_page.py`），且 304 行简表已收录 `stock_ledger` 表。红灯关闭
       （`templates/stock-ledger.html` 166 行 / `blueprints/stock.py:340` / `tests/test_stock_ledger_page.py`），
-      却在「路由结构」「重要文件参考」「目录结构」三处都缺席 → 已于 2026-11-26 补入 [`docs/history/2026-11-26-全面体检.md`](docs/history/2026-11-26-全面体检.md)，**下次新增页面记得三处同改**
+      却在「路由结构」「重要文件参考」「目录结构」三处都缺席 → 已于 2026-11-26 补入 [`docs/history/全面体检.md`](docs/history/全面体检.md)，**下次新增页面记得三处同改**
 - [x] ~~🟢 **【卫生】仓库根目录有历史残留**~~ —— 2026-11-26 已归位：**24 项**移到 `D:\BAK\worklog_cleanup_20261126_1924\`（含 2 份旧 `.bak`、2 份 db 备份 + shm/wal、日志、4 张装柜截图、2 张 dialog 截图、2 个诊断目录、`output/`），归档后 sha256 清单见该目录 `ARCHIVED_SHA256.txt`；`.gitignore` 补 `output/` / `tools/_diag_*/` / `tools/_dialog_confirm_*.html` / `docs/superpowers/regression/dialog_confirm_*.png`。
       ⚠️ `NUL` **物理移不走**（Windows 保留设备名，safe-delete 也拒；实测真实 2088 字节只在 `\\?\` 扩展路径可见），由既有 `/NUL` 规则覆盖；`_inline_check.db` 被 `tools/check_inline_script_tags.py:33` 引用属活文件、未动；`patch_lines.txt` / `scratchpad.md` 早已在忽略规则内；`node_modules/` 是项目零构建的既有目录、未动。（⚠️ **`upload/` 里的任何文件一律不许动**，见踩坑点 11）
 - [ ] 🟡 **【库存覆盖】灰度上线进度（2026-12-07 对账刷新）：582 / 2,119 个 SKU**（`product_stock` **612 行**，其中 `is_tracking=1` **582** / `is_tracking=0` 30；11-26 旧值 90/1,914、102 行已过期）——
@@ -1163,7 +1181,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 
 **核心方向**：把出货/入库/装柜从「事后记账系统」升级为「送货流程的实时管控 + 证据链」。
 
-📄 **全文已下沉** → [`docs/roadmap.md`](docs/roadmap.md)：阶段 1–4 完成情况、移动端形态（微信浏览器 vs WebView 套壳）的决策与触发条件、给建议时的三条原则。
+📄 **全文已下沉** → [`docs/reference/roadmap.md`](docs/reference/roadmap.md)：阶段 1–4 完成情况、移动端形态（微信浏览器 vs WebView 套壳）的决策与触发条件、给建议时的三条原则。
 
 **当下路线（一句话）**：微信浏览器优先，WebView 套壳等微信卡脖子（蓝牙/离线/推送）再上，届时网页一行不改、只外包一层壳；多人化只做铺垫（身份/日志/权限枚举），**不上**重型多用户架构。
 
@@ -1172,7 +1190,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 
 ## 库存管理 · 阶段 0–2 过程记录（已归档）
 
-📄 全文下沉 → [`docs/history/stock-stage-0-2.md`](docs/history/stock-stage-0-2.md)（约 160 行，逐字迁移）。含阶段 0 / 1 / 1.5 / 1.6 / 2 的文件清单、DDL 决策、备份路径与「写代码前必读」的坑。
+📄 全文下沉 → [`docs/history/库存阶段0-2.md`](docs/history/库存阶段0-2.md)（约 160 行，逐字迁移）。含阶段 0 / 1 / 1.5 / 1.6 / 2 的文件清单、DDL 决策、备份路径与「写代码前必读」的坑。
 
 **方案文档（动手前先读）**：
 - `docs/superpowers/plans/2026-11-15-库存管理-多仓过账.md` —— 主方案（§3.9 v3.1 是 A 档唯一口径）
@@ -1186,7 +1204,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 - **当前阶段**：任务流 M1 基本完工（2026-07-22）；阶段 2.6「placement 三页对齐 + 拷贝纸重构」已完成（2026-09-09）；项目根目录已迁至 `D:\WORKLOG-APP`（2026-09-11），已从「事后记账」升级为「任务流实时管控 + 证据链」
 - **演进路线**：商品库 ✅ → AI 验数 ✅ → OCR/移动端/语音/独立点数 ✅ → 任务流 M1 ✅ → placement 三页对齐 + 拷贝纸 ✅ → 打码抢单池 M2 → 司机端/移动端深化 → 多人化 + 权限
 - **影响**：给建议时要兼顾这两点——单人能放宽的（无认证、外网风险）也要为多人用做铺垫（数据隔离、操作日志、权限），但**不要立刻上**重型的多用户架构（避免过度设计）。**端起来优先**于完美设计。
-- 详细规划见 [`docs/roadmap.md`](docs/roadmap.md) 章节
+- 详细规划见 [`docs/reference/roadmap.md`](docs/reference/roadmap.md) 章节
 
 ---
 
@@ -1429,7 +1447,7 @@ Get-Content "D:\BAK\logs\backup_$(Get-Date -Format 'yyyy-MM-dd').log" -Tail 20
 
 ## §39 2026-11-26 全面体检（历史快照）
 
-📄 全文下沉 → [`docs/history/2026-11-26-全面体检.md`](docs/history/2026-11-26-全面体检.md)（196 行，逐字迁移）。
+📄 全文下沉 → [`docs/history/全面体检.md`](docs/history/全面体检.md)（196 行，逐字迁移）。
 
 **仍生效的架构铁律**（正文 §39.4）：写路径单一（入库/出货/装柜共用 `post_order`，只差 `sign`）；
 账务三道幂等 + 流水只追加 + 禁 `OR REPLACE`；`models/qty.py` 是定点整数唯一换算源头，
@@ -1438,8 +1456,8 @@ Get-Content "D:\BAK\logs\backup_$(Get-Date -Format 'yyyy-MM-dd').log" -Tail 20
 
 ## §40 2026-12-06 测试债清理（历史）
 
-📄 全文下沉 → [`docs/history/2026-12-06-测试债清理.md`](docs/history/2026-12-06-测试债清理.md)（190 行）。判定「断言过期」的四条标准与 5 类失败根因分类见正文 §40.1–§40.8。
-当前基线以 [`docs/history/2026-12-09-测试基线归零.md`](docs/history/2026-12-09-测试基线归零.md) §42.3 与下方「CI 三层闸门」为准。
+📄 全文下沉 → [`docs/history/测试债清理.md`](docs/history/测试债清理.md)（190 行）。判定「断言过期」的四条标准与 5 类失败根因分类见正文 §40.1–§40.8。
+当前基线以 [`docs/history/测试基线归零.md`](docs/history/测试基线归零.md) §42.3 与下方「CI 三层闸门」为准。
 
 ## §41 三页共用化 · 摆放图计数 JS（历史）
 
@@ -1450,7 +1468,7 @@ Get-Content "D:\BAK\logs\backup_$(Get-Date -Format 'yyyy-MM-dd').log" -Tail 20
 
 ## §42 测试基线归零 + 并发抢库根治（历史，2026-12-09）
 
-📄 §42.1–§42.4 全文下沉 → [`docs/history/2026-12-09-测试基线归零.md`](docs/history/2026-12-09-测试基线归零.md)（120 行）。
+📄 §42.1–§42.4 全文下沉 → [`docs/history/测试基线归零.md`](docs/history/测试基线归零.md)（120 行）。
 
 **两条仍生效的规矩**：
 ① 跑全量结果要独占看；「像空库」的失败先查测试库按进程唯一（`worklog_test_<pid>.db`），
@@ -1511,5 +1529,5 @@ Get-Content "D:\BAK\logs\backup_$(Get-Date -Format 'yyyy-MM-dd').log" -Tail 20
 2. **run: 脚本必须纯 ASCII** —— PS 5.1 把 runner 生成的无 BOM UTF-8 脚本按 ANSI 解码，中文必乱码。
    另：PS 5.1 的 `*>` 重定向写 **UTF-16LE 带 BOM**，`Get-Content` **不要**加 `-Encoding utf8`（会把 UTF-16 当 UTF-8 读，
    `^(FAILED|ERROR)` 正则失配 → 失败行写不进 annotation，只剩一句 "exit code 1"）。
-3. **必须 scrub 沙箱环境**（见 [`docs/history/2026-12-09-测试基线归零.md`](docs/history/2026-12-09-测试基线归零.md) §42.4）：`Remove-Item Env:PYTHONPATH / NODE_OPTIONS / CODEBUDDY_SAFE_DELETE_BULK_GUARD`。
+3. **必须 scrub 沙箱环境**（见 [`docs/history/测试基线归零.md`](docs/history/测试基线归零.md) §42.4）：`Remove-Item Env:PYTHONPATH / NODE_OPTIONS / CODEBUDDY_SAFE_DELETE_BULK_GUARD`。
    runner 要是从被沙箱污染的 shell 启动的，会把守卫一路传进 pytest，凭空造出 16F+1E。

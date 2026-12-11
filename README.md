@@ -1,12 +1,12 @@
 # 丰源工作台 (Worklog App)
 
-Flask 单用户本地工作台,围绕"事后记账 → 任务流实时管控 + 证据链"演进,服务仓库管理 + 外贸装柜。正文为 2026-08-23 快照(§4/§5 明细表同);最新现状见 [CLAUDE.md](CLAUDE.md) 与 [docs/功能亮点.md](docs/功能亮点.md)。
+Flask 单用户本地工作台,围绕"事后记账 → 任务流实时管控 + 证据链"演进,服务仓库管理 + 外贸装柜。正文为 2026-08-23 快照(§4/§5 明细表同);最新现状见 [CLAUDE.md](CLAUDE.md) 与 [docs/reference/功能亮点.md](docs/reference/功能亮点.md)。
 
 ---
 
 ## 功能亮点速览
 
-> 完整版见 **[docs/功能亮点.md](docs/功能亮点.md)** —— 面向人讲「这东西到底能干什么」。
+> 完整版见 **[docs/reference/功能亮点.md](docs/reference/功能亮点.md)** —— 面向人讲「这东西到底能干什么」。
 
 | # | 亮点 | 一句话 |
 | --- | --- | --- |
@@ -257,7 +257,7 @@ worklog-app/
 
 ## 6. 核心功能
 
-> 数据快照 **2026-11-26**。面向人的完整介绍见 [docs/功能亮点.md](docs/功能亮点.md)。
+> 数据快照 **2026-11-26**。面向人的完整介绍见 [docs/reference/功能亮点.md](docs/reference/功能亮点.md)。
 
 ### 6.1 三大订单(出货/入库/装柜)
 
@@ -730,7 +730,7 @@ python -m pytest tests/ -v
    (旧基线 `33 failed / 8 errors` 已作废)。建议加一个 GitHub Actions workflow 跑 pytest + 断言 `failed == 0`,
    把「红灯归零」钉成闸门 —— 下次有人写错断言第一时间就红。
    ⚠️ 2026-12-10 在 WorkBuddy 沙箱复跑为 `16 failed / 1378 passed / 1 error`,全部来自 safe-delete 守卫
-   拦截测试清理临时图(`test_vehicle_maintenance_images.py`),单跑该文件 16 passed —— 属环境噪声,见 `docs/history/2026-12-09-测试基线归零.md` §42.4
+   拦截测试清理临时图(`test_vehicle_maintenance_images.py`),单跑该文件 16 passed —— 属环境噪声,见 `docs/history/测试基线归零.md` §42.4
 4. **任务流 M2**:打码抢单池 `coding-claim` / `coding-done` / `coding-release` 当前 501 占位;
    ⚠️ 且 `tasks` / `task_items` / `task_images` / `task_events` **4 张表全 0 行** —— 要么做完,要么明确标「实验性」
 5. **装柜自适应提示词未启用**:`loading_processor` 强制 `with_supplement=False`,后续看 YPP 准确率再决定
@@ -748,9 +748,18 @@ python -m pytest tests/ -v
 
 ## 11. 文档约定
 
-- **CLAUDE.md**(项目根)给 AI 代理读的项目指南,**2026-11-26 已刷新,是最新的权威现状**(蓝图/路由/表数/行数以它为准;本文 §4/§5 明细表仍是 2026-08-23 快照)
-- **README.md**(本文)给人类看的工程手册
-- **`docs/功能亮点.md`** 面向人的功能介绍(这工具到底能干什么、凭什么可信),数据快照 2026-11-26
+根目录只留两份入口:**CLAUDE.md**(AI 协作指南,权威现状)与 **README.md**(本文件,人类工程手册)。其余文档按职责收进 `docs/`(2026-12-11 重组):
+
+| 目录 | 放什么 | 代表文件 |
+| --- | --- | --- |
+| `docs/guide/` | 日常查阅的活文档 | `database.md`(表结构/行数)、`关键实现细节.md`(按 § 编号)、`后端接口.md`(逐端点) |
+| `docs/reference/` | 介绍与规划 | `功能亮点.md`、`roadmap.md`、`任务流M1手册.md` |
+| `docs/runbook/` | 可复用操作流程 | `商品档案批量维护SOP.md` |
+| `docs/history/` | 已归档快照 | 全面体检 / 测试债清理 / 测试基线归零 / 库存阶段 / 坑位归档 / 试运行复盘 |
+| `docs/superpowers/` | 技术设计方案与实施计划 | `plans/`、`specs/` |
+
+命名约定:历史快照的日期写在文件内首行,不进文件名;扩展名统一小写 `.md`。完整文档地图见 CLAUDE.md 开头。
+
 - **`_safe-snapshot/`** 重要变更前的备份(db / diff / README 旧版本),不放 git
 - **`tools/`** 一次性工具脚本(extract_ocr_fixture / inspect_overlay / split_commits),不进生产代码
 - **`sql/new.sql`** 商品分类的 MySQL 源,`**new_sqlite.sql**` 是 SQLite 导入脚本

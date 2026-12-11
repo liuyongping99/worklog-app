@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""按 2026-12-05 15:59 只读实测，同步 database.md 的行数快照。
+"""按 2026-12-05 15:59 只读实测，同步 docs/guide/database.md 的行数快照。
 
 （2026-12-11 起 CLAUDE.md 简表已下沉为「表名速查 + 链接」，本脚本不再写 CLAUDE.md。）
 """
@@ -25,7 +25,7 @@ SRC = dict(ss)
 print('实测行数:', R)
 print('source:', SRC)
 
-dbp = ROOT / 'database.md'
+dbp = ROOT / 'docs/guide/database.md'
 db = dbp.read_text(encoding='utf-8')
 
 REPL_DB = [
@@ -61,15 +61,15 @@ REPL_DB = [
 hits = 0
 for old, new in REPL_DB:
     n = db.count(old)
-    assert n == 1, f'database.md 期望 1 处命中，实际 {n}: {old[:55]}'
+    assert n == 1, f'docs/guide/database.md 期望 1 处命中，实际 {n}: {old[:55]}'
     db = db.replace(old, new, 1)
     hits += 1
 dbp.write_text(db, encoding='utf-8', newline='')
-print(f'database.md 替换 {hits} 处')
+print(f'docs/guide/database.md 替换 {hits} 处')
 
 # CLAUDE.md 简表：2026-12-11 起已下沉（该节只留表名速查 + 链接，不再存行数）→
-# 本脚本只维护 database.md，不再写 CLAUDE.md。
-# 理由：行数会漂移，两边各存一份就得每次同步两处；下沉后单一数据源 = database.md。
+# 本脚本只维护 docs/guide/database.md，不再写 CLAUDE.md。
+# 理由：行数会漂移，两边各存一份就得每次同步两处；下沉后单一数据源 = docs/guide/database.md。
 # 若要恢复：先把 CLAUDE.md「### 表名速查」换回带行数的表，再从这里接回 OLD_DESC/OLD_NUM。
-print('CLAUDE.md 简表已下沉（2026-12-11），本脚本只同步 database.md')
+print('CLAUDE.md 简表已下沉（2026-12-11），本脚本只同步 docs/guide/database.md')
 
