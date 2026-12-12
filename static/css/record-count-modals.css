@@ -1,0 +1,347 @@
+/* 计数弹框共享样式 — 2026-12-12 从 shipping/inbound 逐字抽出 */
+/* 仅 shipping-records / inbound-records 引入；loading 页有独立 .loading-page 前缀样式 */
+
+.placement-count-modal {
+    display: none; position: fixed; inset: 0; z-index: 2100;
+    background: rgba(0,0,0,0.7); align-items: center; justify-content: center;
+}
+
+.placement-count-modal.show { display: flex; }
+
+.placement-count-modal .pcm-inner {
+    background: #fff; border-radius: 12px; width: 94%; max-width: 880px;
+    overflow: hidden; display: flex; flex-direction: column;
+    max-height: 92vh;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.45);
+}
+
+.placement-count-modal .pcm-identity {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0.65rem 1rem; background: #2d3436; color: #fff;
+    flex: 0 0 auto; gap: 0.8rem;
+}
+
+.placement-count-modal .pcm-id-left {
+    display: flex; align-items: center; gap: 0.7rem; min-width: 0; flex: 1;
+}
+
+.placement-count-modal .pcm-title { font-weight: 700; font-size: 1.15rem; white-space: nowrap; letter-spacing: 0.02em; }
+
+.placement-count-modal .pcm-id-record {
+    color: #dfe6e9; font-size: 0.95rem; font-weight: 500;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.placement-count-modal .pcm-id-right {
+    display: flex; align-items: center; gap: 0.7rem; flex: 0 0 auto;
+}
+
+.placement-count-modal .pcm-id-imgpos {
+    font-size: 0.82rem; color: #b2bec3; font-weight: 600;
+    padding: 0.18rem 0.55rem; background: rgba(255,255,255,0.08);
+    border-radius: 4px;
+}
+
+.placement-count-modal .pcm-close-btn {
+    background: none; border: none; color: #dfe6e9;
+    font-size: 1.55rem; line-height: 1; cursor: pointer;
+    padding: 0.15rem 0.5rem; border-radius: 4px; transition: background 0.15s;
+}
+
+.placement-count-modal .pcm-close-btn:hover { background: rgba(255,255,255,0.12); color: #fff; }
+
+.placement-count-modal .pcm-kpi {
+    display: grid; grid-template-columns: 1fr 1.6fr 1fr;
+    gap: 0.75rem; padding: 0.85rem 1rem 0.95rem;
+    background: #fff; flex: 0 0 auto;
+    border-bottom: 1px solid #e9ecef;
+}
+
+.placement-count-modal .pcm-kpi-card {
+    background: #fafbfc; border: 1px solid #e9ecef; border-radius: 8px;
+    padding: 0.55rem 0.7rem 0.6rem;
+    display: flex; flex-direction: column; gap: 0.3rem; min-width: 0;
+}
+
+.placement-count-modal .pcm-kpi-label {
+    font-size: 0.78rem; color: #868e96; font-weight: 700;
+    letter-spacing: 0.04em; text-transform: uppercase;
+}
+
+.placement-count-modal .pcm-kpi-value {
+    font-size: 1.95rem; font-weight: 800; color: #2d3436; line-height: 1.1;
+    display: flex; align-items: baseline; gap: 0.18rem;
+}
+
+.placement-count-modal .pcm-kpi-unit {
+    font-size: 0.95rem; font-weight: 600; color: #868e96;
+}
+
+.placement-count-modal .pcm-kpi-sub {
+    font-size: 0.8rem; color: #868e96; font-weight: 600;
+}
+
+.placement-count-modal .pcm-kpi-bar {
+    height: 5px; background: #e9ecef; border-radius: 3px; overflow: hidden;
+}
+
+.placement-count-modal .pcm-kpi-fill {
+    height: 100%; background: #fdcb6e; width: 0%; transition: width 0.25s ease;
+}
+
+.placement-count-modal .pcm-kpi-fill.ok { background: #00b894; }
+
+.placement-count-modal .pcm-kpi-fill.over { background: #fdcb6e; }
+
+.placement-count-modal .pcm-body {
+    position: relative; overflow: auto; background: #1e272e;
+    display: flex; justify-content: center; align-items: center;
+    min-height: 280px; flex: 1 1 auto; padding: 1rem;
+}
+
+.placement-count-modal .pcm-img-wrap {
+    position: relative; display: inline-block; line-height: 0;
+    align-self: center; flex: 0 0 auto;
+}
+
+.placement-count-modal .pcm-img {
+    max-width: 100%; max-height: calc(70vh - 1rem);
+    width: auto; height: auto; display: block; cursor: crosshair;
+    border-radius: 4px;
+}
+
+.placement-count-modal .pcm-marks {
+    position: absolute; left: 0; top: 0; right: 0; bottom: 0;
+    pointer-events: none; z-index: 3;
+}
+
+.placement-count-modal .pcm-mark {
+    position: absolute; transform: translate(-50%, -50%);
+    color: #ff3b30; font-weight: 700; text-align: center;
+    text-shadow: 0 0 2px #fff, 0 0 2px #fff, 0 1px 2px rgba(0,0,0,0.6);
+    white-space: nowrap; pointer-events: none;
+}
+
+.placement-count-modal .pcm-actions {
+    display: flex; align-items: center; gap: 0.6rem;
+    padding: 0.65rem 1rem; background: #fff;
+    border-bottom: 1px solid #e9ecef; flex: 0 0 auto;
+}
+
+.placement-count-modal .pcm-actions .pcm-tb-btn {
+    padding: 0.55rem 1.05rem; font-size: 0.95rem;
+}
+
+.placement-count-modal .pcm-actions .pcm-act-spacer { flex: 1; }
+
+.placement-count-modal .pcm-actions .pcm-act-hint {
+    font-size: 0.82rem; color: #868e96; font-weight: 500;
+}
+
+.placement-count-modal .pcm-side-zoom,
+.placement-count-modal .pcm-corner-undo {
+    position: absolute; z-index: 5;
+    background: rgba(0,0,0,0.55);
+    border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 10px; padding: 0.4rem;
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+}
+
+.placement-count-modal .pcm-side-zoom {
+    left: 1rem; top: 1rem;
+    display: inline-flex; flex-direction: row; gap: 0.4rem;
+    /* 与右上角撤销按钮水平对齐(.pcm-corner-undo top:1rem) */
+}
+
+.placement-count-modal .pcm-side-zoom .pcm-tb-btn {
+    width: 40px; height: 40px;
+    padding: 0; font-size: 1.35rem; line-height: 1;
+    background: rgba(255,255,255,0.92);
+    border: 1px solid rgba(255,255,255,0.25);
+    border-radius: 8px; color: #2d3436;
+    display: inline-flex; align-items: center; justify-content: center;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.35);
+}
+
+.placement-count-modal .pcm-side-zoom .pcm-tb-btn:hover {
+    background: #fff; border-color: #ced4da;
+}
+
+.placement-count-modal .pcm-side-zoom .pcm-tb-key { display: none; }
+
+.placement-count-modal .pcm-corner-undo {
+    right: 1rem; top: 1rem;
+    display: inline-flex; flex-direction: row; align-items: center;
+    gap: 0.4rem; padding: 0.5rem 0.85rem;
+    background: rgba(253,203,110,0.95);
+    border-color: rgba(185,119,14,0.5);
+    box-shadow: 0 2px 8px rgba(0,0,0,0.35);
+}
+
+.placement-count-modal .pcm-corner-undo .pcm-tb-btn {
+    background: transparent; border: none; padding: 0;
+    font-size: 1rem; color: #2d3436; font-weight: 700;
+    display: inline-flex; align-items: center; gap: 0.4rem;
+}
+
+.placement-count-modal .pcm-corner-undo .pcm-tb-btn:hover { background: transparent; }
+
+.placement-count-modal .pcm-corner-undo .pcm-tb-btn:disabled {
+    color: #95a5a6; cursor: not-allowed;
+}
+
+.placement-count-modal .pcm-corner-undo .pcm-tb-key {
+    background: rgba(45,52,54,0.18); color: #2d3436;
+}
+
+.placement-count-modal .pcm-toolbar { display: none; }
+
+.placement-count-modal .pcm-tb-btn {
+    background: #fff; border: 1px solid #e9ecef; color: #2d3436;
+    padding: 0.5rem 0.9rem; border-radius: 8px; cursor: pointer;
+    font-size: 0.95rem; font-weight: 600;
+    display: inline-flex; align-items: center; gap: 0.32rem;
+    transition: background 0.15s, border-color 0.15s;
+}
+
+.placement-count-modal .pcm-tb-btn:hover { background: #f1f3f5; border-color: #ced4da; }
+
+.placement-count-modal .pcm-tb-btn:active { background: #e9ecef; }
+
+.placement-count-modal .pcm-tb-key {
+    font-family: ui-monospace, SFMono-Regular, monospace;
+    font-size: 0.78rem; font-weight: 700;
+    background: rgba(45,52,54,0.08); color: #868e96;
+    padding: 0.05rem 0.3rem; border-radius: 3px;
+}
+
+.placement-count-modal .pcm-tb-btn.pcm-tb-undo {
+    background: #fdcb6e; border-color: #b9770e; color: #2d3436;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+}
+
+.placement-count-modal .pcm-tb-btn.pcm-tb-undo:hover { background: #f0b94e; }
+
+.placement-count-modal .pcm-tb-btn.pcm-tb-undo:disabled {
+    background: #f1f3f5; border-color: #e9ecef; color: #adb5bd;
+    cursor: not-allowed; box-shadow: none;
+}
+
+.placement-count-modal .pcm-tb-btn.pcm-tb-undo:disabled .pcm-tb-key {
+    background: rgba(0,0,0,0.04); color: #ced4da;
+}
+
+.placement-count-modal .pcm-tb-btn.pcm-tb-loose {
+    border-color: #00b894; color: #00b894;
+}
+
+.placement-count-modal .pcm-tb-btn.pcm-tb-loose:hover { background: rgba(0,184,148,0.06); }
+
+.placement-count-modal .pcm-tb-btn.pcm-tb-manual {
+    border-color: #74b9ff; color: #0769b6;
+}
+
+.placement-count-modal .pcm-tb-btn.pcm-tb-manual:hover { background: rgba(116,185,255,0.08); }
+
+.placement-count-modal .pcm-tb-group {
+    display: inline-flex; border: 1px solid #e9ecef;
+    border-radius: 6px; overflow: hidden;
+}
+
+.placement-count-modal .pcm-tb-group .pcm-tb-btn {
+    border: none; border-radius: 0; padding: 0.35rem 0.6rem;
+}
+
+.placement-count-modal .pcm-tb-group .pcm-tb-btn + .pcm-tb-btn {
+    border-left: 1px solid #e9ecef;
+}
+
+.placement-count-modal .pcm-tb-toggle {
+    display: inline-flex; align-items: center; gap: 0.32rem;
+    padding: 0.35rem 0.7rem; background: #fff;
+    border: 1px solid #e9ecef; border-radius: 6px; cursor: pointer;
+    font-size: 0.78rem; font-weight: 600; color: #2d3436;
+    transition: background 0.15s, border-color 0.15s;
+}
+
+.placement-count-modal .pcm-tb-toggle:hover { background: #f1f3f5; border-color: #ced4da; }
+
+.placement-count-modal .pcm-tb-toggle input { margin: 0; cursor: pointer; }
+
+.placement-count-modal .pcm-tb-toggle.checked {
+    background: #d63031; border-color: #d63031; color: #fff;
+}
+
+.placement-count-modal .pcm-tb-toggle.checked .pcm-tb-key {
+    background: rgba(255,255,255,0.2); color: #fff;
+}
+
+.placement-count-modal .pcm-shortcuts {
+    padding: 0.45rem 1rem; font-size: 0.82rem; color: #636e72;
+    background: #f1f3f5; border-top: 1px solid #e9ecef;
+    text-align: center; font-family: ui-monospace, SFMono-Regular, monospace;
+    letter-spacing: 0.02em; flex: 0 0 auto;
+}
+
+.placement-count-modal .pcm-shortcuts b {
+    font-size: 0.88rem;
+    color: #2d3436; background: rgba(45,52,54,0.06);
+    padding: 0.05rem 0.32rem; border-radius: 3px; font-weight: 700;
+    margin: 0 0.05rem;
+}
+
+.manual-count-modal { display: none; position: fixed; inset: 0; z-index: 2300; background: rgba(0,0,0,0.5); align-items: center; justify-content: center; }
+
+.manual-count-modal.show { display: flex; }
+
+.manual-count-modal .mcm-inner { background: #fff; border-radius: 10px; width: 360px; max-width: 92vw; overflow: hidden; box-shadow: 0 10px 40px rgba(0,0,0,0.35); }
+
+.manual-count-modal .mcm-title { padding: 0.7rem 1rem; font-weight: 700; font-size: 1rem; background: #6c5ce7; color: #fff; }
+
+.manual-count-modal .mcm-body { padding: 1rem; }
+
+.manual-count-modal .mcm-body input { width: 100%; box-sizing: border-box; padding: 0.6rem 0.7rem; font-size: 1.05rem; border: 1px solid #dfe6e9; border-radius: 6px; }
+
+.manual-count-modal .mcm-hint { margin-top: 0.5rem; color: #868e96; font-size: 0.78rem; line-height: 1.4; }
+
+.manual-count-modal .mcm-actions { display: flex; gap: 0.5rem; padding: 0 1rem 1rem; justify-content: flex-end; }
+
+.manual-count-modal .mcm-actions button { padding: 0.5rem 0.95rem; border: none; border-radius: 6px; cursor: pointer; font-size: 0.9rem; font-weight: 600; }
+
+.manual-count-modal .mcm-clear { background: #fab1a0; color: #b3392b; }
+
+.manual-count-modal .mcm-cancel { background: #dfe6e9; color: #2d3436; }
+
+.manual-count-modal .mcm-save { background: #6c5ce7; color: #fff; }
+
+.loose-count-modal {
+    display: none; position: fixed; inset: 0; z-index: 2200;
+    background: rgba(0,0,0,0.5); align-items: center; justify-content: center;
+}
+
+.loose-count-modal.show { display: flex; }
+
+.loose-count-modal .lcm-inner {
+    background: #fff; border-radius: 10px; width: 320px; max-width: 90vw; overflow: hidden;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.35);
+}
+
+.loose-count-modal .lcm-title { padding: 0.8rem 1rem; font-weight: 700; font-size: 1rem; background: #00b894; color: #fff; }
+
+.loose-count-modal .lcm-body { padding: 1rem; }
+
+.loose-count-modal .lcm-body input {
+    width: 100%; box-sizing: border-box; padding: 0.6rem 0.7rem; font-size: 1rem;
+    border: 1px solid #dfe6e9; border-radius: 6px;
+}
+
+.loose-count-modal .lcm-actions { display: flex; gap: 0.6rem; padding: 0 1rem 1rem; }
+
+.loose-count-modal .lcm-actions button {
+    flex: 1; padding: 0.55rem 0; border: none; border-radius: 6px; cursor: pointer; font-weight: 600;
+}
+
+.loose-count-modal .lcm-cancel { background: #dfe6e9; color: #2d3436; }
+
+.loose-count-modal .lcm-save { background: #00b894; color: #fff; }
