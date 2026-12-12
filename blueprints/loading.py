@@ -32,6 +32,7 @@ from blueprints._helpers import (
 from blueprints._record_page_common import (
     DEFAULT_DAYS_BACK, resolve_date_range, build_unit_list,
     build_piece_conv_list, backfill_product_codes, build_record_by_pk,
+    eff_zhi,
 )
 from blueprints.ocr_engine import (
     PaddleOCREngine, get_ocr_engine, OCR_MATCH_PROMPT_VERSION, ocr_preprocess_kind,
@@ -265,7 +266,7 @@ def loading_orders():
 
             # 2026-09-09: 数点匹配标记 —— 供操作列「点数」按钮加绿框。
             # 匹配 = 该记录有摆放图,且 支合计==备注支期望, 且(无散码期望 或 散码合计==备注散码期望)
-            # 装柜独有 is_unload(卸载货物 → 支数取负),与出货页 _eff_zhi 唯一差异点。
+            # is_unload(卸载货物 → 支数取负) 已与出货/入库统一到公共 eff_zhi（2026-12-12 收敛）。
             _pimgs = placement_by_record.get(item['id']) or []
             _pm = False
             if _pimgs:
@@ -275,8 +276,7 @@ def loading_orders():
                 _total = 0
                 _loose = 0
                 for p in _pimgs:
-                    _base = p['manual_count'] if p['manual_count'] is not None else (p.get('n_marks') or 0)
-                    _total += -_base if p.get('is_unload') else _base
+                    _total += eff_zhi(p)
                     _loose += p.get('loose_count') or 0
                 _exp_zhi, _has_zhi = compute_placement_expected_zhi(_remark, _qty, _unit)
                 _exp_san, _has_san = parse_loose_yards(_remark)
@@ -350,11 +350,8 @@ def loading_orders():
                 'specification': rec.get('specification') or '',
                 'quantity': rec.get('quantity') or '',
                 'unit': rec.get('unit') or '',
-                # 装柜独有 is_unload(卸载货物 → 支数取负),与出货页 _eff_zhi 等价
-                'total': sum((-(p['manual_count'] if p['manual_count'] is not None else (p.get('n_marks') or 0))
-                              if p.get('is_unload') else
-                              (p['manual_count'] if p['manual_count'] is not None else (p.get('n_marks') or 0)))
-                             for p in pimgs),
+                # 支数口径统一走公共 eff_zhi（含 is_unload 取负，2026-12-12 收敛）
+                'total': sum(eff_zhi(p) for p in pimgs),
                 'loose_total': loose_total,
                 'remark': remark,
                 'expected_zhi': expected_zhi,
@@ -1392,8 +1389,7 @@ def _compute_loading_placement_match(record_pk):
     total = 0
     loose = 0
     for im in images:
-        eff = im['manual_count'] if im['manual_count'] is not None else im['n_marks']
-        total += -eff if im.get('is_unload') else eff
+        total += eff_zhi(im)
         loose += im.get('loose_count') or 0
     remark = rec.get('remark') or ''
     exp_zhi, has_zhi = compute_placement_expected_zhi(

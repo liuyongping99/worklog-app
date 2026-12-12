@@ -1,6 +1,7 @@
 """三个记录页（出货 / 入库 / 装柜）共用的 context 构建片段。
 
 2026-12-12 低风险抽取：只收三页**逐字相同**的几段 + 日期参数解析。
+2026-12-12 追加 eff_zhi：摆放图「有效支数」的全仓唯一口径，从四页 8 处同构实现收敛。
 刻意不收的部分（三页口径不同，强行合并会引入隐式换算）：
   - 图片分流（ShippingImage 逐行查 / inbound group 自带 / LoadingOrderImage.get_all_by_orders）
   - placement_match（shipping 模块级函数 / inbound 内联 / loading 内联 + is_unload）
@@ -13,6 +14,27 @@
 from datetime import timedelta
 
 from models import Product
+
+
+def eff_zhi(p):
+    """摆放图「有效支数」——全仓唯一口径，2026-12-12 收敛。
+
+    三要素（改这里必须同步两处注释锚点：前端 placement_count.js / mobile_placement.js，
+    以及 models/order_placements.py 的等价内联）：
+      1. manual_count（人工输入）优先；
+      2. 否则回退 n_marks（点击点数），缺省 0；
+      3. is_unload（卸载货物）取负，从记录总数扣减。
+
+    来源：shipping.py / inbound.py / loading.py / mobile_shipping.py 共 8 处
+    原本同构实现（含 2026-12-12 修复的移动端漏取负），归一化后逐字一致。
+    前端两份 JS 跨语言无法共用代码，靠本函数作为注释锚点对齐；
+    models 层因分层倒置（models 不得 import blueprints）保留等价内联，见该文件注记。
+
+    p 为摆放图 dict；返回已带符号的支数（int 或 float，随来源）。
+    """
+    mc = p.get('manual_count')
+    base = mc if mc is not None else (p.get('n_marks') or 0)
+    return -base if p.get('is_unload') else base
 
 
 # 缺省日期区间：params 为空时「今天往前推 N 天 → 今天」（含今天共 N+1 天）。

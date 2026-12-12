@@ -9,6 +9,7 @@ from models.orders import ShippingOrder, ShippingRecord, ShippingImage, Placemen
 from blueprints.ocr_log import set_log_context
 from blueprints.shipping import _enrich_no_ai_label_for_item, NO_AI_LABEL_SOURCE
 from blueprints._helpers import parse_loose_yards
+from blueprints._record_page_common import eff_zhi
 
 bp = Blueprint("mobile_shipping", __name__)
 
@@ -67,15 +68,12 @@ def _status_badge(status) -> "tuple[str, str]":
 
 def _placement_compare(rec: dict) -> dict:
     """摆放图清点结果:支合计/散码合计 与 备注 分开比较,供移动端订单页点数按钮下方展示。
-    2026-08-19:与 PC 端 _eff_zhi 保持一致——直接输入的 manual_count 优先于点击计数 n_marks,
-    避免「点数弹框里输入了 X 支,但订单页却按 n_marks 对不上备注」的割裂。
+    2026-08-19:manual_count 优先于 n_marks，避免「点数弹框里输入了 X 支,但订单页却按 n_marks 对不上备注」的割裂。
+    2026-12-12:补上 is_unload 取负(修复卸载图在移动端被当正数累加、与 PC 端绿框判定分裂)；
+    同日将口径收敛到公共 blueprints._record_page_common.eff_zhi，本处不再自带实现。
     """
     pimgs = PlacementImage.get_by_record(rec["id"])
-    # 摆放图"支数"口径:manual_count 优先,无则回退点击计数点(n_marks)
-    def _eff_zhi(p):
-        mc = p.get("manual_count")
-        return mc if mc is not None else (p.get("n_marks") or 0)
-    zhi_actual = sum(_eff_zhi(p) for p in pimgs)
+    zhi_actual = sum(eff_zhi(p) for p in pimgs)
     loose_actual = sum(p.get("loose_count", 0) for p in pimgs)
     remark = rec.get("remark") or ""
     zhi_m = list(re.finditer(r"(\d+)\s*支", remark))
@@ -160,10 +158,11 @@ def shipping_order_detail(oid: int):
             _marks = PlacementImage.get_marks(_img["id"])
             _n = len(_marks)
             _mc = _img.get("manual_count")
-            _eff = _mc if _mc is not None else _n
             _img["n_marks"] = _n
-            _img["effective_zhi"] = _eff
-            _img["signed_count"] = -_eff if _img.get("is_unload") else _eff
+            # effective_zhi = 图卡展示的原始支数(不取负)；signed_count = 参与汇总的带符号支数。
+            # 两字段语义不同，不互相推导：signed_count 统一走公共 eff_zhi（2026-12-12）。
+            _img["effective_zhi"] = _mc if _mc is not None else _n
+            _img["signed_count"] = eff_zhi(_img)
     record_states = {}
     for rec in records:
         # 2026-09-06: enrich copy-paper 字段(同步 PC shipping-records 的 _enrich_no_ai_label_for_item)

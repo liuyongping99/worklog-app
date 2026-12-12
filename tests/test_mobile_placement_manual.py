@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """移动端摆放图手动输入支数(2026-08-19 PC 端同步到移动端)。
 
-- 后端 _placement_compare: 直接输入 manual_count 优先于 n_marks(对齐 PC 端 _eff_zhi)。
+- 后端 _placement_compare: 直接输入 manual_count 优先于 n_marks(对齐公共 eff_zhi)。
 - 模板 templates/mobile/placement-count.html: 含手动输入支数弹框。
 - mobile_placement.js: API 接入 / 按钮 / 弹框保存+清空 / 点击图自动清空手动模式 / 比对时使用 manual_count。
 """
@@ -146,6 +146,37 @@ def test_backend_compare_clears_manual_to_fallback(client):
     # 5 + 0(fallback)+ 0 = 5
     assert "5" in re.sub(r"\D", "", pr), f"pr={pr!r}"
     assert "42" not in re.sub(r"\d+\s*(?=支)|(?<=支)\s*\d+", "", pr), f"pr={pr!r}"
+
+
+def test_backend_compare_is_unload_goes_negative(client):
+    """卸载货物的摆放图应取负(对齐公共 eff_zhi / signed_count)。
+
+    img1: 5 marks = +5; img2: manual 42 + is_unload = -42 → zhi_actual = -37。
+    修复前不取负时会显示 47,与 PC 端绿框判定分裂。
+    """
+    oid = ShippingOrder.create("2026-08-19", "客户")
+    rid = ShippingRecord.create("2026-08-19", "客户", "商品", "规格", 1, "件", "5支+42支", order_pk=oid)
+    iid1, iid2, _iid3 = _upload_three_placements(client, rid)
+    for _ in range(5):
+        client.post(
+            f"/api/v1/shipping-orders/placement-images/{iid1}/marks",
+            json={"x_ratio": 0.5, "y_ratio": 0.5, "r": 0},
+        )
+    client.post(
+        f"/api/v1/shipping-orders/placement-images/{iid2}/manual-count",
+        json={"count": 42},
+    )
+    resp_unload = client.post(
+        f"/api/v1/shipping-orders/placement-images/{iid2}/unload",
+        json={"unload": True},
+    )
+    assert resp_unload.status_code == 200, resp_unload.get_data(as_text=True)
+    assert resp_unload.get_json()["is_unload"], resp_unload.get_data(as_text=True)
+    resp = client.get(f"/m/shipping-today/order/{oid}")
+    assert resp.status_code == 200
+    pr = _place_result_text(resp.get_data(as_text=True))
+    assert "-37" in pr, f"卸载应取负得到 -37,实际 place-result={pr!r}"
+    assert "备注 47" in pr, f"备注期望应保持 47,pr={pr!r}"
 
 
 def test_placement_page_renders_manual_modal(client):

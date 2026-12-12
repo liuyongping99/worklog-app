@@ -105,6 +105,11 @@ def _build_class(spec: PlacementSpec):
         item['loose_count'] = item.get('loose_count') or 0
         item['manual_count'] = item.get('manual_count')
         item['is_unload'] = bool(item.get('is_unload'))
+        # 2026-12-12: 口径锚定 blueprints._record_page_common.eff_zhi（manual_count 优先 /
+        # n_marks 回退 / is_unload 取负）。不直接 import：models → blueprints 属分层倒置，
+        # 且公共模块顶层 `from models import Product` 会形成循环依赖。此处保留等价内联，
+        # 守门测试：tests/test_eff_zhi.py（L2 清单内）——改口径须先改测试期望。
+        # eff 用 item['n_marks'] 直接索引是安全的——L102 刚刚赋值过。
         eff = item['manual_count'] if item['manual_count'] is not None else item['n_marks']
         item['effective_zhi'] = eff
         item['signed_count'] = -eff if item['is_unload'] else eff

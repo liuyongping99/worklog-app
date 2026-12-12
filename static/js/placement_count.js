@@ -191,8 +191,10 @@
         var hasLoose = (!recTr || recTr.getAttribute('data-has-loose') !== '0');
         var total = 0;
         var looseTotal = 0;
-        // 支数:直接输入优先,无则回退点击计数点(二者等效参与比对)。
-        // 卸载货物(is_unload)时取负,从记录总数中扣减。
+        // 支数口径锚点：对齐后端 blueprints/_record_page_common.py :: eff_zhi（2026-12-12 收敛）。
+        // 三要素：manual_count 优先 → n_marks 回退（本处额外兜 (marks||[]).length）→ is_unload 取负。
+        // 跨语言无法共用同一份实现；守门测试 tests/test_eff_zhi.py（L2 清单内）——
+        // 改后端 eff_zhi 须先改测试期望，并同步本函数与 mobile_placement.js::_effZhi。
         function effectiveZhi(im) {
             var base = (im.manual_count != null) ? im.manual_count
                 : (im.n_marks != null ? im.n_marks : (im.marks || []).length);

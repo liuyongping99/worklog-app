@@ -31,6 +31,7 @@ from blueprints._helpers import (
 from blueprints._record_page_common import (
     DEFAULT_DAYS_BACK, resolve_date_range, build_unit_list,
     build_piece_conv_list, backfill_product_codes, build_record_by_pk,
+    eff_zhi,
 )
 from blueprints import _helpers
 from blueprints.ocr_engine import (
@@ -151,11 +152,8 @@ def inbound_records():
             if pimgs:
                 placement_by_record[rec['id']] = pimgs
 
-    def _eff_zhi(p):
-        mc = p.get('manual_count')
-        base = mc if mc is not None else (p.get('n_marks') or 0)
-        return -base if p.get('is_unload') else base
-
+    # 摆放图支数口径统一走 blueprints._record_page_common.eff_zhi（2026-12-12 收敛）。
+    # 原函数内 _eff_zhi 删除；同文件 L837 端点内联算式也一并改为调用公共函数。
     units = ProductUnit.get_all()
     unit_list = build_unit_list(units)
 
@@ -218,7 +216,7 @@ def inbound_records():
             _pm = False
             if _pimgs:
                 _remark = item.get('remark') or ''
-                _total = sum(_eff_zhi(p) for p in _pimgs)
+                _total = sum(eff_zhi(p) for p in _pimgs)
                 _loose = sum(p.get('loose_count', 0) for p in _pimgs)
                 # 2026-09-03:placement 期望值兜底 — unit='支' + 备注无支数 → 用 quantity
                 _exp_zhi, _has_zhi = compute_placement_expected_zhi(
@@ -276,7 +274,7 @@ def inbound_records():
                 'specification': rec.get('specification') or '',
                 'quantity': rec.get('quantity') or '',
                 'unit': rec.get('unit') or '',
-                'total': sum(_eff_zhi(p) for p in pimgs),
+                'total': sum(eff_zhi(p) for p in pimgs),
                 'loose_total': loose_total,
                 'remark': remark,
                 'expected_zhi': expected_zhi,
@@ -834,8 +832,8 @@ def _inbound_placement_match_for_image(image_id):
         return False, record_pk
     rec = InboundRecord.get_by_id(record_pk) or {}
     remark = rec.get('remark') or ''
-    total = sum((((p.get('manual_count') if p.get('manual_count') is not None else (p.get('n_marks') or 0)))
-                 * (-1 if p.get('is_unload') else 1)) for p in pimgs)
+    # 2026-12-12: 支数口径统一走公共 eff_zhi（manual_count 优先 / n_marks 回退 / is_unload 取负）
+    total = sum(eff_zhi(p) for p in pimgs)
     loose = sum(p.get('loose_count', 0) for p in pimgs)
     # 2026-09-03:placement 期望值兜底 — unit='支' + 备注无支数 → 用 quantity
     exp_zhi, has_zhi = compute_placement_expected_zhi(

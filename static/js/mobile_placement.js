@@ -169,8 +169,11 @@
   }
 
   // ---- 备注对比(整单) ----
-  // 支数口径:manual_count 优先,无则回退点击计数点 n_marks(对齐 PC 端 effectiveZhi 与后端 _eff_zhi)
-  // 卸载模式 is_unload=true 时取负,从记录累计中扣减(与 PC 端 PC effectiveZhi 一致)
+  // 支数口径锚点：对齐后端 blueprints/_record_page_common.py :: eff_zhi（2026-12-12 收敛），
+  // 与 PC 端 placement_count.js::effectiveZhi 同规则。
+  // 三要素：manual_count 优先 → n_marks 回退 → is_unload 取负（从记录累计中扣减）。
+  // 跨语言无法共用同一份实现；守门测试 tests/test_eff_zhi.py（L2 清单内）——
+  // 改后端 eff_zhi 须先改测试期望，并同步本函数与 PC 端 effectiveZhi。
   function _effZhi(i) {
     const base = (i.manual_count != null) ? i.manual_count : (i.n_marks || 0);
     return i.is_unload ? -base : base;

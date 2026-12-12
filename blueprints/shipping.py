@@ -39,6 +39,7 @@ from blueprints._helpers import (
 from blueprints._record_page_common import (
     DEFAULT_DAYS_BACK, resolve_date_range, build_unit_list,
     build_piece_conv_list, backfill_product_codes, build_record_by_pk,
+    eff_zhi,
 )
 from blueprints.ocr_engine import (
     PaddleOCREngine, get_ocr_engine, OCR_MATCH_PROMPT_VERSION,
@@ -92,13 +93,8 @@ def _is_board(product_name) -> bool:
     return any(k in product_name for k in _BOARD_KEYWORDS)
 
 
-# 摆放图"支数"口径:直接输入(manual_count)优先,无则回退点击计数点(n_marks)。
-# 与前端 placement_count.js 的 effectiveZhi 保持一致,避免"前端✓、后端不匹配"的割裂。
-# 2026-09-09:卸载货物(is_unload=1)时取负,从记录总数扣减(对齐装柜,装柜后端早就有这段)。
-def _eff_zhi(p: dict):
-    mc = p.get('manual_count')
-    base = mc if mc is not None else (p.get('n_marks') or 0)
-    return -base if p.get('is_unload') else base
+# 摆放图「支数」口径已收敛到 blueprints._record_page_common.eff_zhi（2026-12-12），
+# 原模块级 _eff_zhi 删除。前端 effectiveZhi / models signed_count 均以该公共函数为准。
 
 
 def compute_placement_match(record: dict, pimgs: list) -> bool:
@@ -112,7 +108,7 @@ def compute_placement_match(record: dict, pimgs: list) -> bool:
     remark = record.get('remark') or ''
     qty = record.get('quantity') or ''
     unit = record.get('unit') or ''
-    total = sum(_eff_zhi(p) for p in pimgs)
+    total = sum(eff_zhi(p) for p in pimgs)
     loose = sum(p.get('loose_count', 0) for p in pimgs)
     exp_zhi, has_zhi = compute_placement_expected_zhi(remark, qty, unit)
     exp_san, has_san = parse_loose_yards(remark)
@@ -356,7 +352,7 @@ def shipping_records():
             target = ai_images if img.get('source') == 'ai' else order_non_ai
             target.setdefault(grp['id'], []).append(img)
     # 摆放图"支数"口径:直接输入(manual_count)优先,无则回退点击计数点(n_marks)。
-    # 函数已抽到模块级(_eff_zhi / compute_placement_match),供 6 个 placement 端点复用。
+    # compute_placement_match 为模块级函数，供 6 个 placement 端点复用；支数口径走公共 eff_zhi。
     # 2026-08-16:按 product_name 把有点数图的 record 进行预分组(连续同 product_name 合并),模板里组内并排显示
     placement_groups = {}
     for grp in groups:
@@ -380,7 +376,7 @@ def shipping_records():
             current['items'].append({
                 'record_id': rec['id'],
                 'specification': rec.get('specification') or '',
-                'total': sum(_eff_zhi(p) for p in pimgs),
+                'total': sum(eff_zhi(p) for p in pimgs),
                 'loose_total': loose_total,
                 'remark': remark,
                 'expected_zhi': expected_zhi,
