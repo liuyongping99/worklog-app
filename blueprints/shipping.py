@@ -36,6 +36,10 @@ from blueprints._helpers import (
     check_same_warehouse,
     compute_daily_check_status,  # 2026-10-26: 日终盘点状态判定
 )
+from blueprints._record_page_common import (
+    DEFAULT_DAYS_BACK, resolve_date_range, build_unit_list,
+    build_piece_conv_list, backfill_product_codes, build_record_by_pk,
+)
 from blueprints.ocr_engine import (
     PaddleOCREngine, get_ocr_engine, OCR_MATCH_PROMPT_VERSION,
     ocr_preprocess_kind, _VALID_ENGINES, VALID_ENGINES_HINT,
@@ -312,14 +316,9 @@ def _validate_eod_date(d):
 @bp.route('/shipping-records')
 def shipping_records():
     today = date_cls.today().isoformat()
-    start_date = request.args.get('start_date', '').strip()
-    end_date = request.args.get('end_date', '').strip()
-    # 默认最近2天
-    if not start_date or not end_date:
-        end = date_cls.today()
-        start = end - timedelta(days=1)
-        start_date = start.isoformat()
-        end_date = end.isoformat()
+    start_date, end_date = resolve_date_range(
+        request.args.get('start_date'), request.args.get('end_date'),
+        date_cls.today(), DEFAULT_DAYS_BACK['shipping'])
     groups = ShippingRecord.get_groups(start_date, end_date)
     # order_pk -> 图片字典,按 source 拆分为:
     #   order_non_ai: 订单级图 + record 级图(非 AI,展示在"商品行下方"整体图区)
@@ -404,21 +403,11 @@ def shipping_records():
         ai_images[oid].sort(key=lambda x: (x.get('sort_order', 0), x.get('id', 0)))
 
     units = ProductUnit.get_all()
-    unit_list = [{
-        'product_name': u['product_name'],
-        'spec_keyword': u['spec_keyword'] or '',
-        'yards_per_piece': u['yards_per_piece'] / 100.0,
-        'is_usingyardforcounting': bool(u['is_usingyardforcounting'])
-    } for u in units]
+    unit_list = build_unit_list(units)
 
     # 件数换算规则
     piece_convs = PieceConversion.get_all()
-    piece_conv_list = [{
-        'product_name': pc['product_name'],
-        'spec_keyword': pc['spec_keyword'] or '',
-        'units_per_piece': pc['units_per_piece'],
-        'target_unit': pc['target_unit'],
-    } for pc in piece_convs]
+    piece_conv_list = build_piece_conv_list(piece_convs)
 
     def _get_ypp(product_name, spec):
         return get_ypp(product_name, spec, units_cache=units)
@@ -463,14 +452,12 @@ def shipping_records():
 
     # 2026-11-14:明细行回填商品编号 —— 商品名+规格命中 product 表的 product_code,
     #   与入库页同一口径。一次查表 + 内存匹配(不逐行查库)。
+    # 2026-12-12:两段逐字相同的赋值抽到 _record_page_common.backfill_product_codes,
+    #   本页循环里剩余的富化逻辑（is_board / ypp / 件数 / 核查状态）保持原样。
     code_lookup = Product.get_code_lookup()
+    backfill_product_codes(groups, code_lookup)
     for group in groups:
         for item in group['records']:
-            item['product_code'] = Product.match_code(
-                item.get('product_name', ''), item.get('specification', ''), code_lookup)
-            # 2026-11-24:商品编号悬浮提示直接读 product.aux_unit 原文,不展示换算结果
-            item['product_aux_unit'] = Product.get_aux_unit_by_code(
-                item['product_code'], code_lookup)
             # 2026-09-29: 皮革/木板类不显示行级图片按钮 —— 模板守卫 `{% if not item.is_board %}`
             # 必须依赖此字段;若未设,模板里 item.is_board 为 undefined/falsy,按钮照旧显示。
             item['is_board'] = _is_board(item.get('product_name', ''))
@@ -524,10 +511,7 @@ def shipping_records():
 
     # 2026-07-24: 把所有 group 的 records 合并成 record_by_pk,模板里给图片叠加品名/规格用
     # (服务端渲染,不依赖 JS 加载 — 之前靠 JS append 在某些场景下不稳定)
-    record_by_pk = {}
-    for grp in groups:
-        for r in grp.get('records', []):
-            record_by_pk[r['id']] = r
+    record_by_pk = build_record_by_pk(groups)
 
     # 2026-10-26: 日终盘点 —— 手填当日纸面单据总量 vs 系统实际录入单数
     eod_days = _build_eod_days(start_date, end_date)

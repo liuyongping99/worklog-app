@@ -28,6 +28,10 @@ from blueprints._helpers import (
     validate_weight_unit,
     check_same_warehouse,
 )
+from blueprints._record_page_common import (
+    DEFAULT_DAYS_BACK, resolve_date_range, build_unit_list,
+    build_piece_conv_list, backfill_product_codes, build_record_by_pk,
+)
 from blueprints import _helpers
 from blueprints.ocr_engine import (
     PaddleOCREngine, get_ocr_engine, OCR_MATCH_PROMPT_VERSION, ocr_preprocess_kind,
@@ -117,13 +121,9 @@ def _build_suggestion_text(img: dict, record: dict | None) -> str:
 @bp.route('/inbound-records')
 def inbound_records():
     today = date_cls.today().isoformat()
-    start_date = request.args.get('start_date', '').strip()
-    end_date = request.args.get('end_date', '').strip()
-    if not start_date or not end_date:
-        end = date_cls.today()
-        start = end - timedelta(days=2)
-        start_date = start.isoformat()
-        end_date = end.isoformat()
+    start_date, end_date = resolve_date_range(
+        request.args.get('start_date'), request.args.get('end_date'),
+        date_cls.today(), DEFAULT_DAYS_BACK['inbound'])
     groups = InboundRecord.get_groups(start_date, end_date)
     total_orders = InboundOrder.count_by_date(today)
     locked_orders = InboundOrder.count_locked_by_date(today)  # 2026-10-19 新增
@@ -157,12 +157,7 @@ def inbound_records():
         return -base if p.get('is_unload') else base
 
     units = ProductUnit.get_all()
-    unit_list = [{
-        'product_name': u['product_name'],
-        'spec_keyword': u['spec_keyword'] or '',
-        'yards_per_piece': u['yards_per_piece'] / 100.0,
-        'is_usingyardforcounting': bool(u['is_usingyardforcounting'])
-    } for u in units]
+    unit_list = build_unit_list(units)
 
     def _get_ypp(product_name, spec):
         return get_ypp(product_name, spec, units_cache=units)
@@ -172,12 +167,7 @@ def inbound_records():
 
     # 件数换算规则
     piece_convs = PieceConversion.get_all()
-    piece_conv_list = [{
-        'product_name': pc['product_name'],
-        'spec_keyword': pc['spec_keyword'] or '',
-        'units_per_piece': pc['units_per_piece'],
-        'target_unit': pc['target_unit'],
-    } for pc in piece_convs]
+    piece_conv_list = build_piece_conv_list(piece_convs)
 
     def _get_piece_conv(product_name, spec):
         return get_piece_conversion(product_name, spec, cache=piece_convs)
@@ -187,14 +177,12 @@ def inbound_records():
 
     # 2026-11-13:明细行回填商品编号 —— 商品名+规格 命中 product 表的 product_code,
     #   供模板在「规格」后显示编号。一次查表 + 内存匹配(不逐行查库)。
+    # 2026-12-12:两段逐字相同的赋值抽到 _record_page_common.backfill_product_codes。
     code_lookup = Product.get_code_lookup()
+    backfill_product_codes(groups, code_lookup)
 
     for group in groups:
         for item in group['records']:
-            item['product_code'] = Product.match_code(
-                item.get('product_name', ''), item.get('specification', ''), code_lookup)
-            item['product_aux_unit'] = Product.get_aux_unit_by_code(
-                item['product_code'], code_lookup)
             ypp = _get_ypp(item['product_name'], item.get('specification', ''))
             item['unit_hint'] = calc_hint(item['quantity'], ypp, unit=item.get('unit', ''), remark=item.get('remark', ''))
             item['mismatch'] = _check_remark(
@@ -314,10 +302,7 @@ def inbound_records():
             record_imgs = [img for img in grp.get('images', []) if img.get('record_pk') == rec['id']]
             rec['has_image'] = bool(record_imgs)
 
-    record_by_pk = {}
-    for grp in groups:
-        for r in grp.get('records', []):
-            record_by_pk[r['id']] = r
+    record_by_pk = build_record_by_pk(groups)
 
     return render_template(
         'inbound-records.html',

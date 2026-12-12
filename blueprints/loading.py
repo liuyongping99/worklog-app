@@ -29,6 +29,10 @@ from blueprints._helpers import (
     validate_weight_unit,
     check_same_warehouse,
 )
+from blueprints._record_page_common import (
+    DEFAULT_DAYS_BACK, resolve_date_range, build_unit_list,
+    build_piece_conv_list, backfill_product_codes, build_record_by_pk,
+)
 from blueprints.ocr_engine import (
     PaddleOCREngine, get_ocr_engine, OCR_MATCH_PROMPT_VERSION, ocr_preprocess_kind,
     _VALID_ENGINES, VALID_ENGINES_HINT,
@@ -199,13 +203,10 @@ def _build_suggestion_text(img: dict, record: dict | None) -> str:
 @bp.route('/loading-orders')
 def loading_orders():
     """装柜订单页面"""
-    start_date = request.args.get('start_date', '').strip()
-    end_date = request.args.get('end_date', '').strip()
-    if not start_date or not end_date:
-        end = date.today()
-        start = end - timedelta(days=9)
-        start_date = start.isoformat()
-        end_date = end.isoformat()
+    today = date.today().strftime('%Y-%m-%d')
+    start_date, end_date = resolve_date_range(
+        request.args.get('start_date'), request.args.get('end_date'),
+        date.today(), DEFAULT_DAYS_BACK['loading'])
     groups = LoadingOrderRecord.get_grouped(start_date, end_date)
 
     # 2026-09-09: 摆放图按 record 预加载(数点匹配 + 模板按记录渲染靠它),
@@ -223,21 +224,11 @@ def loading_orders():
             record_imgs_cache[rec['id']] = LoadingOrderImage.get_by_record(rec['id'])
 
     units = ProductUnit.get_all()
-    unit_list = [{
-        'product_name': u['product_name'],
-        'spec_keyword': u['spec_keyword'] or '',
-        'yards_per_piece': u['yards_per_piece'] / 100.0,
-        'is_usingyardforcounting': bool(u['is_usingyardforcounting'])
-    } for u in units]
+    unit_list = build_unit_list(units)
 
     # 件数换算规则
     piece_convs = PieceConversion.get_all()
-    piece_conv_list = [{
-        'product_name': pc['product_name'],
-        'spec_keyword': pc['spec_keyword'] or '',
-        'units_per_piece': pc['units_per_piece'],
-        'target_unit': pc['target_unit'],
-    } for pc in piece_convs]
+    piece_conv_list = build_piece_conv_list(piece_convs)
 
     def _get_piece_conv(product_name, spec):
         return get_piece_conversion(product_name, spec, cache=piece_convs)
@@ -246,13 +237,11 @@ def loading_orders():
         return check_piece_mismatch(remark, quantity_str, conv)
 
     # 2026-11-24:装柜明细对齐出货/入库 —— 回填商品编号 + product.aux_unit 原文(悬浮提示)
+    # 2026-12-12:两段逐字相同的赋值抽到 _record_page_common.backfill_product_codes。
     code_lookup = Product.get_code_lookup()
+    backfill_product_codes(groups, code_lookup)
     for group in groups:
         for item in group['records']:
-            item['product_code'] = Product.match_code(
-                item.get('product_name', ''), item.get('specification', ''), code_lookup)
-            item['product_aux_unit'] = Product.get_aux_unit_by_code(
-                item['product_code'], code_lookup)
             ypp = get_ypp(item['product_name'], item.get('specification', ''), units_cache=units)
             item['unit_hint'] = calc_hint(item['quantity'], ypp, unit=item.get('unit', ''), remark=item.get('remark', ''))
             item['mismatch'] = check_remark(
@@ -379,7 +368,7 @@ def loading_orders():
 
     # 不再用 cookie:img_cols 由 Task 1 加的 loading_orders.img_cols 列提供,渲染走 group.img_cols
     # 2026-10-17: 标签图水印显示对应明细的品名·规格(与出货页对齐),模板需按 record_pk 反查 record
-    record_by_pk = {r['id']: r for g in groups for r in g.get('records', [])}
+    record_by_pk = build_record_by_pk(groups)
     # 2026-11-21 阶段 9:批量查本页所有装柜单的扣减状态(订单头徽章用)。
     # ⚠️ 用批量版而不是前端逐单 GET /stock-status —— 一个日期区间可能几十张单。
     # ⚠️ 装柜页的 groups 用 `order_pk` 当主键(出货页用 `id`)—— 别写错。
@@ -396,7 +385,7 @@ def loading_orders():
         ai_images=ai_images,
         placement_groups=placement_groups,  # 2026-09-18: 摆放图 server-side 渲染
         record_by_pk=record_by_pk,
-        today=date.today().strftime('%Y-%m-%d'),
+        today=today,
         start_date=start_date,
         end_date=end_date,
         page_title='装柜订单',
