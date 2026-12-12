@@ -442,7 +442,10 @@ def api_v1_loading_orders_update(order_id):
             # ⭐ **A6 解锁守卫**(阶段 9 新增,对齐 inbound.py:396 / shipping.py 的口径):
             #   已扣减的订单**不能解锁** —— 解锁意味着要改明细,
             #   而库存已经按扣减时的明细记进流水了。
-            #   正确做法:先红字冲销(余额回到扣减前)→ 再解锁 → 改明细 → 重新扣减。
+            #   ⚠️ 冲销后**原单不能就地改完重新扣减**:正向 uniq_key 仍被原流水占着,
+            #   再扣减会被「先查后写」判成已过账而跳过(见 stock_posting.reverse_order)。
+            #   正确路线:红字冲销(余额回到扣减前)→ 复制成新单 → 改新单明细 → 新单扣减。
+            #   本守卫只保证「未冲销的单不能解锁」,冲销后解锁改备注等非入账字段仍允许。
             # ⚠️ 判据是「**还有没被冲销的流水**」,不是「批次 status='posted'」。
             from blueprints.stock_posting import has_live_posting
             if has_live_posting('loading', order_id):
