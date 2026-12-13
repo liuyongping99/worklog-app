@@ -22,6 +22,8 @@ def client():
     app = create_app()
     app.config["TESTING"] = True
     with app.test_client() as c:
+        with c.session_transaction() as sess:
+            sess['operator_id'] = 1
         oid = ShippingOrder.create("2026-08-09", "客户")
         rid = ShippingRecord.create(oid, "商品", "规格", 1, "件", "")
         iid = ShippingImage.create(oid, "upload\\2026-08\\a.jpg", "a.jpg", "upload", rid, 1)

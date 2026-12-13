@@ -58,6 +58,8 @@ class ReOcrEndpointTests(unittest.TestCase):
         from app import create_app  # noqa: E402
         self.app = create_app()
         self.client = self.app.test_client()
+        with self.client.session_transaction() as sess:
+            sess['operator_id'] = 1
 
     def tearDown(self):
         _db.DB_PATH = self._orig_db

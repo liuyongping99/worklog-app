@@ -195,6 +195,12 @@ class TestDailyStockStats:
 class TestDailyCheckApi:
     """三个端点的完整链路 + 错误路径。"""
 
+    @pytest.fixture(autouse=True)
+    def _api_login(self, client):
+        """API 写端点现在要求 operator_id。"""
+        with client.session_transaction() as sess:
+            sess['operator_id'] = 1
+
     def test_get_returns_days(self, client):
         resp = client.get(
             '/api/v1/shipping-orders/daily-check'

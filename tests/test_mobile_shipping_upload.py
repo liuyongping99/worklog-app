@@ -30,6 +30,8 @@ def client():
     app = create_app()
     app.config["TESTING"] = True
     with app.test_client() as c:
+        with c.session_transaction() as sess:
+            sess['operator_id'] = 1
         from models.orders import ShippingOrder, ShippingRecord
         oid = ShippingOrder.create("2026-08-09", "客户")
         rid = ShippingRecord.create(

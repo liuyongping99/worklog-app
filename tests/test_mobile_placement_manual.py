@@ -28,6 +28,8 @@ def client():
     app = create_app()
     app.config["TESTING"] = True
     with app.test_client() as c:
+        with c.session_transaction() as sess:
+            sess['operator_id'] = 1
         yield c
     db_mod.DB_PATH = original
     for ext in ("", "-wal", "-shm"):

@@ -272,8 +272,10 @@ def test_reverse_returns_summary_and_restores_balance(client, operator):
     assert st['is_reversed'] is True
 
 
-def test_reverse_requires_login(client):
-    """没登录 → 401(A7)。"""
+def test_reverse_requires_login(client, operator):
+    """没登录 → 401(A7)。建单阶段要先登录,发 reverse 前再清掉身份。"""
     oid = _make_order(client, '阶段4未登录', [('阶段4未登录布', 'A1', '1')])
+    with client.session_transaction() as sess:
+        sess.pop('operator_id', None)
     r = client.post(f'/api/v1/inbound-orders/{oid}/reverse')
     assert r.status_code == 401

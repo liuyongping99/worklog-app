@@ -38,6 +38,8 @@ class AiMatchEndpointTests(unittest.TestCase):
         ShippingImage.create(order_pk=self.oid, file_path='upload/2026-07/a.png', record_pk=self.rid)
         from app import create_app
         self.client = create_app().test_client()
+        with self.client.session_transaction() as sess:
+            sess['operator_id'] = 1
 
     def tearDown(self):
         _db.DB_PATH = self._orig

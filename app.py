@@ -119,7 +119,8 @@ def create_app():
     # === 登录闸门：保护除了 /login /logout /static /api 之外的所有页面 (T6) ===
     # 单人用场景也给登录"选身份"加一道闸门,
     # 目的:1) 记录谁在操作;2) 让多人化只需加密码层、不用改 gate。
-    # 注意:API (REST /api/v1/*) 不在此处拦截 — 它们自己返回 401,由前端引导跳转。
+    # 注意:API (REST /api/v1/*) 不在此处拦截 — 写操作由下方
+    #   _require_operator_for_api_mutations 统一返回 401,其余端点自己返回 401。
     _AUTH_PUBLIC_PREFIXES = ("/static", "/api/", "/m/", "/upload/")
     _AUTH_PUBLIC_PATHS = ("/login", "/logout", "/favicon.ico")
 
@@ -146,6 +147,25 @@ def create_app():
                 return redirect(url_for("auth.login"))
         except Exception:
             pass
+        return None
+
+    # === API 写操作闸门：必须有操作人身份 ===
+    # _require_login 对 /api/ 整体放行,写操作却要能追溯到人 ——
+    # 否则 audit / 库存流水里的 operator_id 写成 None,事后无法追责。
+    # 作用域刻意收窄:仅 /api/v1/ 下的变更方法;GET(含只读查询)与
+    # OPTIONS(CORS 预检)不受影响,页面路由 /m/* 也不受影响(它们自带写 session 的入口)。
+    _API_MUTATION_PREFIX = "/api/v1/"
+    _API_MUTATION_METHODS = frozenset(("POST", "PATCH", "PUT", "DELETE"))
+
+    @app.before_request
+    def _require_operator_for_api_mutations():
+        if not request.path.startswith(_API_MUTATION_PREFIX):
+            return None
+        if request.method not in _API_MUTATION_METHODS:
+            return None
+        if session.get("operator_id") is None:
+            from flask import jsonify
+            return jsonify({'success': False, 'error': '未登录,请先选择身份'}), 401
         return None
 
     # === 缓存控制 ===

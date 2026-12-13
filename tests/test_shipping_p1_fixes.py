@@ -85,6 +85,8 @@ class P1Base(unittest.TestCase):
         self.anchor = anchor_temp_db()
         from app import create_app
         self.client = create_app().test_client()
+        with self.client.session_transaction() as sess:
+            sess['operator_id'] = 1
         self._cleanup_files = []
 
     def tearDown(self):

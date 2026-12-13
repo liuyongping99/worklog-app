@@ -237,6 +237,7 @@ def test_api_list_exposes_stock_and_drops_retired(client):
 
 def test_api_create_returns_stock_and_leaves_retired_null(client, cleanup_products):
     """POST /api/v1/products：新建商品的退役列是 NULL，响应带 stock=0。"""
+    _login(client)
     r = client.post('/api/v1/products', json={
         'product_code': 'U8RTAPI01',
         'product_name': '阶段8API新建测试品',
@@ -254,6 +255,7 @@ def test_api_create_returns_stock_and_leaves_retired_null(client, cleanup_produc
 
 def test_api_update_ignores_retired_fields(client, cleanup_products):
     """PUT /api/v1/products/<id>：传退役字段 → 不写库、不回显。"""
+    _login(client)
     pid, _code = _make_product('APIUPD', tracking=1, quantity=4.25)
     cleanup_products.append(pid)
     r = client.put('/api/v1/products/%d' % pid, json={

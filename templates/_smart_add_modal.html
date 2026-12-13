@@ -1205,7 +1205,8 @@ window.submitAiResults = function() {
         warnItems.forEach(function(w){
             var label = w.pn + (w.sp ? ' / ' + w.sp : '');
             lines.push('• ' + label + (w.warnings.length > 1 ? ' (共 ' + w.warnings.length + ' 项)' : '') + ':');
-            w.warnings.forEach(function(msg){ lines.push('    - ' + msg); });
+            // warnings 元素是 {rule_id, message} 对象,直接拼接会得到 "[object Object]"
+            w.warnings.forEach(function(msg){ lines.push('    - ' + (typeof msg === 'string' ? msg : msg.message)); });
         });
         // ⚠️ 页内二次确认(替代原生 confirm)——原生弹框会阻塞渲染线程
         confirmDialog(lines.join('\n'), function () { doSmartAdd(items); },

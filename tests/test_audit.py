@@ -102,6 +102,8 @@ class AuditLogIntegrationTests(unittest.TestCase):
         from app import app
         cls.app = app
         cls.client = app.test_client()
+        with cls.client.session_transaction() as sess:
+            sess['operator_id'] = 1
         cls.before_count = AuditLog.count()
 
     def test_create_order_logs(self):

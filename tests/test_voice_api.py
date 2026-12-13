@@ -3,6 +3,16 @@ import io
 import pytest
 
 
+@pytest.fixture
+def client():
+    """本地覆盖 conftest 的 client:API 写端点现在要求 operator_id。"""
+    from app import create_app
+    c = create_app().test_client()
+    with c.session_transaction() as sess:
+        sess['operator_id'] = 1
+    return c
+
+
 @pytest.fixture(autouse=True)
 def _clear_voice_mapping_table():
     """每个测试前清 voice_phrase_mapping + 兜底 INSERT 测试用 product_id。

@@ -686,5 +686,35 @@ if (!collectCrashed && warnCollect[0] && warnCollect[0].warnings.length !== 2) {
   failed++;
 }
 
+// 9. 回归(2026-12-13):二次确认弹框文案必须显示具体警告 message,不能出现 "[object Object]"。
+//    collectRowWarnings 返回的 warnings 元素是 {rule_id, message},曾把整个对象直接拼进字符串。
+console.log('\n--- 二次确认弹框文案(回归保护) ---');
+let capturedConfirmText = '';
+globalThis._smartFillOrderPk = 999;
+globalThis._smartAiImageFile = null;
+globalThis.pageToast = function(){};
+globalThis.doSmartAdd = function(){};
+globalThis.confirmDialog = function(text){ capturedConfirmText = text; };
+try { window.submitAiResults(); }
+catch(e) { console.error('❌ submitAiResults 抛错:', e.message); failed++; }
+console.log('弹框文案:', JSON.stringify(capturedConfirmText));
+if (capturedConfirmText.indexOf('[object Object]') !== -1) {
+  console.error('❌ 弹框文案仍有 [object Object]');
+  failed++;
+}
+if (capturedConfirmText.indexOf('请核查是否应为「环保纯胶」') === -1) {
+  console.error('❌ 弹框文案缺少具体警告内容');
+  failed++;
+}
+
+// 10. 用户实测场景:磅布杂胶 / 0.6黑中加面 → 应触发规则 2b(杂胶含加面)
+console.log('\n--- 用户实测场景 ---');
+const userWarns = window.getItemWarnings({product_name:'磅布杂胶', specification:'0.6黑中加面'});
+console.log('磅布杂胶 / 0.6黑中加面:', userWarns.map(w => w.rule_id + ': ' + w.message));
+if (userWarns.length !== 1 || userWarns[0].rule_id !== 'misc_has_jia_mian') {
+  console.error('❌ 用户场景警告识别不符预期');
+  failed++;
+}
+
 if (failed) process.exit(1);
-console.log('\n✅ render_check 通过:渲染 + 提交循环 + 警告收集全部 OK,无 TypeError');
+console.log('\n✅ render_check 通过:渲染 + 提交循环 + 警告收集 + 弹框文案全部 OK,无 TypeError');

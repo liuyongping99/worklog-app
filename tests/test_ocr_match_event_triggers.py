@@ -28,6 +28,8 @@ class _Base(unittest.TestCase):
         self.rid = ShippingRecord.create('2026-07-25', 'C', '硬加面', '黑色', '1', 'y', '', self.oid)
         from app import create_app
         self.client = create_app().test_client()
+        with self.client.session_transaction() as sess:
+            sess['operator_id'] = 1
         # 清 paddleocr 缓存防止污染
         try:
             from blueprints.ocr_engine import _engine_cache
