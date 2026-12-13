@@ -210,12 +210,12 @@ class UtilityPatrolImagesTest(unittest.TestCase):
             'helpers_base': helpers.BASE_DIR,
             'ebak': helpers.EBAK_UPLOAD_ROOT,
             'model_root': up_model.UPLOAD_ROOT,
-            'upload_bp_base': upload_bp.BASE_DIR,
+            'upload_bp_root': upload_bp.UPLOAD_ROOT,
         }
         helpers.BASE_DIR = TMP_ROOT
         helpers.EBAK_UPLOAD_ROOT = TMP_EBAK
         up_model.UPLOAD_ROOT = TMP_UPLOAD
-        upload_bp.BASE_DIR = TMP_ROOT
+        upload_bp.UPLOAD_ROOT = TMP_UPLOAD
 
         self.app = create_app()
         self.client = self.app.test_client()
@@ -236,7 +236,7 @@ class UtilityPatrolImagesTest(unittest.TestCase):
         helpers.BASE_DIR = self._orig['helpers_base']
         helpers.EBAK_UPLOAD_ROOT = self._orig['ebak']
         up_model.UPLOAD_ROOT = self._orig['model_root']
-        upload_bp.BASE_DIR = self._orig['upload_bp_base']
+        upload_bp.UPLOAD_ROOT = self._orig['upload_bp_root']
         self._purge_tmp_tree()
 
     @staticmethod

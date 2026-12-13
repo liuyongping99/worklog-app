@@ -7,6 +7,8 @@ import os
 import shutil
 import subprocess
 
+from ._paths import UPLOAD_ROOT
+
 
 # mavis-trash 路径(在项目启动时解析一次,subprocess 调 .cmd 包装器)
 _MAVIS_TRASH = shutil.which('mavis-trash')
@@ -29,8 +31,7 @@ def _safe_remove_file(file_path, upload_root=None):
     try:
         real = os.path.realpath(file_path)
         if upload_root is None:
-            base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-            upload_root = os.path.join(base_dir, 'upload')
+            upload_root = UPLOAD_ROOT
         upload_root = os.path.realpath(upload_root)
         if not real.startswith(upload_root + os.sep):
             # 路径越界,拒绝(攻击者构造 ../etc/passwd 之类的路径,即使文件不存在也不能放行)

@@ -22,12 +22,13 @@ import os
 from datetime import datetime
 from typing import Optional
 
+from . import _paths
 from ._db import get_db
 from ._files import _safe_remove_file
 
 # 上传根目录（与 blueprints/_helpers.get_upload_dir() 的 BASE_DIR/upload 同一处）
 # 模块级常量：测试可把它指向临时目录，避免测试文件落到生产 upload/ 目录
-UPLOAD_ROOT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'upload')
+UPLOAD_ROOT = _paths.UPLOAD_ROOT  # 上传根目录单一权威定义（models/_paths.py，2026-12-13 收敛）
 
 
 class UtilityPatrol:

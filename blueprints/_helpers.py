@@ -14,8 +14,9 @@ from flask import request
 from rapidfuzz import fuzz
 
 
-# 仓库根目录
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# 仓库根目录 / 上传根目录 —— 单一权威定义在 models/_paths.py（2026-12-13 收敛）
+# 这里 re-export 保持 `from blueprints._helpers import BASE_DIR` 的旧导入路径不变。
+from models._paths import BASE_DIR, UPLOAD_ROOT
 
 # 备份根目录：上传图片同步备份到此（best-effort，失败不阻塞上传）
 EBAK_UPLOAD_ROOT = r'E:\BAK\upload'
@@ -100,6 +101,65 @@ def save_uploaded_file(file_storage):
     filepath = os.path.join(upload_dir, filename)
     file_storage.save(filepath)
     return filepath, original_name
+
+
+# =====================================================================
+#  落盘保存（出货/入库/装柜共用，2026-12-13 收敛）
+# =====================================================================
+#  原先 shipping.py / inbound.py / loading.py 各自抄了一份同名同逻辑的
+#  _save_one_uploaded_file / _save_one_base64_image（6 处副本），
+#  改校验规则要同时改三份 → 行为漂移风险。现统一到此处。
+#
+#  与 save_base64_image / save_uploaded_file 的区别（后者是弱版，别混用）：
+#    - 本组做完整四层校验：扩展名白名单 + 大小 + magic bytes + Pillow 真实解码
+#    - 本组落盘后自动备份到 E:\BAK\upload（best-effort，失败不阻塞上传）
+#  弱版（save_*）只负责「原样存盘」，调用方需自行校验。
+
+def save_one_uploaded_file(file, upload_dir=None):
+    """保存一个上传文件到 upload 目录，返回 (filepath, original_name)。
+
+    失败抛 ValueError（扩展名/大小/magic/Pillow 任一层不过）。
+    """
+    if not file or not file.filename:
+        raise ValueError('未选择文件')
+    ext = check_uploaded_image(file)  # 契约:返回值【自带前导点】,如 '.png'
+    # 兼容两种写法,避免拼出 'xxx..png' 这种双点文件名
+    if not ext.startswith('.'):
+        ext = '.' + ext
+    if upload_dir is None:
+        upload_dir, _ = get_upload_dir()
+    filename = f"{uuid.uuid4().hex}{ext}"
+    filepath = os.path.join(upload_dir, filename)
+    file.save(filepath)
+    validate_image_content(filepath)
+    backup_to_ebak(filepath)
+    return filepath, file.filename
+
+
+def save_one_base64_image(data_url, upload_dir=None):
+    """保存一个 data:image base64 到 upload 目录。失败抛 ValueError。"""
+    if not data_url or not data_url.startswith('data:image'):
+        raise ValueError('无效的图片数据')
+    header, base64_data = data_url.split(',', 1)
+    hl = header.lower()
+    if 'png' in hl:
+        ext = 'png'
+    elif 'gif' in hl:
+        ext = 'gif'
+    elif 'webp' in hl:
+        ext = 'webp'
+    else:
+        ext = 'jpg'
+    img_bytes = base64.b64decode(base64_data)
+    if upload_dir is None:
+        upload_dir, _ = get_upload_dir()
+    filename = f"{uuid.uuid4().hex}.{ext}"
+    filepath = os.path.join(upload_dir, filename)
+    with open(filepath, 'wb') as f:
+        f.write(img_bytes)
+    validate_image_content(filepath)
+    backup_to_ebak(filepath)
+    return filepath, 'pasted_image'
 
 
 def handle_order_image_upload():

@@ -28,38 +28,23 @@ import subprocess
 from datetime import datetime
 
 from ._db import get_db
+from ._files import _safe_remove_file as _files_safe_remove_file
+from ._paths import UPLOAD_ROOT, to_relative_path
 
 
 # mavis-trash 路径(在模块加载时解析一次,subprocess 调 .cmd 包装器)。
 # 路径越界直接拒删,与 orders.PlacementImage 同一防御。
 _MAVIS_TRASH = shutil.which('mavis-trash')
-_BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-_UPLOAD_ROOT = os.path.realpath(os.path.join(_BASE_DIR, 'upload'))
+# 上传根目录单一权威定义（models/_paths.py，2026-12-13 收敛）
+_UPLOAD_ROOT = UPLOAD_ROOT
 
 
-def _safe_remove_file(file_path):
+# 物理文件删除统一走 models/_files.py（2026-12-13 收敛）：
+# 本模块原先私抄了一份 _safe_remove_file，与共享版逻辑相同但少了 upload_root
+# 覆盖参数（测试隔离时白名单会跟着跑偏）。这里保留同名转发，旧导入路径不变。
+def _safe_remove_file(file_path, upload_root=None):
     """删除图片物理文件,走 mavis-trash(可恢复)+ 路径白名单(防越界)。"""
-    if not file_path:
-        return True
-    try:
-        real = os.path.realpath(file_path)
-        if not real.startswith(_UPLOAD_ROOT + os.sep):
-            return False  # 越界拒绝
-    except Exception:
-        return False
-    if not os.path.exists(file_path):
-        return True
-    if not _MAVIS_TRASH:
-        try:
-            os.remove(file_path)
-            return True
-        except Exception:
-            return False
-    try:
-        subprocess.run([_MAVIS_TRASH, file_path], check=False, timeout=10)
-        return True
-    except Exception:
-        return False
+    return _files_safe_remove_file(file_path, upload_root=upload_root)
 
 
 def _now():
@@ -207,12 +192,12 @@ class PointCountImage:
 
     @staticmethod
     def get_relative_path(file_path: str) -> str:
-        """返回相对 upload/ 的路径(用于 URL 暴露)。"""
-        if 'upload\\' in file_path:
-            return file_path.split('upload\\')[-1].replace('\\', '/')
-        if 'upload/' in file_path:
-            return file_path.split('upload/', 1)[-1]
-        return file_path
+        """返回相对 upload/ 的路径(用于 URL 暴露)。
+
+        收敛到 models/_paths.to_relative_path（全项目唯一切换点）。
+        DB 仍存绝对路径（见 CLAUDE.md §9），这里只做「绝对路径 → URL 相对路径」。
+        """
+        return to_relative_path(file_path)
 
     @staticmethod
     def create(session_id: int, file_path: str, original_name: str = '') -> int:

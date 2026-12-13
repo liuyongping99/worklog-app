@@ -107,7 +107,7 @@ def _convert_to_baidu_format(audio_bytes: bytes, filename: str) -> tuple[bytes |
         if debug_save:
             try:
                 save_dir = os.path.join(
-                    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                    BASE_DIR,
                     'upload', 'voice-debug',
                     datetime.now().strftime('%Y%m%d_%H%M%S_%f')[:-3]
                 )
@@ -162,6 +162,7 @@ def voice_confirm():
 # ────────────────────────────────────────────────────────────
 # 口语短语映射管理(CRUD)— 给产品页 tab 用
 # ────────────────────────────────────────────────────────────
+from models._paths import BASE_DIR
 from models import VoiceMapping  # 避免循环:放最后
 
 

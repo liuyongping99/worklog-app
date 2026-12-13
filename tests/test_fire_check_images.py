@@ -12,7 +12,7 @@
 ⚠️ 上传目录隔离（重要）：
     生产 `upload/` 目录是**只增不删**的铁律区，测试绝不能往里写、更不能删。
     因此本测试把上传根目录（_helpers.BASE_DIR / _helpers.EBAK_UPLOAD_ROOT /
-    models.fire_check.UPLOAD_ROOT / blueprints.upload.BASE_DIR）全部指向项目内的
+    models.fire_check.UPLOAD_ROOT / blueprints.upload.UPLOAD_ROOT）全部指向项目内的
     `tests/.tmp_fc_img_upload/`（静态可见的固定路径，不在生产 upload/ 下）。
     跑完把该目录里的测试产物逐个删掉，生产 upload/ 一个字节都不动。
 
@@ -55,12 +55,12 @@ class FireCheckImagesTest(unittest.TestCase):
             'helpers_base': helpers.BASE_DIR,
             'ebak': helpers.EBAK_UPLOAD_ROOT,
             'model_root': fc_model.UPLOAD_ROOT,
-            'upload_bp_base': upload_bp.BASE_DIR,
+            'upload_bp_root': upload_bp.UPLOAD_ROOT,
         }
         helpers.BASE_DIR = TMP_ROOT
         helpers.EBAK_UPLOAD_ROOT = TMP_EBAK
         fc_model.UPLOAD_ROOT = TMP_UPLOAD
-        upload_bp.BASE_DIR = TMP_ROOT
+        upload_bp.UPLOAD_ROOT = TMP_UPLOAD
 
         self.app = create_app()
         self.client = self.app.test_client()
@@ -84,7 +84,7 @@ class FireCheckImagesTest(unittest.TestCase):
         helpers.BASE_DIR = self._orig['helpers_base']
         helpers.EBAK_UPLOAD_ROOT = self._orig['ebak']
         fc_model.UPLOAD_ROOT = self._orig['model_root']
-        upload_bp.BASE_DIR = self._orig['upload_bp_base']
+        upload_bp.UPLOAD_ROOT = self._orig['upload_bp_root']
         # 清掉测试自己的产物：逐个删 tests/.tmp_fc_img_upload/ 下的文件，再删空目录
         self._purge_tmp_tree()
 

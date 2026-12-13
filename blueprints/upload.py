@@ -7,11 +7,11 @@ from flask import Blueprint, send_from_directory
 
 bp = Blueprint('upload', __name__)
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from models._paths import UPLOAD_ROOT  # 上传根目录单一权威定义（models/_paths.py）
 
 
 @bp.route('/upload/<path:filepath>')
 def uploaded_file(filepath):
     """提供 upload 目录下文件的访问（支持子目录如 2026-05/xxx.jpg）"""
-    upload_dir = os.path.join(BASE_DIR, 'upload')
+    upload_dir = UPLOAD_ROOT
     return send_from_directory(upload_dir, filepath)

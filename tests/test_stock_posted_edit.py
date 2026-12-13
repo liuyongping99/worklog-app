@@ -125,10 +125,12 @@ def _isolate_upload_dirs(tmp_path, monkeypatch):
     for d in (tmp_root, tmp_ebak):
         d.mkdir(parents=True, exist_ok=True)
 
-    # 三个常量都是在函数调用时读模块全局 → monkeypatch 生效
+    # helpers.BASE_DIR 在 get_upload_dir() 函数调用时读模块全局 → monkeypatch 生效。
+    # 2026-12-13 路径收敛后 upload.py 不再有 BASE_DIR，改读 UPLOAD_ROOT
+    # （from models._paths），故隔离目标同步改为 UPLOAD_ROOT → 隔离 upload/ 子目录。
     monkeypatch.setattr(helpers, 'BASE_DIR', str(tmp_root))
     monkeypatch.setattr(helpers, 'EBAK_UPLOAD_ROOT', str(tmp_ebak))
-    monkeypatch.setattr(upload_bp, 'BASE_DIR', str(tmp_root))
+    monkeypatch.setattr(upload_bp, 'UPLOAD_ROOT', str(tmp_root / 'upload'))
 
 
 @pytest.fixture

@@ -2,6 +2,7 @@
 import os
 from datetime import datetime
 from ._db import get_db
+from ._paths import BASE_DIR
 class Notice:
     @staticmethod
     def create(category: str, content: str):
@@ -133,8 +134,7 @@ class NoticeImage:
         conn.close()
         # 删除文件
         try:
-            import os
-            file_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'static', 'notice', file_name)
+            file_path = os.path.join(BASE_DIR, 'static', 'notice', file_name)
             if os.path.exists(file_path):
                 os.remove(file_path)
         except Exception:

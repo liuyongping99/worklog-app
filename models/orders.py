@@ -2,6 +2,7 @@
 from datetime import datetime
 from ._db import get_db
 from ._files import _safe_remove_file
+from ._paths import to_relative_path
 from .order_placements import (
     PlacementImage, LoadingPlacementImage, InboundPlacementImage,
 )
@@ -1151,16 +1152,12 @@ class InboundImage:
 
     @staticmethod
     def get_relative_path(file_path: str) -> str:
-        """返回相对于 upload 目录的路径（用于 URL）"""
-        # 去掉绝对路径前缀
-        if 'upload\\' in file_path:
-            path = file_path.split('upload\\')[-1]
-        elif 'upload/' in file_path:
-            path = file_path.split('upload/')[-1]
-        else:
-            path = file_path
-        # 统一使用正斜杠（URL 格式）
-        return path.replace('\\', '/')
+        """返回相对于 upload 目录的路径（用于 URL）。
+
+        收敛到 models/_paths.to_relative_path（全项目唯一切换点）。
+        DB 仍存绝对路径（见 CLAUDE.md §9），这里只做「绝对路径 → URL 相对路径」。
+        """
+        return to_relative_path(file_path)
 
     @staticmethod
     def get_by_id(image_id: int):
@@ -1361,13 +1358,12 @@ class ShippingImage:
 
     @staticmethod
     def get_relative_path(file_path: str) -> str:
-        if 'upload\\' in file_path:
-            path = file_path.split('upload\\')[-1]
-        elif 'upload/' in file_path:
-            path = file_path.split('upload/')[-1]
-        else:
-            path = file_path
-        return path.replace('\\', '/')
+        """返回相对于 upload 目录的路径（用于 URL）。
+
+        收敛到 models/_paths.to_relative_path（全项目唯一切换点）。
+        DB 仍存绝对路径（见 CLAUDE.md §9），这里只做「绝对路径 → URL 相对路径」。
+        """
+        return to_relative_path(file_path)
 
     @staticmethod
     def get_by_id(image_id: int):
@@ -2101,13 +2097,12 @@ class LoadingOrderImage:
 
     @staticmethod
     def get_relative_path(file_path: str) -> str:
-        if 'upload\\' in file_path:
-            path = file_path.split('upload\\')[-1]
-        elif 'upload/' in file_path:
-            path = file_path.split('upload/')[-1]
-        else:
-            path = file_path
-        return path.replace('\\', '/')
+        """返回相对于 upload 目录的路径（用于 URL）。
+
+        收敛到 models/_paths.to_relative_path（全项目唯一切换点）。
+        DB 仍存绝对路径（见 CLAUDE.md §9），这里只做「绝对路径 → URL 相对路径」。
+        """
+        return to_relative_path(file_path)
 
     @staticmethod
     def get_by_id(image_id: int):

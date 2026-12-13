@@ -27,6 +27,8 @@ from blueprints._helpers import (
     compute_placement_expected_zhi, parse_loose_yards,
     validate_weight_unit,
     check_same_warehouse,
+    save_one_uploaded_file as _save_one_uploaded_file,
+    save_one_base64_image as _save_one_base64_image,
 )
 from blueprints._record_page_common import (
     DEFAULT_DAYS_BACK, resolve_date_range, build_unit_list,
@@ -47,7 +49,6 @@ bp = Blueprint('inbound', __name__)
 #   旧 SANMA_RE(以及字符串字面量里的 `\\d` 漏写反斜杠导致变成字符 'd' 的 bug)
 #   已被删除 —— 同样的"32y + 37y = 69"误算场景。
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def _get_upload_dir():
@@ -69,39 +70,6 @@ def _as_bool(val, default=False):
     return bool(val)
 
 
-def _save_one_uploaded_file(file, upload_dir):
-    """保存一个上传文件到 upload_dir,返回 (filepath, original_name)。失败抛 ValueError。"""
-    if not file or not file.filename:
-        raise ValueError('未选择文件')
-    ext = check_uploaded_image(file)
-    if not ext.startswith('.'):
-        ext = '.' + ext
-    filename = f"{uuid.uuid4().hex}{ext}"
-    filepath = os.path.join(upload_dir, filename)
-    file.save(filepath)
-    validate_image_content(filepath)
-    _helpers.backup_to_ebak(filepath)
-    return filepath, file.filename
-
-
-def _save_one_base64_image(data_url, upload_dir):
-    """保存一个 data:image base64 到 upload_dir。失败抛 ValueError。"""
-    if not data_url or not data_url.startswith('data:image'):
-        raise ValueError('无效的图片数据')
-    header, base64_data = data_url.split(',', 1)
-    hl = header.lower()
-    if 'png' in hl: ext = 'png'
-    elif 'gif' in hl: ext = 'gif'
-    elif 'webp' in hl: ext = 'webp'
-    else: ext = 'jpg'
-    img_bytes = base64.b64decode(base64_data)
-    filename = f"{uuid.uuid4().hex}.{ext}"
-    filepath = os.path.join(upload_dir, filename)
-    with open(filepath, 'wb') as f:
-        f.write(img_bytes)
-    validate_image_content(filepath)
-    _helpers.backup_to_ebak(filepath)
-    return filepath, 'pasted_image'
 
 
 def _build_suggestion_text(img: dict, record: dict | None) -> str:

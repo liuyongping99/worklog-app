@@ -12,7 +12,7 @@ from models import Notice, NoticeImage, get_db
 
 bp = Blueprint('notice', __name__)
 
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+from models._paths import BASE_DIR  # 仓库根目录单一权威定义（models/_paths.py）
 
 
 # ── 页面路由 ──────────────────────────────────────────────
