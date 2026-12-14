@@ -170,7 +170,7 @@ class AiMatchClearsVerifyTests(P1Base):
     def test_rerun_clears_human_verified(self, mock_get_engine):
         """重跑 AI 匹配应清掉旧的人工确认,让新裁决(仍红)重新暴露风险。"""
         from models import ShippingOrder, ShippingRecord, ShippingImage
-        from blueprints.shipping import BASE_DIR
+        from blueprints._helpers import BASE_DIR
         oid = ShippingOrder.create('2026-07-25', 'C')
         rid = ShippingRecord.create('2026-07-25', 'C', 'P', 'S', '1', 'y', '', oid)
         upload_dir = os.path.join(BASE_DIR, 'upload', '2026-07')

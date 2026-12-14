@@ -29,7 +29,7 @@ class AiMatchEndpointTests(unittest.TestCase):
         # 端点会把 img['relative_path'] 拼到 BASE_DIR/upload/ 下,所以需要真实文件
         # relative_path = file_path 去掉 'upload/' 前缀 → '2026-07/a.png'
         # 端点拼出: BASE_DIR/upload/2026-07/a.png
-        from blueprints.shipping import BASE_DIR
+        from blueprints._helpers import BASE_DIR
         self._upload_dir = os.path.join(BASE_DIR, 'upload', '2026-07')
         os.makedirs(self._upload_dir, exist_ok=True)
         self._img_abspath = os.path.join(self._upload_dir, 'a.png')

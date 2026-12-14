@@ -48,7 +48,7 @@ class AiMatchEventTriggerTests(_Base):
         """整单 ai-match 给 N 行写 N 条 ai_match 事件(prompt + raw_response + ai_engine=deepseek)。"""
         # 准备:再来一条 record 让本次 ai-match 有 2 行 verdict
         from models import ShippingRecord, ShippingImage
-        from blueprints.shipping import BASE_DIR
+        from blueprints._helpers import BASE_DIR
         rid2 = ShippingRecord.create('2026-07-25', 'C', '别品', '白', '2', 'y', '', self.oid)
 
         # 上传图(让 ai-match 有图可 OCR)
@@ -124,7 +124,7 @@ class RecordOcrTriggerTests(_Base):
         mock_factory.side_effect = lambda name: fake_paddle if name == 'paddleocr' else mock.DEFAULT
 
         from models import OcrMatchEvent, ShippingImage
-        from blueprints.shipping import BASE_DIR
+        from blueprints._helpers import BASE_DIR
         data = {'image': (io.BytesIO(_PNG()), 'label.png')}
         resp = self.client.post(
             f'/api/v1/shipping-orders/records/{self.rid}/images',
@@ -205,7 +205,7 @@ class HumanVerifyEventTriggerTests(_Base):
         """人工核查后写 human_verify 事件,含 AI 之前怎么说的快照。"""
         from models import ShippingImage, OcrMatchEvent
         from models.tasks_flow import StaffDB
-        from blueprints.shipping import BASE_DIR
+        from blueprints._helpers import BASE_DIR
         # 准备:上传一张图,设 AI=红牌,设人工=绿牌通过
         upload_dir = os.path.join(BASE_DIR, 'upload', '2026-07')
         os.makedirs(upload_dir, exist_ok=True)
@@ -245,7 +245,7 @@ class HumanVerifyEventTriggerTests(_Base):
         """取消核查(verified=false) 也写一条记录。"""
         from models import ShippingImage, OcrMatchEvent
         from models.tasks_flow import StaffDB
-        from blueprints.shipping import BASE_DIR
+        from blueprints._helpers import BASE_DIR
         upload_dir = os.path.join(BASE_DIR, 'upload', '2026-07')
         os.makedirs(upload_dir, exist_ok=True)
         abspath = os.path.join(upload_dir, 'u.png')
@@ -283,7 +283,7 @@ class WriteFailureResilienceTests(_Base):
 
         # 2) 在事件写库时让 OcrMatchEvent.create 抛 DB 错误
         from models import OcrMatchEvent, ShippingImage
-        from blueprints.shipping import BASE_DIR
+        from blueprints._helpers import BASE_DIR
         def boom(*a, **kw):
             raise RuntimeError('db connection lost')
         with mock.patch.object(OcrMatchEvent, 'create', side_effect=boom):

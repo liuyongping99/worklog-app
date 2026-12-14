@@ -90,7 +90,7 @@ class AiMatchGateTests(unittest.TestCase):
         init_db()
         self.oid = ShippingOrder.create('2026-07-25', 'T')
         self.rid = ShippingRecord.create('2026-07-25', 'T', '硬加面', '黑色', '10', 'y', '', self.oid)
-        from blueprints.shipping import BASE_DIR
+        from blueprints._helpers import BASE_DIR
         self._upload_dir = os.path.join(BASE_DIR, 'upload', '2026-07')
         os.makedirs(self._upload_dir, exist_ok=True)
         self._img_abspath = os.path.join(self._upload_dir, 'gate.png')
