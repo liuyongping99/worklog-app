@@ -1709,6 +1709,11 @@ window.STOCK_BIZ = {
                         pageToast('AI 匹配失败：' + (data.error || '未知错误'), 'error');
                         return;
                     }
+                    // 2026-12-14:全单豁免/空单是正常业务状态,用 info 提示而非 success/error
+                    if (data.skipped) {
+                        pageToast(data.summary || '本单无需 AI 比对', 'info');
+                        return;
+                    }
                     // 逐行更新徽章
                     (data.results || []).forEach(function(r) {
                         if (r && r.record_id && r.match_status) {

@@ -2113,8 +2113,10 @@ def api_v1_shipping_orders_ai_match(order_id):
 
     Returns:
         404 - 订单不存在
-        400 - 没有可识别的行级图片
+        403 - 订单已锁定
         200 - {'success': True, 'results': [...], 'summary': 'N 行已核对:G ✓ / Y ⚠ / R ✗'}
+        200 - 全单豁免时 {'success': True, 'skipped': True, 'results': [], 'summary': '...'}
+        400 - 有可比对明细但行级图片未提取出文字
         500 - DeepSeek 调用失败
     """
     set_log_context(biz='shipping', order_id=order_id)
@@ -2141,7 +2143,17 @@ def api_v1_shipping_orders_ai_match(order_id):
     #   - rows 不含腊光纸 → DeepSeek 不知道存在
     #   - own_record_ids 不含腊光纸 → 即便 LLM 幻觉出 id,foreign-id 兜底会跳过
     #   - verdicts 循环不会调 set_match / set_human_verified(False) / OcrMatchEvent.create
+    raw_count = len(records)
     records = [r for r in records if not _is_no_ai_match_item(r)]
+    # 2026-12-14:整单明细都属「只走标签图、不做 AI 比对」品类时早退。
+    # 原先继续走到下面的 ocr_text 空兜底,返回 400「没有可识别的行级图片」——
+    # 实际语义是「本单全部豁免比对」(设计行为),不是图片识别失败,前端会误报红色错误。
+    if not records:
+        summary = ('本单明细均为标签图品类（拷贝纸/日本纸/快巴纸/腊光纸），已跳过 AI 比对'
+                   if raw_count else '本单暂无明细，无需 AI 比对')
+        return jsonify({
+            'success': True, 'skipped': True, 'summary': summary, 'results': [],
+        }), 200
 
     # 汇总该单所有行级图片的 OCR 文字（单例引擎，与 _run_label_match / 事件记录共用同一实例）
     paddle = get_ocr_engine('paddleocr')
@@ -2157,7 +2169,7 @@ def api_v1_shipping_orders_ai_match(order_id):
                 current_app.logger.exception('AI 匹配读图失败: %s', abspath)
     ocr_text = '\n'.join(t for t in texts if t)
     if not ocr_text:
-        return jsonify({'success': False, 'error': '没有可识别的行级图片'}), 400
+        return jsonify({'success': False, 'error': '行级图片未能提取出文字'}), 400
 
     rows = [{'record_id': r['id'], 'product_name': r['product_name'],
              'specification': r['specification']} for r in records]

@@ -105,5 +105,43 @@ class AiMatchEndpointTests(unittest.TestCase):
         self.assertIn(imgs[0]['match_status'], {'green', 'yellow', 'red'})
 
 
+    @mock.patch('blueprints.shipping.get_ocr_engine')
+    def test_ai_match_all_exempt_returns_skipped_200(self, mock_get_engine):
+        """整单明细都是标签图品类(拷贝纸)时早退 200/skipped,不得报 400 或跑 OCR。"""
+        import sqlite3
+        conn = sqlite3.connect(self.tmp.name)
+        conn.execute('UPDATE shipping_records SET product_name=? WHERE id=?',
+                     ('拷贝纸', self.rid))
+        conn.commit()
+        conn.close()
+
+        resp = self.client.post(f'/api/v1/shipping-orders/{self.oid}/ai-match')
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_json()
+        self.assertTrue(body['success'])
+        self.assertTrue(body['skipped'])
+        self.assertEqual(body['results'], [])
+        self.assertIn('已跳过 AI 比对', body['summary'])
+        # 早退闸门在 OCR 之前:一个引擎都不能取,更不该建 PaddleOCR 实例
+        mock_get_engine.assert_not_called()
+
+    @mock.patch('blueprints.shipping.get_ocr_engine')
+    def test_ai_match_empty_order_returns_skipped_200(self, mock_get_engine):
+        """空订单也早退,文案不能误报成「标签图品类」。"""
+        import sqlite3
+        conn = sqlite3.connect(self.tmp.name)
+        conn.execute('DELETE FROM shipping_records WHERE id=?', (self.rid,))
+        conn.commit()
+        conn.close()
+
+        resp = self.client.post(f'/api/v1/shipping-orders/{self.oid}/ai-match')
+        self.assertEqual(resp.status_code, 200)
+        body = resp.get_json()
+        self.assertTrue(body['success'])
+        self.assertTrue(body['skipped'])
+        self.assertIn('暂无明细', body['summary'])
+        mock_get_engine.assert_not_called()
+
+
 if __name__ == '__main__':
     unittest.main()
