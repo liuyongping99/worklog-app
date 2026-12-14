@@ -650,10 +650,12 @@ class DeepSeekEngine(BaseOCREngine):
         return parsed
 
     def __init__(self):
-        # 延迟导入门面：PaddleOCREngine 留在门面（它的 patch 契约在那），
+        # 延迟导入门面：get_ocr_engine 工厂留在门面（按全局名查类，patch 契约在那），
         # 提到模块顶层会形成 deepseek → 门面 → deepseek 的循环导入。
-        from blueprints.ocr_engine import PaddleOCREngine
-        self._ocr_engine = PaddleOCREngine()
+        # 2026-12-14:改走工厂取 PaddleOCR 单例。原先 self._ocr_engine = PaddleOCREngine()
+        # 会另建一套门面(内含 _ocr + _wrinkle_ocr 两份模型),同进程用过多引擎时白占内存。
+        from blueprints.ocr_engine import get_ocr_engine
+        self._ocr_engine = get_ocr_engine('paddleocr')
 
     def _ocr_image(self, image_bytes):
         """调用 PaddleOCR 提取纯文本行,并保留表格的行列顺序。
