@@ -261,22 +261,38 @@
     color: #fff;
     font-size: 14px;
 }
-.m-copy-paper-area {
+.m-copy-paper-area,
+.m-no-ai-label-area {
     margin-top: 8px;
     padding: 8px;
     background: #f8f9fa;
     border-radius: 4px;
 }
-/* 2026-09-09: .m-copy-paper-badge(依赖废弃 sheet_count,恒 yellow 误导)已删 */
-.m-copy-paper-thumb {
+/* 2026-09-09: .m-copy-paper-badge(依赖废弃 sheet_count,恒 yellow 误导)已删
+   2026-12-14: 2026-10-09 起模板已用 m-no-ai-label-* 新类名,但本段 CSS 只认旧名,
+   导致出货/装柜移动端标签缩略图长期无样式;入库页对齐时一并补上新类名(旧名保留兼容) */
+.m-copy-paper-thumb,
+.m-no-ai-label-thumb {
     display: inline-block;
     width: 80px;
     margin: 4px;
     text-align: center;
 }
-.m-copy-paper-thumb img { width: 80px; height: 60px; object-fit: cover; border-radius: 2px; }
-.m-copy-paper-tag { display: block; font-size: 11px; margin-top: 2px; }
-.m-copy-paper-tag.tag-label { color: #1864ab; }
+.m-copy-paper-thumb img,
+.m-no-ai-label-thumb img { width: 80px; height: 60px; object-fit: cover; border-radius: 2px; }
+.m-copy-paper-tag,
+.m-no-ai-label-tag { display: block; font-size: 11px; margin-top: 2px; }
+.m-copy-paper-tag.tag-label,
+.m-no-ai-label-tag.tag-label { color: #1864ab; }
+/* 2026-12-14: 移动端商品编号(与 PC product-code-badge 同口径) */
+.m-product-code {
+    display: inline-block;
+    font-size: 0.72rem;
+    color: #14664d;
+    background: #ecfdf5;
+    border-radius: 3px;
+    padding: 0 4px;
+}
 /* 2026-09-09: .m-copy-paper-tag.tag-count / .m-copy-paper-count-input 已删(张数录入废弃) */
 .place-result.bad .pr-row b { color:#c0392b; }
 /* ── 移动端盘点(阶段 6)──────────────────────────────────────────────

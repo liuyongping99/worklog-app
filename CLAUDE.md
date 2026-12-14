@@ -971,7 +971,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 - 加面图标（杂胶 + 加面 → 重点列网状图标）
 - **摆放图（点数）**: 11 个端点（placement-images 上传 / detect 自动检测散落点 / mark-scale / loose-count / manual-count / unload 卸货 / marks 点击计数 / marks/last 撤销）；前端 `static/js/placement_count.js` 统一处理；与备注「X支*Yy / X支+Yy」自动比对并出徽章
 - **placement 按钮 / ✓点数徽章的显示条件（2026-09-30 起统一按计量单位，不再按商品分类）**：`unit in ('桶','张','令')` 或 `'支' in unit_hint / piece_hint`。`令` 是拷贝纸的计量单位（`piece_hint` 形如「N张/件」不含「支」，只能按单位特判）。三页已对齐：出货 `shipping-records.html`、入库 `inbound-records.html`、装柜 `loading-orders.html`；行上 `data-count-unit` 也直接取 `item.unit`（不再由 `is_copy_paper` 切换）
-- **免 AI 比对标签图双按钮**（`static/js/no_ai_label.js`）：出货 + 装柜两页都有（PC + 移动端），**入库页尚未接入**
+- **免 AI 比对标签图双按钮**（`static/js/no_ai_label.js`）：出货 / 入库 / 装柜三页都有（PC + 移动端），2026-12-14 入库页补齐最后一页（端点 + 双按钮 + mobile handler + 独立渲染块）
 
 ### 数据流 — 创建订单
 
@@ -1243,8 +1243,8 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 - [ ] **`staff` 表 49 行测试残留待清理**（id 6220-6268：`test`×2 / `verify` / `verify2` / `smoke-tester`×42 / `portal-tester`×2 / `veh-tester`，全部 `is_active=1`）→ 建议精确 id 软删（`is_active=0`）或物理删，**先备份 `D:\BAK\`**。注意：`veh-tester`(6220) 是当前浏览器会话的操作员，删前先换登录身份
 - [ ] **入库 placement 已投入使用但覆盖面仍小**（2026-12-07 对账刷新：`inbound_images(source='placement')` **28 张图**（旧值 17）/ `inbound_placement_marks` **65 行**（旧值 15）→ 有增长但相对 `inbound_images` 总 1,161 张仍低）→ 建议真机再走一遍上传+点数验收
 - [x] ~~**装柜拷贝纸/腊光纸前端无入口**~~ — 已完成（2026-10-15）：`loading_orders()` + `mobile_loading_order()` 调 `_enrich_no_ai_label_for_item` 富化 `is_no_ai_match` / `has_label_image` / `label_images`（预注入 `record_imgs_cache` 绕开 helper 内部 fallback 到 `ShippingImage` 的坑）；`templates/loading-orders.html` 操作列加普通 �️ 守卫 `not is_no_ai_match` + 新增 🖼️ 标签按钮（图区追加 `source='copy_paper_label'` 二级循环渲染）；`templates/mobile/loading-order.html` 加 `is_no_ai_match` 分支（徽章「标签图」/ 隐藏拍照识别 / 新增「📷 标签」按钮 + 缩略图 + fetch 脚本）；引入 `static/js/no_ai_label.js`，并修 `_image_upload_modal.html` `_copyPaperUploadSource` → `_noAiLabelUploadSource` 变量名错位(2026-10-09 rename 漏改,导致出货页此前也是半通)
-- [ ] **2026-10-09 `copy_paper` → `no_ai_label` rename 残留二次扫尾**（2026-10-17）：上一条修过一波（变量名/后端逻辑），但 CSS 选择器 + 模板水印文案没扫干净，直到 2026-10-17 用户报出货页「日本纸标签图上传后没红框」才暴露：① `templates/shipping-records.html:210` 红框 CSS 选择器仍写 `.copy-paper-label-btn` → 改成 `.no-ai-label-btn`（漏改导致出货页上传标签图后红框不生效）② 两页「统一按钮尺寸」CSS 选择器列表漏 `.no-ai-label-btn`（漏改导致免 AI 比对标签图按钮比普通图按钮大）③ 两页「标签图水印」硬编码 "拷贝纸标签" / "标签图"，而不是显示该 record 的 `品名 · 规格`（漏改导致 0105-0108 行上传后看不出是哪条明细）。三处都已修，但**入库页**没接免 AI 比对入口（`copy-paper-images` 端点都缺，见上一条），意味着上述三类残留一旦入库页接入口，还会再出现一次；扫尾时一并核对入库页 CSS 选择器 / 水印文案是否同步改对
-- [ ] **入库页对齐出货/装柜免 AI 比对标签图**：`inbound.py` 缺 `POST /api/v1/inbound-orders/records/<rid>/copy-paper-images` 端点 + `inbound-records.html` 普通 �️ 无 `is_no_ai_match` 守卫 + `mobile/inbound-order.html` 缺标签按钮/缩略图/fetch 脚本;工作量可沿用本次装柜改完归纳的标准模式(后端 copy-paper-images 端点 + 前端双按钮 + mobile handler + enrich helper,单页对齐)
+- [x] ~~`copy_paper` → `no_ai_label` rename 残留扫尾~~ — ✅ 2026-12-14 完成：出货/装柜三处已修（红框选择器 / 统一按钮尺寸 / 水印改品名·规格）；入库页接入时同步按新口径写（`.no-ai-label-btn`、水印 📋 品名 + 规格），未复现残留。另修移动端 CSS 历史残留：模板早已用 `.m-no-ai-label-thumb` / `.m-no-ai-label-tag` / `.m-no-ai-label-area`，而 `mobile.css` 只认旧名 `.m-copy-paper-*`，导致出货/装柜移动端标签缩略图长期无样式；本次补新类名（旧名保留兼容）
+- [x] ~~入库页对齐出货/装柜免 AI 比对标签图~~ — 已完成（2026-12-14）：`inbound.py` 新增 `POST /api/v1/inbound-orders/records/<rid>/copy-paper-images`（multipart + JSON base64，锁单 403）+ 普通 `/images` 端点硬拦截 + list/mobile 视图 `_enrich_no_ai_label_for_item` 富化（预注入 `InboundImage` 缓存绕开 helper fallback 到 `ShippingImage` 的坑）；`inbound-records.html` 操作列标签按钮 + 主图区排除 `copy_paper_label` 后独立渲染块（水印品名·规格）+ 引入 `no_ai_label.js`；`mobile/inbound-order.html` 加标签按钮/缩略图/handler。回归测试 `tests/test_inbound_no_ai_label.py` 7 条
 - [x] ~~**`product_row_utils.js` 只被装柜页引用**（出货/入库内联复制了同名函数）~~ — 已完成（2026-12-05）：出货 / 入库 / 装柜三页全部引入 `static/js/product_row_utils.js`，本地同名函数改成薄包装委托（`ProductRowUtils.findPieceConversion` / `checkPieceMismatch` / `refreshRemarkSummary` 等）；顺带修掉共享模块里 4 个既有缺陷（汇总行「明细支数」双「支」、`getUnitHint` 漏「支+码」的加号、汇总行文案与三页服务端渲染不一致、`autoFillQtyFromRemark` 认不出 `input[data-field=...]`）；行为契约由 `tests/render_product_row_summary.js` + `tests/test_product_row_utils_shared.py` 锁住。⚠️ 图标函数（`mismatchIcon` / `invalidQtyIcon`）仍各页本地保留 —— 各页可见口径不同，属产品决定，不在重构范围
 - [x] ~~**车辆维护记录只能增删、不能改；也没有图片**~~ — 已完成（2026-11-02）：新增 `vehicle_maintenance_images` 表 + 2 个图片端点（上传多张 / 删图）+ `POST /vehicle-maintenance/edit/<id>` 改记录；页面每条记录下方加「图片子行」（缩略图网格 + 计数 + 「📷 添加图片」磁贴），点磁贴开「添加图片」弹框（**支持 Ctrl+V 直接粘贴截图** + 多选文件 + 待上传队列）；删记录级联删图。详见 [关键实现细节.md §26](docs/guide/关键实现细节.md)
 - [x] ~~推送本地 commits 到 GitHub~~ — 2026-12-07 对账：`git status -sb` = `## main...origin/main`（无 ahead/behind），本地 `main` / `origin/main` / GitHub `refs/heads/main` 三方一致；12-06 已 push 至 `5b6b72a`。当前通道 `git push origin main` 正常（curl 的 TLS 失败≠GitHub 被墙，见 [[GitHub 需要梯子]]）
@@ -1253,8 +1253,8 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 - [ ] OCR Label Profile Registry（`config/ocr_profiles.json`，4 个 profile）—— 当前在 feature 分支，待合并
 - [ ] 入库 align 复制至出货：核对入库对齐逻辑能否让出货也用上（2026-08-13 在 inbound.py 加，未在 shipping.py 同步）
 - [ ] 入库/装柜**缺 `/re-ocr` 端点**（出货页独占）→ 若需三页一致可补
-- [ ] 入库页**缺 copy-paper 上传端点**（出货/装柜已有）
-- [ ] **商品编号已接 入库 + 出货 两页**（入库 2026-11-13 / 出货 2026-11-14，均改独立列，见 [关键实现细节.md §28](docs/guide/关键实现细节.md)）；**装柜页 `/loading-orders` 与移动端 `templates/mobile/inbound-order.html` 仍未接**。接的时候复用 `Product.get_code_lookup()` + `Product.match_code()`，渲染走独立 `<td class="product-code-cell">`（别内嵌进 `.spec-cell`，会污染其 `textContent`）；目标页若用 `buildShippingRecordRow` 插行，按表头 `th.product-code-col` 补 td，同时同步所有 `tds[n]` 索引与规格 `th.spec-cell`；未匹配占位按页面需求选 `—` 或钩子 `window.productCodeMissingHtml`
+- [x] ~~入库页缺 copy-paper 上传端点~~ — 已完成（2026-12-14，同批）：见上一行
+- [ ] **商品编号已接 PC 三页（入库 11-13 / 出货 11-14 / 装柜 11-24）+ 移动端入库（2026-12-14）**；**移动端出货 / 装柜仍未接**。PC 渲染走独立 `<td class="product-code-cell">`（别内嵌进 `.spec-cell`，会污染其 `textContent`）；目标页若用 `buildShippingRecordRow` 插行，按表头 `th.product-code-col` 补 td，同时同步所有 `tds[n]` 索引；移动端入库用 `backfill_product_codes(groups, Product.get_code_lookup())` + `.m-product-code` 徽章
 - [x] ~~重复代码：`placement_count.js` 与 `loading_placement_count.js` 两份摆放图计数实现~~ —— ✅ **2026-12-09 已合并为一份公共模块**（见 §41）：装柜副本删除，三页统一引 `static/js/placement_count.js`，API 前缀走 `window.PLACEMENT_API`
 
 **2026-11-26 全面体检新增（详见 [`docs/history/全面体检.md`](docs/history/全面体检.md)）**：

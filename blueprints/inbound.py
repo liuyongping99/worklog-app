@@ -42,6 +42,13 @@ from blueprints.ocr_engine import (
 )
 from blueprints.ocr_pipeline import RecordImageProcessor
 from blueprints.ocr_log import set_log_context
+# 2026-12-14: 入库对齐出货/装柜 —— 免 AI 比对标签图(0105-0108)共用谓词/富化/落库 source。
+# shipping 不反向 import inbound,无循环风险(装柜页同款做法)。
+from blueprints.shipping import (
+    NO_AI_LABEL_SOURCE,
+    _enrich_no_ai_label_for_item,
+    _is_no_ai_match_item,
+)
 
 bp = Blueprint('inbound', __name__)
 
@@ -120,6 +127,14 @@ def inbound_records():
             if pimgs:
                 placement_by_record[rec['id']] = pimgs
 
+    # 2026-12-14: 入库对齐出货/装柜 — 预查本行普通图缓存(含 upload/copy_paper_label),
+    # 供 _enrich_no_ai_label_for_item 复用。helper 内部 fallback 查的是 ShippingImage 表,
+    # 入库侧必须预注入 InboundImage 的结果,否则标签图列表会拿错表(空)。
+    record_imgs_cache = {
+        rec['id']: InboundImage.get_by_record(rec['id'])
+        for grp in groups for rec in grp.get('records', [])
+    }
+
     # 摆放图支数口径统一走 blueprints._record_page_common.eff_zhi（2026-12-12 收敛）。
     # 原函数内 _eff_zhi 删除；同文件 L837 端点内联算式也一并改为调用公共函数。
     units = ProductUnit.get_all()
@@ -178,6 +193,11 @@ def inbound_records():
                 item['qty_invalid'] = True
             # 已核查警告 (per-rule verified_warnings)
             item['verified_warnings'] = InboundRecord.get_verified_warnings(item['id'])
+
+            # 2026-12-14: 入库对齐出货/装柜 — 富化 is_no_ai_match / label_images / has_label_image,
+            # 模板据此显示标签 🖼️ 按钮 + 隐藏普通 🖼️ 按钮 + 渲染标签图二级循环(不做 OCR/AI)。
+            item['_record_imgs_cache'] = record_imgs_cache.get(item['id'], [])
+            _enrich_no_ai_label_for_item(item)
 
             # 2026-08-26:placement_match (align shipping semantics)
             _pimgs = placement_by_record.get(item['id']) or []
@@ -1565,6 +1585,15 @@ def api_v1_inbound_orders_record_upload_images(record_id):
     if order and order.get('is_locked'):
         return jsonify({'success': False, 'error': '该订单已锁定，无法上传图片'}), 403
 
+    # 2026-12-14: 拷贝纸/日本纸/快巴纸/腊光纸行禁止走普通 /images 端点 → 必须用 /copy-paper-images
+    # 后端硬拦截,与出货/装柜一致(三页共用 _is_no_ai_match_item 判定):这类商品包装贴纸与
+    # 本体对不上,走 OCR 只会刷误导性红 ✗。
+    if _is_no_ai_match_item(record):
+        return jsonify({
+            'success': False,
+            'error': '该明细为非 OCR 类(拷贝纸/日本纸/快巴纸/腊光纸),不需 OCR 比对'
+        }), 400
+
     upload_dir, month_str = _get_upload_dir()
     source = 'upload'
     saved = []
@@ -1650,6 +1679,66 @@ def api_v1_inbound_orders_record_upload_images(record_id):
         }], 'count': 1}), 201
 
     return jsonify({'success': False, 'error': '未提供图片'}), 400
+
+
+# ─────────────────────────────────────────────────────────
+# 2026-12-14: 入库 record 级别拷贝纸/日本纸 标签照上传端点(对齐出货/装柜)
+# ─────────────────────────────────────────────────────────
+
+@bp.route('/api/v1/inbound-orders/records/<int:rid>/copy-paper-images', methods=['POST'])
+def api_v1_inbound_orders_record_no_ai_label_upload(rid):
+    """上传入库商品行的拷贝纸/日本纸/快巴纸/腊光纸 标签照 → 写 inbound_images(source='copy_paper_label')。
+
+    完全跳过 OCR pipeline(不做 OCR/AI 比对,仅供人工留档)。
+    支持 multipart(字段名 `image`,移动端历史用 `file`)与 JSON base64(`image` 字段)。
+    锁单 → 403;记录不存在 → 404;无图 → 400。
+    """
+    set_log_context(biz='inbound', record_id=rid, evt_src='copy_paper_upload')
+    record = InboundRecord.get_by_id(rid)
+    if not record:
+        return jsonify({'success': False, 'error': '记录不存在'}), 404
+    order = InboundOrder.get_by_id(record['order_pk'])
+    if order and order.get('is_locked'):
+        return jsonify({'success': False, 'error': '该订单已锁定,无法上传拷贝纸/日本纸'}), 403
+
+    upload_dir, month_str = _get_upload_dir()
+
+    # source 兼容:历史前端会传 'label'('count' 已随张数路径废弃),统一忽略
+    if request.is_json:
+        _payload = request.get_json(silent=True) or {}
+        source = (_payload.get('source') or '').strip()
+    else:
+        source = (request.form.get('source') or '').strip()
+    if source not in ('', 'label'):
+        return jsonify({'success': False, 'error': 'source 只支持 label'}), 400
+
+    files = request.files.getlist('image') or request.files.getlist('file')
+    if files:
+        try:
+            filepath, original_name = _save_one_uploaded_file(files[0], upload_dir)
+        except ValueError as e:
+            return jsonify({'success': False, 'error': str(e)}), 400
+    elif request.is_json:
+        _payload = request.get_json(silent=True) or {}
+        try:
+            filepath, original_name = _save_one_base64_image(
+                _payload.get('image', ''), upload_dir)
+        except ValueError as e:
+            return jsonify({'success': False, 'error': str(e)}), 400
+    else:
+        return jsonify({'success': False, 'error': '未提供图片(image)'}), 400
+
+    new_id = InboundImage.create(
+        record['order_pk'], filepath, original_name,
+        source=NO_AI_LABEL_SOURCE, record_pk=rid)
+    img = InboundImage.get_by_id(new_id)
+    rel_path = os.path.join(month_str, os.path.basename(filepath)).replace('\\', '/')
+    img['file_path'] = filepath
+    img['relative_path'] = rel_path
+    AuditLog.log('upload_copy_paper_image', 'inbound_order', record['order_pk'],
+                 detail={'filename': rel_path,
+                         'source': NO_AI_LABEL_SOURCE, 'record_id': rid})
+    return jsonify({'success': True, 'image': img})
 
 
 @bp.route('/api/v1/inbound-orders/records/<int:record_id>/images-area', methods=['GET'])
@@ -1738,6 +1827,9 @@ def mobile_inbound_order(oid: int):
         (group.get("records", []) for group in groups if group.get("id") == oid),
         [],
     )
+    # 2026-12-14: 移动端商品编号 —— 与 PC 三页同口径(一次查表 + 内存匹配,不逐行查库)。
+    # records 是 groups 内同一批 dict 引用,原地回填即可反映到模板。
+    backfill_product_codes(groups, Product.get_code_lookup())
 
     def _with_rel(imgs):
         return [{**img, "rel_path": InboundImage.get_relative_path(img["file_path"])} for img in imgs]
@@ -1749,6 +1841,12 @@ def mobile_inbound_order(oid: int):
     record_states = {}
     for rec in records:
         imgs = record_images[rec["id"]]
+        # 2026-12-14: 入库对齐出货/装柜移动端 —— 免 AI 比对标签图(0105-0108)。
+        # 必须预注入本行 InboundImage 缓存:helper 的 fallback 查的是 ShippingImage 表。
+        rec['_record_imgs_cache'] = imgs
+        _enrich_no_ai_label_for_item(rec)
+        for label in rec['label_images']:
+            label['relative_path'] = InboundImage.get_relative_path(label['file_path'])
         record_states[rec["id"]] = {
             "images": imgs,
             "status": _inbound_latest_status(imgs),

@@ -66,16 +66,31 @@
       <div class="row">
         <div>
           <div class="product-name">{{ loop.index }}. {{ rec['product_name'] }}</div>
-          <div class="spec">{{ rec['specification'] }} · <b>{{ rec['quantity'] }}{% if state.is_board %}块{% else %}{{ rec['unit'] }}{% endif %}</b>{% if rec['remark'] %} · 备注：{{ rec['remark'] }}{% endif %}</div>
+          <div class="spec">{{ rec['specification'] }}{% if rec.product_code %} · <span class="m-product-code" title="商品编号">{{ rec.product_code }}</span>{% endif %} · <b>{{ rec['quantity'] }}{% if state.is_board %}块{% else %}{{ rec['unit'] }}{% endif %}</b>{% if rec['remark'] %} · 备注：{{ rec['remark'] }}{% endif %}</div>
         </div>
         <span class="badge {{ badge_cls }}" data-role="badge">{{ badge_text }}</span>
       </div>
-      {% if not state.is_board %}
+      {# 2026-12-14: 入库对齐出货/装柜移动端 — 免 AI 比对标签图(0105-0108)是这类行的唯一图片入口,
+         普通拍照入口对这类行隐藏(后端 /images 端点也硬拦截)。 #}
+      {% if not state.is_board and not rec.is_no_ai_match %}
       <div class="photo-row">
         <button class="primary" data-action="capture">📷 拍照识别</button>
         <button class="secondary" data-action="album">🖼 相册</button>
       </div>
       <input type="file" accept="image/*" capture="environment" data-role="record-input" hidden>
+      {% endif %}
+      {% if rec.is_no_ai_match %}
+      <button type="button" class="m-no-ai-label-btn" data-record-id="{{ rec.id }}" data-source="label">📷 标签</button>
+      {% endif %}
+      {% if rec.is_no_ai_match and rec.label_images %}
+      <div class="m-no-ai-label-area">
+        {% for img in rec.label_images %}
+        <div class="m-no-ai-label-thumb">
+          <img src="/upload/{{ img.relative_path }}" loading="lazy" alt="标签图">
+          <span class="m-no-ai-label-tag tag-label">标签</span>
+        </div>
+        {% endfor %}
+      </div>
       {% endif %}
       <div class="status-line {{ status_cls }}" data-role="status" data-initial-status="{{ state.status or '' }}">
         {{ status_text }}{% if state.color_note %} <span class="color-note" data-role="color-note">· 标签背景:{{ state.color_note }}</span>{% endif %}{% if not state.is_board and state.status in ('green','yellow','red') and state.images %} <a href="#" data-role="detail" data-image-id="{{ state.images[-1]['id'] }}">详情</a>{% endif %}
@@ -126,4 +141,32 @@
 
 <script src="{{ url_for('static', filename='js/mobile_blur.js') }}"></script>
 <script src="{{ url_for('static', filename='js/mobile_inbound_detail.js') }}"></script>
+<script>
+// 2026-12-14: 入库对齐出货/装柜移动端 — 拷贝纸/日本纸/快巴纸/腊光纸(0105-0108)标签图上传
+// 走 POST /api/v1/inbound-orders/records/<rid>/copy-paper-images(source='copy_paper_label',不做 OCR)
+document.body.addEventListener('click', function (e) {
+    var btn = e.target.closest('.m-no-ai-label-btn');
+    if (!btn) return;
+    var rid = btn.getAttribute('data-record-id');
+    var source = btn.getAttribute('data-source');
+    var input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.capture = 'environment';
+    input.onchange = function () {
+        var file = input.files[0];
+        if (!file) return;
+        var fd = new FormData();
+        fd.append('source', source);
+        fd.append('image', file);
+        fetch('/api/v1/inbound-orders/records/' + rid + '/copy-paper-images', {
+            method: 'POST', body: fd
+        }).then(function (r) { return r.json(); }).then(function (j) {
+            if (!j.success) { alert('上传失败: ' + (j.error || '')); return; }
+            location.reload();
+        }).catch(function (err) { alert('上传失败: ' + err); });
+    };
+    input.click();
+});
+</script>
 {% endblock %}

@@ -416,6 +416,38 @@
 .inbound-page .record-table .record-image-btn.has-image {
     border: 2px solid #dc2626;
 }
+/* 2026-12-14: 入库对齐出货/装柜 — 免 AI 比对标签图按钮(0105-0108 行唯一图片入口) */
+.inbound-page .record-table .no-ai-label-btn {
+    padding: 0.25rem 0.5rem;
+    font-size: 0.8rem;
+    line-height: 1.2;
+    min-height: 26px;
+    box-sizing: border-box;
+    vertical-align: middle;
+}
+.inbound-page .record-table .no-ai-label-btn.has-label-image {
+    border: 2px solid #dc2626;
+}
+/* 标签图独立渲染块:蓝色水印 + 删除按钮(不参与 OCR 徽章 / AI 判别) */
+.inbound-page .img-item-copy-paper-label .img-overlay-name {
+    background: rgba(116, 185, 255, 0.85);
+    color: #fff;
+    padding: 1px 6px;
+    border-radius: 3px;
+    font-size: 0.7rem;
+}
+.inbound-page .img-item-copy-paper-label .copy-paper-label-del-btn {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    background: rgba(220, 38, 38, 0.85);
+    color: #fff;
+    border: none;
+    border-radius: 4px;
+    padding: 2px 6px;
+    font-size: 0.75rem;
+    cursor: pointer;
+}
 
 /* 2026-11-25: 操作列按钮压缩 ——「点数」后的绿色「✅ 已核查」提示被裁到只剩左边缘
    (用户反馈 2026-11-25)。对齐装柜页 loading-orders.html:144-160 的同款修法。
@@ -852,7 +884,13 @@
                         <button type="button" class="btn btn-sm move-down-btn lock-hide" data-id="{{ record.id }}" title="下移" style="background:#f0f0f0;color:#555;border:1px solid #ccc;padding:0.2rem 0.4rem;font-size:0.75rem;">▼</button>
                         <button type="button" class="btn btn-primary btn-sm edit-inbound-btn lock-hide" data-id="{{ record.id }}">✏️</button>
                         <button type="button" class="btn btn-danger btn-sm lock-hide delete-record-btn" onclick="deleteInboundRecord({{ record.id }}, this)" title="删除明细">🗑️</button>
-                        <button type="button" class="btn btn-sm record-image-btn lock-hide{% if record.has_image %} has-image{% endif %}" data-record-id="{{ record.id }}" title="上传图片到此商品{% if record.has_image %}（已上传）{% endif %}" style="background:#74b9ff;color:#fff;">🖼️</button>
+                        {# 2026-12-14: 入库对齐出货/装柜 — 拷贝纸/日本纸/快巴纸/腊光纸(0105-0108)行
+                           唯一图片入口,落 inbound_images(source='copy_paper_label') 不做 OCR。
+                           普通 🖼️ 对这类行走 /images 端点会被 inbound.py 硬拦截 400。 #}
+                        {% if record.is_no_ai_match %}
+                        <button type="button" class="btn btn-sm no-ai-label-btn lock-hide{% if record.has_label_image %} has-label-image{% endif %}" data-record-id="{{ record.id }}" data-order-id="{{ group.id }}" data-source="label" title="上传标签图(拷贝纸/日本纸/快巴纸/蜡光纸,无需 OCR){% if record.has_label_image %}(已上传){% endif %}" style="background:#74b9ff;color:#fff;" onclick="openNoAiLabelUpload('{{ record.id }}','{{ group.id }}','label')">🖼️</button>
+                        {% endif %}
+                        {% if not record.is_no_ai_match %}<button type="button" class="btn btn-sm record-image-btn lock-hide{% if record.has_image %} has-image{% endif %}" data-record-id="{{ record.id }}" title="上传图片到此商品{% if record.has_image %}（已上传）{% endif %}" style="background:#74b9ff;color:#fff;">🖼️</button>{% endif %}
                         {# 2026-09-05: 摆放图(计数用) 按钮 — 对齐出货 shipping-records.html:920 #}
                         {# 2026-09-30: 与出货对齐 — 加 unit=='张' 让成品纸(张装)也能走 placement 点数 #}
                         {% if record.unit == '桶' or record.unit == '张' or '支' in (record.unit_hint or '') or '支' in (record.piece_hint or '') %}<button type="button" class="placement-add-btn lock-hide{% if record.placement_match %} placement-ok{% endif %}" data-record-id="{{ record.id }}" data-order-id="{{ group.id }}" title="添加点数图(供清点{{ record.unit }}数)" onclick="openPlacementImageModal('{{ record.id }}','{{ group.id }}')">点数</button>{% endif %}
@@ -879,7 +917,10 @@
 
         <!-- 图片预览区域（合并订单级 + 行级图片） -->
         {% set all_order_imgs = group.images | selectattr('source', 'ne', 'ai') | list %}
-        {% if all_order_imgs %}
+        {# 2026-12-14: 免 AI 比对标签图(copy_paper_label)从主图区拆出,走下方独立循环(无 OCR 徽章/AI 判别) #}
+        {% set label_imgs = all_order_imgs | selectattr('source', 'equalto', 'copy_paper_label') | list %}
+        {% set normal_imgs = all_order_imgs | rejectattr('source', 'equalto', 'copy_paper_label') | list %}
+        {% if normal_imgs or label_imgs %}
         <div class="order-images-area columns-{{ group.img_cols | default(5) }}" data-cols="{{ group.img_cols | default(5) }}" data-order-id="{{ group.id }}">
             <div style="grid-column: 1 / -1; display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.25rem;">
                 <span style="font-size:0.8rem;color:#888;">显示：</span>
@@ -889,7 +930,7 @@
                 <button class="img-col-btn" onclick="setImgCols(this, 4)">4</button>
                 <button class="img-col-btn active" onclick="setImgCols(this, 5)">5</button>
             </div>
-            {% for img in all_order_imgs %}
+            {% for img in normal_imgs %}
             <div class="img-item{% if img.record_pk %} img-item-record{% else %} img-item-order{% endif %}"{% if img.record_pk %} data-record-pk="{{ img.record_pk }}"{% endif %} data-image-id="{{ img.id }}">
                 <div class="img-photo">
                     <img src="/upload/{{ img.relative_path }}" alt="{{ img.original_name or '图片' }}" onclick="showImgPreview('/upload/{{ img.relative_path }}')">
@@ -937,6 +978,22 @@
                     </div>
                 </div>
                 {% endif %}
+            </div>
+            {% endfor %}
+            {# 2026-12-14: 入库对齐出货/装柜 — 拷贝纸/日本纸/快巴纸/腊光纸标签图独立渲染块,
+                不参与 OCR 徽章 / AI 判别。水印显示该行「品名 · 规格」(不用固定"标签图"字样),
+                删除按钮 .copy-paper-label-del-btn 由共享 no_ai_label.js 监听。 #}
+            {% for img in label_imgs %}
+            {% set r = record_by_pk.get(img.record_pk) %}
+            {% set rname = (r.product_name if r else '') or '' %}
+            {% set rspec = (r.specification if r else '') or '' %}
+            <div class="img-item img-item-record img-item-copy-paper-label" data-record-pk="{{ img.record_pk }}" data-image-id="{{ img.id }}">
+                <div class="img-photo">
+                    <img src="/upload/{{ img.relative_path }}" alt="{{ (rname + (' · ' + rspec if rspec else '')) or img.original_name or '标签图' }}" onclick="showImgPreview('/upload/{{ img.relative_path }}')">
+                    <button class="copy-paper-label-del-btn lock-hide" data-image-id="{{ img.id }}">× 删除</button>
+                    {% if rname %}<div class="img-overlay-name">📋 {{ rname }}</div>{% endif %}
+                    {% if rspec %}<div class="img-overlay-spec">{{ rspec }}</div>{% endif %}
+                </div>
             </div>
             {% endfor %}
         </div>
@@ -1101,6 +1158,10 @@ window.PLACEMENT_API = {{ api_prefix | tojson }};
 
 {# 2026-09-05: 摆放图计数 JS — 对齐出货 shipping-records.html:2158 #}
 <script src="/static/js/placement_count.js"></script>
+
+{# 2026-12-14: 入库对齐出货/装柜 — 免 AI 比对标签图(0105-0108)上传弹框分流 + 标签图删除。
+    共享脚本用 IMAGE_API(= /api/v1/inbound-orders)拼 /records/<rid>/copy-paper-images。 #}
+<script src="/static/js/no_ai_label.js"></script>
 
 {# 2026-12-05: 商品行明细工具改走共享模块 static/js/product_row_utils.js
    (装柜页 2026-09 已接入;出货/入库本次跟上 —— 15 个函数三页一份实现)。
