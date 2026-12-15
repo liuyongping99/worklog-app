@@ -142,7 +142,10 @@ _WRINKLE_CATEGORY_CODES = frozenset({
 #   eco  环保族：2×2 横版表格（品名/规格），标签印「环保」+ 7P/15P/18P/21P 前缀。
 #        **厚度不是独立字段**，藏在「规格」值里（如「规格：1.0黑色中硬」）。
 #        带外框 + 横线 + 竖分隔线 → 必须整图 OCR；分行会按 4 带切碎 2 行表格，
-#        实测 0/3 读不出厚度（img 2198/2203/2337）。
+#        实测 0/3 读不出厚度（img 2198/2203/2337）。环保族都有塑料膜包装，
+#        拍照必带反光 → 无红章时走反光抑制（glare，见 ocr_engine）。
+#        品名也常简写成「环保三文治」「7P环保三文治」（省掉「磅布」二字），
+#        故核心词放宽到「三文治」+ 环保标记/前缀判定。
 #   plain 普通族（黑/白/B级）：4 行无表格线表单（品名/厚度/手感/底布），
 #        厚度是独立行「厚度：1.0mm」→ 分行 OCR 行召回更高。
 #
@@ -152,7 +155,7 @@ _WRINKLE_CATEGORY_CODES = frozenset({
 PANGU_FAMILY_ECO = 'eco'
 PANGU_FAMILY_PLAIN = 'plain'
 
-_PANGU_NAME_CORE = '磅布三文治'
+_PANGU_NAME_CORE = '三文治'
 # 环保族前缀：只认整词（7P/15P/18P/21P），数字紧邻时不命中，避免误伤 117P 之类
 _PANGU_ECO_PREFIX_RE = re.compile(r'(?<!\d)(?:7P|15P|18P|21P)(?!\d)',
                                   re.IGNORECASE)
@@ -163,10 +166,12 @@ def pangbu_family(product_name: Optional[str]) -> Optional[str]:
     """磅布三文治族判定：'eco' / 'plain' / None（非本品类，不猜）。
 
     判定顺序（先环保后普通）：品名含「环保」或 7P/15P/18P/21P 前缀 → eco；
-    含 黑/白/B级 磅布三文治 → plain。泛称「磅布三文治」无法判定族别，
+    含 黑/白/B级 磅布三文治 → plain。泛称「三文治」/「磅布三文治」无法判定族别，
     返回 None（不套任何预处理，保持默认整图路径），避免猜错方向。
+    环保族简写「环保三文治」「7P环保三文治」（无「磅布」二字）同样归 eco
+    （订单/标签常见写法，实为同款塑料膜包装 2×2 表格，2026-12-15 实测定稿）。
 
-    防御：非字符串/None/不含「磅布三文治」→ None，不抛。
+    防御：非字符串/None/不含「三文治」→ None，不抛。
     """
     try:
         if not product_name or not isinstance(product_name, str):
@@ -530,15 +535,28 @@ def _suppress_red_stamp(rgb: np.ndarray) -> np.ndarray:
 # 棕色卷材/胶带反光)可达 0.13~0.35,与真红章在总占比上重叠 → 不能用高阈值
 # (会漏降真红章)。只要保证真红章不被误降级即可,因为无红章时降级结果与原路径
 # 等价(原图胜出),故「宁多走红章、不可误降真红章」是安全侧。
+#
+# 【2026-12-15 加「深红核心」判别,治假红误报】总占比单指标把塑膜反光/粉红纸
+# 也当红章:事件 3350(环保三文治,无章) 占比 0.315% 刚越 0.3% → 误判有章 →
+# 走 redstamp 四遍仍漏厚度。实测标注 16 真章 / 19 无章(目视):真章红墨水
+# 含「深红核心」像素(H≤8 或 H≥170 & S>70 & V>90 & R-G>30),即使最淡的
+# #5702 也有 0.007%;假红样本核心像素 0(5717/5594 仅 1-2 个噪点 ≤0.0007%)。
+# 规则改为双条件:总占比 ≥0.3% 且深红核心占比 ≥0.002%(约 6px@640 缩略图)。
 RED_STAMP_MIN_RATIO = 0.003
+RED_STAMP_CORE_MIN_RATIO = 0.00002   # 0.002% 深红核心占比下限
 RED_STAMP_CHECK_MAX_SIDE = 640
 
 
 def detect_red_stamp_ratio(rgb: np.ndarray,
                            max_side: int = RED_STAMP_CHECK_MAX_SIDE) -> tuple:
-    """红章确认:缩略后按 _suppress_red_stamp 同掩膜算红色像素占比。
+    """红章确认:缩略后算红色像素占比 + 深红核心占比,双条件判有章。
 
-    返回 (ratio, has_stamp),has_stamp = ratio >= RED_STAMP_MIN_RATIO。
+    返回 (ratio, has_stamp)。ratio 仍是 _suppress_red_stamp 同掩膜(强红|浅红)
+    的像素占比(保持返回值兼容);has_stamp 需同时满足:
+      - ratio >= RED_STAMP_MIN_RATIO (0.3%)
+      - core_ratio >= RED_STAMP_CORE_MIN_RATIO (0.002%,深红墨水掩膜
+        H≤8|H≥170 & S>70 & V>90 & R-G>30 的像素占比)
+    只有 faded 浅红没有深红核心 → 塑膜反光/粉红底纸,不算红章(事件 3350)。
     缩略图 640 长边约 6ms(全图 ~50ms),与全图占比相关系数 1.0000(实测标定)。
     异常时返回 (1.0, True):保守走原 redstamp 路径,绝不改变既有行为。
     """
@@ -559,7 +577,12 @@ def detect_red_stamp_ratio(rgb: np.ndarray,
         faded = (((H <= 15) | (H >= 165)) & ((r - g) > 12)
                  & (r > g + 8) & (V > 100))
         ratio = float((strong | faded).mean())
-        return ratio, ratio >= RED_STAMP_MIN_RATIO
+        core = (((H <= 8) | (H >= 170)) & (S > 70) & (V > 90)
+                & ((r - g) > 30))
+        core_ratio = float(core.mean())
+        has_stamp = (ratio >= RED_STAMP_MIN_RATIO
+                     and core_ratio >= RED_STAMP_CORE_MIN_RATIO)
+        return ratio, has_stamp
     except Exception as e:
         logger.warning('红章检测失败,按有红章处理: %s', e)
         return 1.0, True

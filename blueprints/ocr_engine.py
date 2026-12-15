@@ -193,8 +193,8 @@ def ocr_preprocess_kind(product_name: Optional[str],
     轨 2:品类 code(覆盖未来未知变体)——仅映射 form_nolines。
 
     exclude_kinds: 降级用(2026-12-14)。白名单命中 redstamp 但图像确认无红章时,
-    调用方传 ('redstamp',) 重算 → 得到 form_nolines / glare / None,即「无红章
-    走其他路径」。默认 None 保持原行为,老调用方零感知。
+    调用方传 ('redstamp',) 重算 → 得到 glare(环保族无章,塑料膜反光)/
+    form_nolines / None,即「无红章走其他路径」。默认 None 保持原行为,老调用方零感知。
 
     防御:
       - product_name 空/None → None(不抛)
@@ -211,9 +211,12 @@ def ocr_preprocess_kind(product_name: Optional[str],
     family = pangbu_family(product_name)
     if family == PANGU_FAMILY_ECO:
         if exclude_kinds and KIND_REDSTAMP in exclude_kinds:
-            # 图像确认无红章 → 走整图(返回 None 即默认 _ocr 路径)。
+            # 图像确认无红章 → 反光抑制的整图(glare)。环保族都有塑料膜包装,
+            # 拍照必带反光(2026-12-15 实测定稿):事件 3350「环保三文治」无章,
+            # None 整图漏「1.」(输出「4黑色」),glare 读出「1.4黑色」;
+            # 34 张无章环保样本 None/glare 均 34/34 命中、零退化。
             # 不能落回 form_nolines:2 行表格被 4 带切碎,规格行(含厚度)必丢。
-            return None
+            return KIND_GLARE
         return KIND_REDSTAMP
     if family == PANGU_FAMILY_PLAIN:
         return KIND_FORM_NOLINES
@@ -914,6 +917,62 @@ class PaddleOCREngine(BaseOCREngine):
                 r'(?<![\d.])1(' + alt + r')(?=[\u4e00-\u9fff]|mm)')
         return cls._TABLE_LINE_LEADING_ONE_RE.sub(r'\1', text)
 
+    def _eco_glare_fallback(self, lines, confs, img_np, ocr, product_name=None):
+        """环保族反光兜底（2026-12-15）：redstamp 取优后仍读不出「数字.数字」时，
+        补跑一遍 glare（反光抑制）整图 OCR 与原结果取优。
+
+        背景：环保族都有塑料膜包装、拍照必带反光。红章确认按红色像素占比
+        （0.3%）判定，塑膜偏色/反光偶尔越线误报为「有章」（事件 3350
+        ratio=0.0032）→ 走 redstamp 四遍仍漏厚度（「1.4→4黑色」）；glare
+        抑制高光后读出 1.4。只在缺厚度数字时触发，正常带章样本零额外开销。
+        两出口（extract_text / extract_text_with_conf）必须同构调用。
+        """
+        try:
+            import re as _re_gl
+            if not product_name or pangbu_family(product_name) != PANGU_FAMILY_ECO:
+                return lines, confs
+            if lines and any(_re_gl.search(r'\d+\.\d+', _l) for _l in lines):
+                return lines, confs
+            gl_lines, gl_confs = self._collect(
+                ocr.ocr(_preprocess_for_kind(img_np, KIND_GLARE), cls=True))
+            if gl_lines:
+                return self._pick_best_of_n([(lines, confs),
+                                             (gl_lines, gl_confs)])
+        except Exception as e:
+            logger.debug('环保族反光兜底失败,沿用原结果: %s', e)
+        return lines, confs
+
+    def _eco_glare_dual_pass(self, img_np, ocr, product_name):
+        """环保族反光「原图 + glare 两遍取优」（2026-12-15 B 方案）。
+
+        环保族塑料膜反光有轻有重：3350 是轻反光（塑膜折痕），glare 的 Retinex
+        会把 87% 像素重映射、暗字提亮（实测暗像素 23%→1.8%），属过处理；但
+        恰是这遍把压在「1.」上的高光抹平才读出 1.4。反之强反光无纺布图原图
+        读不出、glare 读得出。与其按反光强度分两套（新的误判源），不如两遍
+        都跑、交给 _pick_best_of_n 取优——厚度 pattern 权重最高，谁读出
+        「数字.数字」谁胜；同分原图胜（保守）。
+
+        仅环保族（pangbu_family == eco）且 kind=glare 时触发；无纺布白名单
+        等非环保族 glare 保持原单遍，零行为变化。异常时回退单遍/原图结果。
+
+        返回 (lines, confs)；非环保族或双遍全失败返回 None（调用方走原单遍）。
+        两出口 extract_text / extract_text_with_conf 必须同构调用。
+        """
+        if not product_name or pangbu_family(product_name) != PANGU_FAMILY_ECO:
+            return None
+        orig_lines, orig_confs = [], []
+        try:
+            orig_lines, orig_confs = self._collect(ocr.ocr(img_np, cls=True))
+            gl = _preprocess_for_kind(img_np, KIND_GLARE)
+            gl_lines, gl_confs = self._collect(ocr.ocr(gl, cls=True))
+            return self._pick_best_of_n([
+                (orig_lines, orig_confs),
+                (gl_lines, gl_confs),
+            ])
+        except Exception as e:
+            logger.debug('环保族双遍反光识别失败,回退单遍: %s', e)
+            return (orig_lines, orig_confs) if orig_lines else None
+
     def _resolve_kind(self, preprocess_kind, apply_wrinkle_enhance):
         """统一 kind 入参:优先 preprocess_kind;旧参数 apply_wrinkle_enhance=True
         等价于 'form_nolines'(向后兼容别名)。"""
@@ -954,7 +1013,8 @@ class PaddleOCREngine(BaseOCREngine):
         kind == 'redstamp'(品名白名单命中)时:
           - 图像检测到红章 → 保持 redstamp;
           - 图像无红章      → 按品名「排除 redstamp 轨」重算,得到
-                            form_nolines / glare / None(无红章走其他路径)。
+                            form_nolines / glare / None(无红章走其他路径;
+                            环保族无章 → glare,塑料膜反光抑制)。
         非 redstamp 的 kind 原样返回(不检测,零额外开销)。
 
         resized: _resize_if_needed 的返回值(np RGB 数组,失败时为 bytes)。
@@ -1093,6 +1153,9 @@ class PaddleOCREngine(BaseOCREngine):
                         (sharp_lines, sharp_confs),
                         (gray_lines, gray_confs),
                     ])
+                    # 【2026-12-15】环保族塑料膜反光兜底（缺厚度小数才补跑 glare）
+                    lines, confs = self._eco_glare_fallback(
+                        lines, confs, img_np, ocr, product_name)
                     # 行级修补:winner 含厚度但首行短于 orig → 从 orig 借首行
                     # 必须与 extract_text_with_conf 的 KIND_REDSTAMP 分支严格同构。
                     # 判定:winner 首行不是 orig 首行的子串(说明品名前缀 LB 等被擦除)。
@@ -1114,8 +1177,13 @@ class PaddleOCREngine(BaseOCREngine):
                                 lines = [orig_first] + [
                                     _l for _l in lines if _l != winner_first]
                 else:
-                    pre = _preprocess_for_kind(img_np, kind)
-                    lines, _confs = self._collect(ocr.ocr(pre, cls=True))
+                    # KIND_GLARE:环保族走「原图+glare 双遍取优」,非环保族单遍
+                    dual = self._eco_glare_dual_pass(img_np, ocr, product_name)
+                    if dual is not None:
+                        lines, _confs = dual
+                    else:
+                        pre = _preprocess_for_kind(img_np, kind)
+                        lines, _confs = self._collect(ocr.ocr(pre, cls=True))
             else:
                 ocr = self._ocr
                 lines, _confs = self._collect(ocr.ocr(resized, cls=True))
@@ -1219,6 +1287,9 @@ class PaddleOCREngine(BaseOCREngine):
                         (sharp_lines, sharp_confs),
                         (gray_lines, gray_confs),
                     ])
+                    # 【2026-12-15】环保族塑料膜反光兜底（与 extract_text 同构）
+                    lines, confs = self._eco_glare_fallback(
+                        lines, confs, img_np, ocr, product_name)
                     # 【2026-09-14】行级修补:擦除/锐化图常把品名前缀(LB 等)一并擦掉,
                     # 而原图保留了完整品名行;打分函数只择一 → winner 含厚度但缺品名。
                     # 修补规则:winner 含 数字.数字 厚度行 + 首行短于 orig 最长行 ≥3 字符
@@ -1247,8 +1318,13 @@ class PaddleOCREngine(BaseOCREngine):
                                 if len(confs) != len(lines):
                                     confs = [0.95] * len(lines)
                 else:
-                    pre = _preprocess_for_kind(img_np, kind)
-                    lines, confs = self._collect(ocr.ocr(pre, cls=True))
+                    # KIND_GLARE:与 extract_text 同构,环保族双遍取优
+                    dual = self._eco_glare_dual_pass(img_np, ocr, product_name)
+                    if dual is not None:
+                        lines, confs = dual
+                    else:
+                        pre = _preprocess_for_kind(img_np, kind)
+                        lines, confs = self._collect(ocr.ocr(pre, cls=True))
             else:
                 ocr = self._ocr
                 lines, confs = self._collect(ocr.ocr(resized, cls=True))

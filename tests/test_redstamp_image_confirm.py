@@ -62,6 +62,41 @@ class DetectRedStampRatioTests(unittest.TestCase):
         """阈值必须 <= 真红章实测下界(0.008),否则会漏降真红章。"""
         self.assertLessEqual(RED_STAMP_MIN_RATIO, 0.008)
 
+    def test_faded_only_pink_not_stamp_even_above_ratio(self):
+        """2026-12-15 深红核心判别:粉红占比越线(≥0.3%)但无深红核心 → 无章。
+
+        事件 3350(环保三文治,塑膜反光偏红, ratio 0.315%) 的合成等价物。
+        """
+        arr = np.full((100, 100, 3), 255, dtype=np.uint8)
+        arr[:200] = (235, 200, 195)    # 粉红: H≈7,S≈43 → faded 命中、core 不命中
+        ratio, has = detect_red_stamp_ratio(arr)
+        self.assertGreaterEqual(ratio, 0.003)
+        self.assertFalse(has, '只有浅红没有深红核心,不应判有章')
+
+    def test_core_red_below_ratio_threshold_not_stamp(self):
+        """深红核心存在但总占比 < 0.3% → 仍无章(双条件都要满足)。"""
+        arr = np.full((100, 100, 3), 255, dtype=np.uint8)
+        arr[0, :10] = (255, 0, 0)      # 0.1% 纯深红(10 px)
+        ratio, has = detect_red_stamp_ratio(arr)
+        self.assertLess(ratio, 0.003)
+        self.assertFalse(has)
+
+    def test_real_fixture_3350_no_stamp_and_1317_has_stamp(self):
+        """真实样本:3350(无章误报) → False;1317(明显红章) → True。"""
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        from PIL import Image
+        p3350 = os.path.join(root, 'tests', 'fixtures', 'ocr_golden_set',
+                             '3350_6552.jpg')
+        p1317 = os.path.join(root, 'tests', 'fixtures', 'ocr_golden_set',
+                             '1317_3570.jpg')
+        arr = np.array(Image.open(p3350).convert('RGB'))
+        ratio, has = detect_red_stamp_ratio(arr)
+        self.assertGreaterEqual(ratio, 0.003)
+        self.assertFalse(has, '3350 是塑膜偏色,无深红核心,不应判有章')
+        arr = np.array(Image.open(p1317).convert('RGB'))
+        _ratio, has = detect_red_stamp_ratio(arr)
+        self.assertTrue(has, '1317 有清晰红章,必须判有章')
+
     def test_exception_returns_has_stamp_true(self):
         """异常(如图像非数组)时保守按有红章处理,绝不误降级。"""
         _r, has = detect_red_stamp_ratio(None)   # None 会在取 shape 时抛异常
