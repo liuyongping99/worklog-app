@@ -110,6 +110,9 @@ _REDSTAMP_VARIANTS = frozenset({
     # 厚度 0.6 的小数点被红章吞掉 → OCR 输出「0.V」)。
     # '环保路华里' 覆盖主名 + 7P环保路华里(子串命中)。
     # '路华里' 覆盖未来短名写法,与 LB特软/鱼鳞布 双轨对齐。
+    # 注:'露华里'(116 条,事件 5614)虽是同材质高频异写,但实测该图无红章
+    # (红占比 0.025% << 0.3%),属"小数点丢失"而非红章污染 → 不进本白名单,
+    # 单独走 R 通道 pass(见 ocr_engine None 分支)。
     '环保路华里', '路华里',
     # 【2026-10-07】HA猪皮纹系列(类似环保路华里案例:横版表格标签常带红章)
     # 背景:全表 yellow/red 统计 HA猪皮纹特软 ×19 / 环保HA猪皮纹 ×15 / 7P环保HA猪皮纹 ×8
@@ -687,5 +690,27 @@ def _to_grayscale(rgb: np.ndarray) -> np.ndarray:
         return np.stack([gray, gray, gray], axis=-1).astype(rgb.dtype)
     except Exception as e:
         logger.warning('灰度转换失败,用原图: %s', e)
+        return rgb
+
+
+def _r_channel_for_redstamp(rgb: np.ndarray) -> np.ndarray:
+    """取纯 R 通道使红章淡出、保住被压住的黑字(2026-12-15,事件 5491/5714/5614)。
+
+    原理:红章墨在 R 通道接近白底(亮),黑字在 R/G/B 三通道都暗(低值)。
+    取 R 通道后章墨"消失"而黑字保留,解决 `_suppress_red_stamp`(把红像素
+    抹白)会把压在章下的黑字一起抹掉的问题 —— 实测 5491「合格」章的
+    「合」字竖笔压在 `0` 左侧被 OCR 读成 `4`(→`40.8`),R 通道读出 `0.8`。
+
+    灰度 `_to_grayscale` 是三通道加权(R 权重仅 0.299),红章仍会留下灰影;
+    纯 R 通道对红章抑制更彻底。实测 59 张 redstamp 样本 R 通道零退化、
+    多修 4 张;golden set 三条 pending(5491/5714/5614)全部救回。
+
+    返回 3 通道灰度图(R 复制到 G/B)以兼容 PaddleOCR 输入。异常返回原图。
+    """
+    try:
+        r = rgb[..., 0]
+        return np.stack([r, r, r], axis=-1).astype(rgb.dtype, copy=False)
+    except Exception as e:
+        logger.warning('R 通道提取失败,用原图: %s', e)
         return rgb
 

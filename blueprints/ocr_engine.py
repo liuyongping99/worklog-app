@@ -65,6 +65,7 @@ from blueprints.ocr.preprocess import (  # noqa: E402
     _WRINKLE_CATEGORY_CODES, _text_roi, _form_row_bands, _gaussian_blur,
     _suppress_glare, _suppress_red_stamp, _preprocess_for_kind,
     _sharpen_for_ocr, _sharpen_strong_for_ocr, _to_grayscale, _upscale_for_form_ocr,
+    _r_channel_for_redstamp,
     detect_red_stamp_ratio, RED_STAMP_MIN_RATIO,
     PANGU_FAMILY_ECO, PANGU_FAMILY_PLAIN, pangbu_family,
     SKEW_MIN_ANGLE, SKEW_MAX_ANGLE, estimate_skew_angle, deskew_image,
@@ -994,6 +995,46 @@ class PaddleOCREngine(BaseOCREngine):
             logger.debug('厚度粘连 glare 兜底失败,沿用原结果: %s', e)
         return lines, confs
 
+    # 【2026-12-15】None 分支小数点丢失兜底(事件 5614 露华里):
+    # 无红章/无表格线的深色标签,厚度「0.8」被读成「80」(小数点吞掉)。
+    # 灰度通道(R/G/B 加权)能压掉深色底的通道污染、还原小数点,实测单图
+    # `路华里|80` → `路华里|0.8黑色`。但 None 是默认路径(全量样本),不能
+    # 无差别加 pass(批量 36 张 R 通道 0 修好/1 退化;灰度 0 修好/0 退化)。
+    # 窄触发:仅当原输出【无任何 数字.数字】且存在【疑似被吞小数点的 2 位整数
+    # token(如 80/12/14)】时,补跑一遍灰度;灰度读到合法厚度才替换。
+    _DECIMAL_LOSS_INT_RE = None  # 惰性编译缓存
+
+    @classmethod
+    def _has_suspected_decimal_loss(cls, lines):
+        """lines 无 数字.数字 厚度、但有 2 位整数 token(疑似吞小数点)。"""
+        import re as _re_dl
+        if cls._DECIMAL_LOSS_INT_RE is None:
+            cls._DECIMAL_LOSS_INT_RE = _re_dl.compile(
+                r'(?<![\d.])(\d{2})(?![\d.])')
+        text = '\n'.join(_l or '' for _l in (lines or []))
+        if _re_dl.search(r'\d+\.\d+', text):
+            return False
+        return any(cls._DECIMAL_LOSS_INT_RE.search(_l or '') for _l in (lines or []))
+
+    def _none_decimal_loss_fallback(self, lines, confs, img_np, ocr):
+        """None 分支小数点丢失 → 补跑灰度取优(2026-12-15,事件 5614)。
+
+        仅 None 分支调用,窄触发(见上),正常样本零额外开销。异常沿用原结果。
+        两出口 extract_text / extract_text_with_conf 必须同构调用。
+        """
+        if not self._has_suspected_decimal_loss(lines):
+            return lines, confs
+        try:
+            gray_lines, gray_confs = self._collect(
+                ocr.ocr(_to_grayscale(img_np), cls=True))
+            import re as _re_dl
+            has_dec = any(_re_dl.search(r'\d+\.\d+', _l or '') for _l in (gray_lines or []))
+            if has_dec:
+                return gray_lines, gray_confs
+        except Exception as e:
+            logger.debug('None 小数点丢失兜底失败,沿用原结果: %s', e)
+        return lines, confs
+
     def _eco_glare_dual_pass(self, img_np, ocr, product_name):
         """环保族反光「原图 + glare 两遍取优」（2026-12-15 B 方案）。
 
@@ -1197,8 +1238,13 @@ class PaddleOCREngine(BaseOCREngine):
                     # 通道污染,实测 order 1001 record 6029「0.舌」→ 「0.6」
                     # 直接修复。**不要用红章擦除版做灰度**(红章擦除把小数点
                     # 一起擦掉变成 06,见 record 5952 实测)。
+                    # 【2026-12-15】升级为纯 R 通道 pass(替换灰度,净开销≈0):
+                    # 灰度三通道加权(R 仅 0.299)红章仍留灰影;纯 R 通道让红章
+                    # 淡出、保住章下黑字。实测 59 张零退化 + 多修 4 张,
+                    # golden set 5491/5714/5614 三条 pending 全救回。
+                    # R 通道单遍 1.72s < 灰度 1.75s < 原图 2.37s,不增加耗时。
                     gray_lines, gray_confs = self._collect(
-                        ocr.ocr(_to_grayscale(img_np), cls=True))
+                        ocr.ocr(_r_channel_for_redstamp(img_np), cls=True))
                     lines, confs = self._pick_best_of_n([
                         (orig_lines, orig_confs),
                         (pre_lines, pre_confs),
@@ -1243,6 +1289,10 @@ class PaddleOCREngine(BaseOCREngine):
             else:
                 ocr = self._ocr
                 lines, _confs = self._collect(ocr.ocr(resized, cls=True))
+                # 【2026-12-15】None 分支小数点丢失兜底(与 conf 出口同构)
+                if isinstance(resized, np.ndarray):
+                    lines, _confs = self._none_decimal_loss_fallback(
+                        lines, _confs, resized, ocr)
             if not lines:
                 return ''
             text = '\n'.join(lines)
@@ -1335,8 +1385,13 @@ class PaddleOCREngine(BaseOCREngine):
                     # 通道污染,实测 order 1001 record 6029「0.舌」→ 「0.6」
                     # 直接修复。**不要用红章擦除版做灰度**(红章擦除把小数点
                     # 一起擦掉变成 06,见 record 5952 实测)。
+                    # 【2026-12-15】升级为纯 R 通道 pass(替换灰度,净开销≈0):
+                    # 灰度三通道加权(R 仅 0.299)红章仍留灰影;纯 R 通道让红章
+                    # 淡出、保住章下黑字。实测 59 张零退化 + 多修 4 张,
+                    # golden set 5491/5714/5614 三条 pending 全救回。
+                    # R 通道单遍 1.72s < 灰度 1.75s < 原图 2.37s,不增加耗时。
                     gray_lines, gray_confs = self._collect(
-                        ocr.ocr(_to_grayscale(img_np), cls=True))
+                        ocr.ocr(_r_channel_for_redstamp(img_np), cls=True))
                     lines, confs = self._pick_best_of_n([
                         (orig_lines, orig_confs),
                         (pre_lines, pre_confs),
@@ -1387,6 +1442,10 @@ class PaddleOCREngine(BaseOCREngine):
             else:
                 ocr = self._ocr
                 lines, confs = self._collect(ocr.ocr(resized, cls=True))
+                # 【2026-12-15】None 分支小数点丢失兜底(与 extract_text 同构)
+                if isinstance(resized, np.ndarray):
+                    lines, confs = self._none_decimal_loss_fallback(
+                        lines, confs, resized, ocr)
             text = '\n'.join(lines)
             # 2026-08-09 修复:小字「厚度：1.0mm」常被识别成「度：1.0mm」(缺"厚"),
             # 这里补回"厚"字,与 extract_text 行为保持一致。
