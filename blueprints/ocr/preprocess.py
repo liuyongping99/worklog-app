@@ -605,6 +605,36 @@ def _preprocess_for_kind(img_np: np.ndarray, kind: Optional[str]) -> np.ndarray:
         return _facade._suppress_red_stamp(img_np)
     return img_np
 
+def _upscale_for_form_ocr(rgb: np.ndarray, scale: int = 2) -> np.ndarray:
+    """文字区裁剪 + 放大 + 锐化:救回小字厚度小数点点错位(2026-12-15)。
+
+    背景:普通黑/白磅布三文治(无表格线表单)走 form_nolines 分行 OCR。黑底标签
+    在 `_text_roi` 的固定阈值(<80)下暗像素铺满整图 → 触发「ROI>95% 返回全图」
+    保护 → 实际吃整图。PaddleOCR 内部 resize 到检测尺寸后,小字「0.8」被压成
+    「.08」(小数点错位),正则不匹配被丢行(实测事件 4768)。
+
+    做法:先按 `_text_roi` 裁文字区,再 bicubic 放大 scale 倍,最后叠加一层
+    轻量锐化。**三段缺一不可**——实测(4768 真图)单独放大 `度.08mm` 仍错、
+    单独锐化仍错、放大后再放大也错,只有「放大→锐化」组合读出 `厚度：0.8mm`
+    (放大改变 PaddleOCR resize 后相对尺度,锐化补回小数点边缘)。scale=2:
+    scale=3 反而失效(尺度敏感,故固定 2)。
+
+    仅用于 form_nolines 厚度行修补链的第一段,异常返回原图(设计硬约束)。
+    """
+    try:
+        import cv2
+        gray = (0.299 * rgb[..., 0] + 0.587 * rgb[..., 1]
+                + 0.114 * rgb[..., 2]).astype(np.uint8)
+        y0, y1, x0, x1 = _text_roi(gray, margin=10)
+        cropped = rgb[y0:y1, x0:x1]
+        up = cv2.resize(cropped, None, fx=scale, fy=scale,
+                        interpolation=cv2.INTER_CUBIC)
+        return _sharpen_for_ocr(up)
+    except Exception as e:
+        logger.warning('文字区放大锐化失败,用原图: %s', e)
+        return rgb
+
+
 def _sharpen_for_ocr(rgb: np.ndarray) -> np.ndarray:
     """轻量锐化预处理:为手写体数字增强对比度(2026-09-02)。
 

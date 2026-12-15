@@ -64,7 +64,7 @@ from blueprints.ocr.preprocess import (  # noqa: E402
     _GLARE_VARIANTS, _REDSTAMP_VARIANTS, _FORM_NOLINES_EXCLUDES,
     _WRINKLE_CATEGORY_CODES, _text_roi, _form_row_bands, _gaussian_blur,
     _suppress_glare, _suppress_red_stamp, _preprocess_for_kind,
-    _sharpen_for_ocr, _sharpen_strong_for_ocr, _to_grayscale,
+    _sharpen_for_ocr, _sharpen_strong_for_ocr, _to_grayscale, _upscale_for_form_ocr,
     detect_red_stamp_ratio, RED_STAMP_MIN_RATIO,
     PANGU_FAMILY_ECO, PANGU_FAMILY_PLAIN, pangbu_family,
     SKEW_MIN_ANGLE, SKEW_MAX_ANGLE, estimate_skew_angle, deskew_image,
@@ -455,39 +455,48 @@ class PaddleOCREngine(BaseOCREngine):
             return lines, confs
         if any(self._THICK_ROW_RE.search(_l or '') for _l in lines):
             return lines, confs
-        try:
-            if image_np is None or getattr(image_np, 'ndim', 0) != 3:
-                return lines, confs
-            sharp = _sharpen_for_ocr(image_np)
-            s_lines, s_confs = self._extract_form_lines_raw(
-                sharp, ocr, bg_color=bg_color)
-        except Exception as e:
-            logger.debug('厚度行修补:锐化 pass 失败,沿用原结果: %s', e)
+        if image_np is None or getattr(image_np, 'ndim', 0) != 3:
             return lines, confs
-        picked = next(((i, _l) for i, _l in enumerate(s_lines or [])
-                       if self._THICK_ROW_RE.search(_l or '')), None)
-        if not picked:
-            return lines, confs
-        s_idx, s_line = picked
-        s_conf = s_confs[s_idx] if s_idx < len(s_confs) else 0.0
-        # 回填位置优先级:①已有「厚度/度」行(含截断成整数的)→ ②空行占位
-        # ③都没有才插入第 2 行。先替换空行是为了不留空占位(否则两者并存成 5 行)。
-        target = next((i for i, _l in enumerate(lines)
-                       if (_l or '').startswith('厚度') or (_l or '').startswith('度')),
-                      None)
-        if target is None:
-            target = next((i for i, _l in enumerate(lines) if not (_l or '').strip()),
+
+        # 【2026-12-15】两段修补:放大2x(前) → 锐化(后)。
+        # 放大2x 针对小字小数点错位(度.08mm→0.8mm,事件4768),实测对缺厚度样本
+        # 命中率高于锐化(锐化是为褶皱截断「厚度：1」设计的,救不回小数点错位);
+        # 故前置,命中即停,锐化保留作第二兜底(褶皱图仍靠它)。40张样本零退化。
+        for pass_name, prepare in (
+                ('放大2x', _upscale_for_form_ocr),
+                ('锐化', _sharpen_for_ocr)):
+            try:
+                alt = prepare(image_np)
+                a_lines, a_confs = self._extract_form_lines_raw(
+                    alt, ocr, bg_color=bg_color)
+            except Exception as e:
+                logger.debug('厚度行修补:%s pass 失败,继续下一段: %s', pass_name, e)
+                continue
+            picked = next(((i, _l) for i, _l in enumerate(a_lines or [])
+                           if self._THICK_ROW_RE.search(_l or '')), None)
+            if not picked:
+                continue
+            a_idx, a_line = picked
+            a_conf = a_confs[a_idx] if a_idx < len(a_confs) else 0.0
+            # 回填位置优先级:①已有「厚度/度」行(含截断成整数的)→ ②空行占位
+            # ③都没有才插入第 2 行。先替换空行是为了不留空占位(否则两者并存成 5 行)。
+            target = next((i for i, _l in enumerate(lines)
+                           if (_l or '').startswith('厚度') or (_l or '').startswith('度')),
                           None)
-        if target is not None:
-            logger.info('厚度行修补: 第 %d 行 %r → %r(锐化 pass)',
-                        target + 1, lines[target], s_line)
-            lines[target] = s_line
-            confs[target] = s_conf
+            if target is None:
+                target = next((i for i, _l in enumerate(lines)
+                               if not (_l or '').strip()), None)
+            if target is not None:
+                logger.info('厚度行修补: 第 %d 行 %r → %r(%s pass)',
+                            target + 1, lines[target], a_line, pass_name)
+                lines[target] = a_line
+                confs[target] = a_conf
+                return lines, confs
+            pos = min(1, len(lines))
+            logger.info('厚度行修补: 原结果无厚度行,插入 %r(%s pass)', a_line, pass_name)
+            lines.insert(pos, a_line)
+            confs.insert(min(pos, len(confs)), a_conf)
             return lines, confs
-        pos = min(1, len(lines))
-        logger.info('厚度行修补: 原结果无厚度行,插入 %r(锐化 pass)', s_line)
-        lines.insert(pos, s_line)
-        confs.insert(min(pos, len(confs)), s_conf)
         return lines, confs
 
     def _extract_form_lines_raw(self, image_np: np.ndarray, ocr, bg_color=None):
