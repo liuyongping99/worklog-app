@@ -951,6 +951,49 @@ class PaddleOCREngine(BaseOCREngine):
             logger.debug('环保族反光兜底失败,沿用原结果: %s', e)
         return lines, confs
 
+    # 【2026-12-15】厚度吞色号粘连:横版表格标签「0.6-014#杏色」被红章擦除
+    # 吞掉连字符 → 「0.64014色」。宽松取优正则 \d+\.\d+ 把它当合法厚度,
+    # 但 golden set 严格边界 (?<![\d.])0\.6(?![\d.]) 判失败(事件 4810)。
+    # 检测「合法厚度域数字.数字 后紧跟 >=3 位数字(色号)」,命中则补跑一遍
+    # glare 取优——实测 glare 能读出正确的「0.6-014色」(连字符保留)。
+    # 边界:合法厚度后带连字符(0.6-014)、真实重量(10.6kg)、正常厚度(1.5mm)
+    # 一律不命中;只认厚度域 0.6/0.8/1.0/1.2/1.4/1.5 后直接粘 >=3 位数字。
+    _THICK_ADHESION_RE = None  # 惰性编译缓存
+
+    @classmethod
+    def _has_thickness_adhesion(cls, lines):
+        """lines 里是否存在「厚度吞色号粘连」(0.64014 / 0.8014 / 1.0014)。"""
+        if cls._THICK_ADHESION_RE is None:
+            import re as _re_adh
+            cls._THICK_ADHESION_RE = _re_adh.compile(
+                r'(?<![\d.])(?:0\.6|0\.8|1\.0|1\.2|1\.4|1\.5)\d{3,}(?![\d.])')
+        return any(cls._THICK_ADHESION_RE.search(_l or '') for _l in (lines or []))
+
+    def _thickness_adhesion_glare_fallback(self, lines, confs, img_np, ocr):
+        """厚度吞色号粘连 → 补跑 glare 取优(2026-12-15,事件 4810)。
+
+        与 `_eco_glare_fallback` 独立:那个按「环保族 + 缺厚度」触发,本方法按
+        「输出存在厚度粘连」触发、不限品名族——HA猪皮纹等非磅布族也会中招。
+        仅 redstamp 分支调用,正常样本(无粘连)零额外开销。异常沿用原结果。
+
+        返回 (lines, confs);不触发/失败时原样返回。
+        两出口 extract_text / extract_text_with_conf 必须同构调用。
+        """
+        if not self._has_thickness_adhesion(lines):
+            return lines, confs
+        try:
+            gl_lines, gl_confs = self._collect(
+                ocr.ocr(_preprocess_for_kind(img_np, KIND_GLARE), cls=True))
+            if gl_lines and not self._has_thickness_adhesion(gl_lines):
+                # glare 读出了非粘连形态(如 0.6-014色)直接采用——不能用
+                # _pick_best_of_n:它与粘连版打分相同(thickness/行数/字符数
+                # 都相等,如 0.64014色 vs 0.6-014色),同分原图会胜出(实测 4810)。
+                # glare 的单图可靠性已验证(重复5次一致 + 逐字核对印刷真值)。
+                return gl_lines, gl_confs
+        except Exception as e:
+            logger.debug('厚度粘连 glare 兜底失败,沿用原结果: %s', e)
+        return lines, confs
+
     def _eco_glare_dual_pass(self, img_np, ocr, product_name):
         """环保族反光「原图 + glare 两遍取优」（2026-12-15 B 方案）。
 
@@ -1165,6 +1208,10 @@ class PaddleOCREngine(BaseOCREngine):
                     # 【2026-12-15】环保族塑料膜反光兜底（缺厚度小数才补跑 glare）
                     lines, confs = self._eco_glare_fallback(
                         lines, confs, img_np, ocr, product_name)
+                    # 【2026-12-15】厚度吞色号粘连兜底（0.64014 → glare 补回 0.6-014）
+                    # 与 extract_text_with_conf 严格同构。
+                    lines, confs = self._thickness_adhesion_glare_fallback(
+                        lines, confs, img_np, ocr)
                     # 行级修补:winner 含厚度但首行短于 orig → 从 orig 借首行
                     # 必须与 extract_text_with_conf 的 KIND_REDSTAMP 分支严格同构。
                     # 判定:winner 首行不是 orig 首行的子串(说明品名前缀 LB 等被擦除)。
@@ -1299,6 +1346,9 @@ class PaddleOCREngine(BaseOCREngine):
                     # 【2026-12-15】环保族塑料膜反光兜底（与 extract_text 同构）
                     lines, confs = self._eco_glare_fallback(
                         lines, confs, img_np, ocr, product_name)
+                    # 【2026-12-15】厚度吞色号粘连兜底（与 extract_text 严格同构）
+                    lines, confs = self._thickness_adhesion_glare_fallback(
+                        lines, confs, img_np, ocr)
                     # 【2026-09-14】行级修补:擦除/锐化图常把品名前缀(LB 等)一并擦掉,
                     # 而原图保留了完整品名行;打分函数只择一 → winner 含厚度但缺品名。
                     # 修补规则:winner 含 数字.数字 厚度行 + 首行短于 orig 最长行 ≥3 字符

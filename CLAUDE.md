@@ -69,7 +69,7 @@
   - DeepSeek v4 Flash API — OCR 文字结构化 + 明细行标签比对
 - **OCR 架构**: ABC 基类 + 工厂模式（`blueprints/ocr_engine.py`），五引擎可切换
   - **2026-09-18 装车单 OCR 行合并修复**:装车单/出货单等紧凑表格(典型行距 8-12px),PaddleOCR 默认 clamp `[10,35]` 会把相邻 2 行合并为 1 行 → DeepSeek 串行错配。`_adaptive_y_threshold` clamp 已收紧到 **`[5, 20]`**(`blueprints/ocr_engine.py:1220` 起)。装车单等有表格线单据**不要**走 `KIND_FORM_NOLINES`(那是给无表格线磅布标签用的,固定 4 行,反而会把多行压成 4 段)。调试经验见 `~/.claude/projects/D--worklog-app/memory/ocr-threshold-tuning.md`。
-  - **OCR golden set 门禁（2026-12-15）**：`tests/test_ocr_golden_set.py` + 清单 `tests/ocr_golden_set.json` + 固件 `tests/fixtures/ocr_golden_set/`（19 张，来源 `/ocr-review` 人工结论的「识别错误-纳入」，业务放行永不进）。**只锁结果不锁路径**：断言只看 OCR 输出是否命中期望正则，不断言 kind；15 条 gate 必须全过、4 条 pending 用 `xfail(strict=True)`（修好会 XPASS 提醒升 gate）。改 OCR 路由/预处理后跑 `python -X utf8 scratchtools/_run_ocr_gate.py`（约 3 分钟）；审核新增样本用 `scratchtools/_sync_ocr_golden_set.py` 同步。
+  - **OCR golden set 门禁（2026-12-15）**：`tests/test_ocr_golden_set.py` + 清单 `tests/ocr_golden_set.json` + 固件 `tests/fixtures/ocr_golden_set/`（19 张，来源 `/ocr-review` 人工结论的「识别错误-纳入」，业务放行永不进）。**只锁结果不锁路径**：断言只看 OCR 输出是否命中期望正则，不断言 kind；16 条 gate 必须全过、3 条 pending 用 `xfail(strict=True)`（修好会 XPASS 提醒升 gate）。改 OCR 路由/预处理后跑 `python -X utf8 scratchtools/_run_ocr_gate.py`（约 3 分钟）；审核新增样本用 `scratchtools/_sync_ocr_golden_set.py` 同步。
 - **模糊匹配**: RapidFuzz（本地 FuzzyWuzzy 替代，用于标签行匹配）
 - **依赖**: 7 个硬依赖（Flask / openai / python-dotenv / rapidfuzz / Pillow / numpy / requests）+ 7 个功能开关级依赖（opencv-python / paddleocr / paddlepaddle / torch / httpx 等）；完整清单见 `requirements.txt`，测试依赖见 `requirements-dev.txt`
   - 硬依赖 = 应用代码**顶层 import**，缺了起不来服务；功能开关级 = **函数内懒加载**，缺了只有对应功能报错

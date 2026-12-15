@@ -3,8 +3,8 @@
     "name": "OCR golden set 门禁样本",
     "source": "scratchtools/ocr_review_decisions.json decision='识别错误-纳入'",
     "generated_at": "2026-12-15",
-    "gate_count": 15,
-    "pending_count": 4,
+    "gate_count": 16,
+    "pending_count": 3,
     "contract": "只锁结果：expect 里的正则必须出现在 OCR 输出；不锁路径：kind_at_capture 仅诊断，不作断言。换算法/加 pass/改路由均可，只要结果不退化。"
   },
   "cases": [
@@ -307,8 +307,8 @@
           "regex": "(?<![\\d.])0\\.6(?![\\d.])"
         }
       ],
-      "status": "pending",
-      "miss_note": "输出「0.64014色」，0.6 后粘连 014 色号",
+      "status": "gate",
+      "miss_note": "2026-12-15 修复：红章擦除吞连字符→「0.64014色」，加厚度吞色号粘连兜底补跑 glare，读出「0.6-014色」",
       "reviewer": "柳",
       "reviewed_at": "2026-12-14 17:06:11"
     },
