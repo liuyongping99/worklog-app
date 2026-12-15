@@ -16,27 +16,38 @@ class WrinkleLabelCategoryTests(unittest.TestCase):
     """类别门控函数 6 项覆盖。"""
 
     def test_true_for_known_variants(self):
-        """4 个 variant 品名都返回 True。
+        """无表格线变体品名都返回 True。
         「磅布三文治」不在白名单——它是其他变体的公共子串,
         命中会误中「环保磅布三文治」(见 test_false_for_huanbao_pangbu_sanwenzhi)。
+        7P环保磅布三文治 2026-12-14 移出:真实图实测是横版表格(见
+        test_eco_pangburger_redstamp_routing.py)。
         """
         variants = [
             '白磅布三文治',
             '黑磅布三文治',
             'B级 磅布三文治',
-            '7P环保磅布三文治',
         ]
         for name in variants:
             with self.subTest(product_name=name):
                 self.assertTrue(is_wrinkle_label_category(name),
                     f'期望 {name!r} 命中, 实际 False')
 
+    def test_7p_variant_is_not_wrinkle_category(self):
+        """7P环保磅布三文治 不再是 form_nolines 类别(2026-12-14)。
+
+        横版表格标签(有外框+横线+竖分隔线),分行 OCR 会丢厚度;
+        改走 redstamp 白名单(有章擦除/无章降级整图)。
+        """
+        for name in ('7P环保磅布三文治', '7P环保磅布三文治 1.5mm'):
+            with self.subTest(product_name=name):
+                self.assertFalse(is_wrinkle_label_category(name),
+                    f'{name!r} 是横版表格标签,不应命中 form_nolines')
+
     def test_true_for_variant_with_appended_spec(self):
         """「白磅布三文治 1.2硬性」「黑磅布三文治 2m」等带规格后缀的品名。"""
         names = [
             '白磅布三文治 1.2硬性',
             '黑磅布三文治 2m',
-            '7P环保磅布三文治 1.5mm',
         ]
         for name in names:
             with self.subTest(product_name=name):
@@ -52,8 +63,9 @@ class WrinkleLabelCategoryTests(unittest.TestCase):
         是公共子串,误中 '环保磅布三文治'」让本该走整图 OCR 的有表格线标签
         跑进了无表格线分支。
 
-        删 '磅布三文治' 白名单条目后:其它变体(白磅布三文治/黑磅布三文治/
-        B级 磅布三文治/7P环保磅布三文治)靠各自完整字符串命中不受影响。
+        删 '磅布三文治' 白名单条目后:其它无表格线变体(白磅布三文治/黑磅布
+        三文治/B级 磅布三文治)靠各自完整字符串命中不受影响。(7P 变体
+        2026-12-14 因真实图实测为横版表格已移出,走 redstamp。)
         """
         # 单独的「环保磅布三文治」+ 各种带规格后缀
         names = [
@@ -79,11 +91,12 @@ class WrinkleLabelCategoryTests(unittest.TestCase):
         self.assertNotIn('磅布三文治', _FORM_NOLINES_VARIANTS,
             '「磅布三文治」公共子串条目已删除 — '
             '它会误中「环保磅布三文治」(有表格线标签)')
-        # 7P环保磅布三文治/白磅布三文治/黑磅布三文治 等仍各自完整字符串命中
+        # 白磅布三文治/黑磅布三文治 等仍各自完整字符串命中
         self.assertIn('白磅布三文治', _FORM_NOLINES_VARIANTS)
         self.assertIn('黑磅布三文治', _FORM_NOLINES_VARIANTS)
-        self.assertIn('7P环保磅布三文治', _FORM_NOLINES_VARIANTS)
         self.assertIn('B级 磅布三文治', _FORM_NOLINES_VARIANTS)
+        # 7P 变体 2026-12-14 移出(真实图实测横版表格,走 redstamp)
+        self.assertNotIn('7P环保磅布三文治', _FORM_NOLINES_VARIANTS)
 
     def test_false_for_other_products(self):
         """无纺布 / PVC桌布 / 杂胶 / 纯胶 / LD特软三文治。"""

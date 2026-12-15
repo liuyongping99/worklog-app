@@ -1391,9 +1391,12 @@ def api_v1_inbound_orders_ai_judge_image(image_id):
         pass
     if not ocr_text.strip():
         try:
-            preprocess_kind = ocr_preprocess_kind(record.get('product_name', ''))
+            _pn = record.get('product_name', '')
+            preprocess_kind = ocr_preprocess_kind(_pn)
             with open(img['file_path'], 'rb') as _f:
-                ocr_text = get_ocr_engine('paddleocr').extract_text(_f.read(), preprocess_kind=preprocess_kind) or ''
+                ocr_text = get_ocr_engine('paddleocr').extract_text(
+                    _f.read(), preprocess_kind=preprocess_kind,
+                    product_name=_pn) or ''
         except Exception:
             current_app.logger.exception('重跑 PaddleOCR 失败(image_id=%s)', image_id)
     if ocr_text.strip():

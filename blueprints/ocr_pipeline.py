@@ -182,7 +182,8 @@ class RecordImageProcessor:
                 with open(filepath, 'rb') as _f:
                     _ocr_text, _conf = self._get_ocr_engine(
                         'paddleocr').extract_text_with_conf(
-                            _f.read(), preprocess_kind=preprocess_kind)
+                            _f.read(), preprocess_kind=preprocess_kind,
+                            product_name=product_name)
                     ocr_text = _ocr_text or ''
                     avg_conf = _conf
             except Exception:

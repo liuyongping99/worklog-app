@@ -1,0 +1,300 @@
+{% extends 'base.html' %}
+
+{% block content %}
+<style>
+  .rv-wrap { display:flex; flex-direction:column; gap:12px; padding:14px; height:calc(100vh - 120px); box-sizing:border-box; }
+  .rv-filter { background:#fff; border:1px solid #e5e7eb; border-radius:8px; padding:10px 12px; display:flex; flex-wrap:wrap; gap:10px; align-items:end; }
+  .rv-filter label { display:flex; flex-direction:column; font-size:12px; color:#4b5563; gap:3px; }
+  .rv-filter select,.rv-filter input { border:1px solid #d1d5db; border-radius:5px; padding:5px 8px; font-size:13px; min-width:120px; }
+  .rv-filter button { border:0; border-radius:5px; padding:6px 14px; font-size:13px; cursor:pointer; }
+  .rv-stat { font-size:13px; color:#6b7280; margin-left:auto; }
+  .rv-main { display:grid; grid-template-columns:320px 1fr; gap:12px; flex:1; min-height:0; }
+  .rv-list { background:#fff; border:1px solid #e5e7eb; border-radius:8px; overflow:auto; }
+  .rv-list-item { padding:8px 10px; border-bottom:1px solid #f0f0f0; cursor:pointer; font-size:12px; display:flex; flex-direction:column; gap:3px; }
+  .rv-list-item:hover { background:#f3f4f6; }
+  .rv-list-item.active { background:#e0f2fe; border-left:3px solid #0284c7; }
+  .rv-list-item .r1 { display:flex; gap:6px; align-items:center; }
+  .rv-badge { font-size:10px; padding:1px 5px; border-radius:10px; color:#fff; white-space:nowrap; }
+  .b-red{background:#dc2626} .b-yellow{background:#d97706} .b-green{background:#16a34a}
+  .b-dec-纳入{background:#16a34a} .b-dec-排除{background:#6b7280} .b-dec-存疑{background:#d97706}
+  .rv-kind { font-size:10px; padding:1px 5px; border-radius:10px; background:#ede9fe; color:#5b21b6; white-space:nowrap; }
+  .rv-detail { background:#fff; border:1px solid #e5e7eb; border-radius:8px; overflow:auto; padding:14px; }
+  .rv-detail-grid { display:grid; grid-template-columns:minmax(320px,1fr) minmax(300px,1fr); gap:16px; }
+  .rv-imgbox { border:1px dashed #cbd5e1; border-radius:8px; background:#f8fafc; min-height:360px; display:flex; align-items:center; justify-content:center; overflow:hidden; position:relative; }
+  .rv-imgbox img { max-width:100%; max-height:70vh; object-fit:contain; cursor:zoom-in; }
+  .rv-imgbox .rv-nopic { color:#94a3b8; font-size:13px; text-align:center; padding:20px; }
+  .rv-info h3 { margin:0 0 8px; font-size:17px; }
+  .rv-algo { border:1px solid #c4b5fd; border-left:4px solid #7c3aed; background:#f5f3ff; border-radius:6px; padding:9px 12px; margin-bottom:12px; }
+  .rv-algo .a-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .rv-algo .a-name { font-size:14px; font-weight:700; color:#5b21b6; }
+  .rv-algo .a-pass { font-size:11px; padding:1px 7px; border-radius:10px; background:#7c3aed; color:#fff; }
+  .rv-algo .a-meta { font-size:11px; color:#6d28d9; margin-top:5px; font-family:ui-monospace,monospace; }
+  .rv-algo .a-method { font-size:12px; color:#4c1d95; margin-top:5px; line-height:1.5; }
+  .rv-algo .a-applicable { font-size:11px; color:#6b7280; margin-top:5px; }
+  .rv-algo .a-warn { font-size:10px; color:#b45309; background:#fef3c7; border-radius:4px; padding:2px 6px; display:inline-block; margin-top:6px; }
+  .rv-kv { display:grid; grid-template-columns:88px 1fr; gap:5px 10px; font-size:13px; margin-bottom:12px; }
+  .rv-kv .k { color:#6b7280; }
+  .rv-kv .v { color:#111827; word-break:break-all; }
+  .rv-kv .v.mono { font-family:ui-monospace,monospace; font-size:12px; white-space:pre-wrap; background:#f8fafc; border-radius:4px; padding:4px 6px; }
+  .rv-actions { border-top:1px solid #e5e7eb; padding-top:12px; }
+  .rv-reviewer { display:flex; gap:8px; align-items:center; font-size:13px; margin-bottom:10px; }
+  .rv-reviewer input { border:1px solid #d1d5db; border-radius:5px; padding:5px 8px; font-size:13px; }
+  .rv-btns { display:flex; flex-wrap:wrap; gap:8px; }
+  .rv-btn { border:0; border-radius:6px; padding:9px 14px; font-size:13px; font-weight:600; cursor:pointer; color:#fff; }
+  .rv-btn.inc { background:#16a34a; } .rv-btn.inc:hover { background:#15803d; }
+  .rv-btn.exc { background:#4b5563; } .rv-btn.exc:hover { background:#374151; }
+  .rv-btn.doubt { background:#d97706; } .rv-btn.doubt:hover { background:#b45309; }
+  .rv-btn.sel { outline:3px solid #93c5fd; }
+  .rv-note { width:100%; border:1px solid #d1d5db; border-radius:5px; padding:6px 8px; font-size:12px; margin-top:10px; box-sizing:border-box; }
+  .rv-status { font-size:12px; margin-top:8px; padding:6px 9px; border-radius:5px; }
+  .rv-status.pending { color:#92400e; background:#fef3c7; }
+  .rv-status.done { color:#166534; background:#dcfce7; font-weight:600; }
+  .rv-toast { position:fixed; top:70px; right:24px; z-index:10000; background:#16a34a; color:#fff; padding:12px 20px; border-radius:8px; font-size:14px; font-weight:600; box-shadow:0 4px 16px rgba(0,0,0,.25); display:none; }
+  .rv-toast.err { background:#dc2626; }
+  .rv-empty { color:#9ca3af; text-align:center; padding:60px 20px; }
+  #rvLightbox { display:none; position:fixed; inset:0; background:rgba(0,0,0,.88); z-index:9999; align-items:center; justify-content:center; cursor:zoom-out; }
+  #rvLightbox img { max-width:94vw; max-height:94vh; object-fit:contain; }
+  @media(max-width:1100px){ .rv-detail-grid{grid-template-columns:1fr} .rv-main{grid-template-columns:260px 1fr} }
+</style>
+
+<div class="rv-wrap">
+  <div class="rv-filter">
+    <label>分类
+      <select id="f_category">
+        <option value="">全部</option>
+        <option value="AI不通过">AI不通过</option>
+        <option value="人工翻绿(理由未知)">人工翻绿(理由未知)</option>
+        <option value="AI绿但人工核查">AI绿但人工核查</option>
+      </select>
+    </label>
+    <label>退化类型
+      <select id="f_kind"><option value="">全部</option></select>
+    </label>
+    <label>页面
+      <select id="f_page"><option value="">全部</option></select>
+    </label>
+    <label>审核状态
+      <select id="f_review">
+        <option value="">全部</option>
+        <option value="unreviewed">未审核</option>
+        <option value="识别错误-纳入">已纳入</option>
+        <option value="业务放行-排除">已排除</option>
+        <option value="存疑">存疑</option>
+      </select>
+    </label>
+    <label>搜索品名/规格/OCR
+      <input type="text" id="f_q" placeholder="关键字">
+    </label>
+    <button id="btn_reload" style="background:#0284c7;color:#fff;">刷新</button>
+    <span class="rv-stat" id="rv_stat">加载中…</span>
+  </div>
+
+  <div class="rv-main">
+    <div class="rv-list" id="rv_list"></div>
+    <div class="rv-detail" id="rv_detail">
+      <div class="rv-empty">从左侧选一条样本，查看原图后做判断</div>
+    </div>
+  </div>
+</div>
+
+<div id="rvLightbox"><img id="rvLightboxImg" src="" alt="原图放大"></div>
+<div id="rvToast" class="rv-toast"></div>
+
+<script>
+(function(){
+  let samples = [];
+  let filtered = [];
+  let current = null;
+  const $ = id => document.getElementById(id);
+  const esc = s => String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+  function reviewer(){ return localStorage.getItem('ocr_reviewer') || ''; }
+  function setReviewer(v){ localStorage.setItem('ocr_reviewer', v); }
+  let toastTimer = null;
+  function showToast(msg, isErr){
+    const t = $('rvToast');
+    t.textContent = msg;
+    t.className = 'rv-toast' + (isErr ? ' err' : '');
+    t.style.display = 'block';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(()=>{ t.style.display='none'; }, 3500);
+  }
+
+  function load(){
+    $('rv_stat').textContent = '加载中…';
+    fetch('/api/v1/ocr-review/samples').then(r=>r.json()).then(d=>{
+      if(!d.success){ $('rv_stat').textContent = '加载失败'; return; }
+      samples = d.samples || [];
+      buildFilterOptions();
+      applyFilter();
+    }).catch(e=>{ $('rv_stat').textContent = '加载失败: '+e; });
+  }
+
+  // kind -> 中文短标签（与后端 OCR_ALGORITHMS 对应）
+  function kindLabel(s){
+    const k = (s.kind||'').toLowerCase();
+    if(k.indexOf('form_nolines')>=0) return '褶皱/无表格线';
+    if(k==='redstamp') return '红章';
+    if(k==='glare') return '反光';
+    if(k.indexOf('default')>=0) return '默认';
+    return s.kind ? '未知算法' : '品名缺失';
+  }
+  function buildFilterOptions(){
+    const kinds = [...new Set(samples.map(s=>s.kind).filter(Boolean))].sort();
+    const pages = [...new Set(samples.map(s=>s.page).filter(Boolean))].sort();
+    const fk = $('f_kind'), fp = $('f_page');
+    fk.innerHTML = '<option value="">全部</option>' + kinds.map(k=>{
+      const lab = kindLabel({kind:k});
+      return `<option value="${esc(k)}">${esc(lab)}${k!==lab?' ('+esc(k)+')':''}</option>`;
+    }).join('');
+    fp.innerHTML = '<option value="">全部</option>' + pages.map(p=>`<option value="${esc(p)}">${esc(p)}</option>`).join('');
+  }
+
+  function applyFilter(){
+    const cat = $('f_category').value, kind = $('f_kind').value, page = $('f_page').value;
+    const rev = $('f_review').value, q = $('f_q').value.trim().toLowerCase();
+    filtered = samples.filter(s=>{
+      if(cat && s.category!==cat) return false;
+      if(kind && s.kind!==kind) return false;
+      if(page && s.page!==page) return false;
+      if(rev==='unreviewed' && s.review && s.review.decision) return false;
+      if(rev && rev!=='unreviewed' && (!s.review || s.review.decision!==rev)) return false;
+      if(q){
+        const hay = (s.product_name+' '+s.specification+' '+s.ocr_text).toLowerCase();
+        if(hay.indexOf(q)<0) return false;
+      }
+      return true;
+    });
+    renderList();
+    const done = samples.filter(s=>s.review&&s.review.decision).length;
+    $('rv_stat').textContent = `共 ${samples.length} 条 / 筛出 ${filtered.length} 条 / 已审 ${done} 条`;
+  }
+
+  function renderList(){
+    const el = $('rv_list');
+    if(!filtered.length){ el.innerHTML='<div class="rv-empty">无匹配样本</div>'; return; }
+    el.innerHTML = filtered.map((s,i)=>{
+      const sb = s.ai_status==='red'?'b-red':s.ai_status==='yellow'?'b-yellow':'b-green';
+      const dec = s.review && s.review.decision;
+      const decBadge = dec ? `<span class="rv-badge b-dec-${esc(dec)}">${esc(dec)}</span>` : '';
+      return `<div class="rv-list-item ${current&&current.event_id===s.event_id?'active':''}" data-i="${i}">
+        <div class="r1">
+          <span class="rv-badge ${sb}">${esc(s.ai_status||'-')}</span>
+          <span class="rv-kind">${esc(kindLabel(s))}</span>
+          ${decBadge}
+        </div>
+        <div><b>${esc(s.product_name||'(无品名)')}</b> ${esc(s.specification||'')}</div>
+        <div style="color:#9ca3af">${esc(s.page||'?')} · ${esc(s.created_at||'')} · #${s.event_id}${s.image_exists?'':' · ⚠断链'}</div>
+      </div>`;
+    }).join('');
+    el.querySelectorAll('.rv-list-item').forEach(node=>{
+      node.onclick = ()=>select(parseInt(node.dataset.i,10));
+    });
+  }
+
+  function select(i){
+    current = filtered[i];
+    if(!current) return;
+    renderList();
+    renderDetail(current);
+  }
+
+  function renderDetail(s){
+    const dec = (s.review&&s.review.decision)||'';
+    let imgHtml = '';
+    if(s.image_exists && s.image_url){
+      imgHtml = `<img id="rvMainImg" src="${esc(s.image_url)}" alt="商品标签原图" title="点击放大">`;
+    } else {
+      imgHtml = `<div class="rv-nopic">⚠ 原图已断链或无法定位<br><span style="font-size:11px">${esc(s.file_path||'无路径')}</span><br>此类样本无法回放 OCR，仅供文字层审核</div>`;
+    }
+    const btnCls = { '识别错误-纳入':'inc', '业务放行-排除':'exc', '存疑':'doubt' };
+    $('rv_detail').innerHTML = `
+      <div class="rv-detail-grid">
+        <div>
+          <div class="rv-imgbox" id="rvImgBox">${imgHtml}</div>
+        </div>
+        <div class="rv-info">
+          <h3>${esc(s.product_name||'(无品名)')} <span style="font-size:13px;color:#6b7280;font-weight:400">${esc(s.specification||'')}</span></h3>
+          ${(() => { const a = s.algorithm || {}; return `
+          <div class="rv-algo" title="该样本应走的 OCR 预处理算法">
+            <div class="a-head">
+              <span class="a-name">🔬 ${esc(a.name||'未知')}</span>
+              <span class="a-pass">${esc(a.passes||'-')}</span>
+            </div>
+            <div class="a-meta">模型 ${esc(a.model||'-')}</div>
+            <div class="a-method">${esc(a.method||'')}</div>
+            <div class="a-applicable">适用：${esc(a.applicable||'-')}</div>
+            <div class="a-warn">⚠ 算法按品名反推（${esc(a.source||'-')}），非事件实录；当时实际是否走此算法需结合原图判断</div>
+          </div>`; })()}
+          <div class="rv-kv">
+            <div class="k">分类</div><div class="v">${esc(s.category)}</div>
+            <div class="k">退化类型</div><div class="v">${esc(s.kind||'(空)')} <span style="color:#9ca3af">[${esc(s.kind_source)}]</span></div>
+            <div class="k">页面/记录</div><div class="v">${esc(s.page)} · record=${esc(s.record_id)} · order=${esc(s.order_id)}</div>
+            <div class="k">图片关联</div><div class="v">${esc(s.match_way)} · ${s.image_exists?'图在':'⚠断链'}</div>
+            <div class="k">OCR引擎</div><div class="v">${esc(s.ocr_engine||'-')} <span style="color:#9ca3af">[${esc(s.ocr_source)}]</span></div>
+            <div class="k">AI引擎</div><div class="v">${esc(s.ai_engine||'-')}</div>
+            <div class="k">AI判定</div><div class="v"><span class="rv-badge ${s.ai_status==='red'?'b-red':s.ai_status==='yellow'?'b-yellow':'b-green'}">${esc(s.ai_status)}</span> 分数 ${esc(s.ai_score)}</div>
+            <div class="k">AI理由</div><div class="v">${esc(s.ai_reason||'-')}</div>
+            <div class="k">人工状态</div><div class="v">${esc(s.human_status||'-')}</div>
+            <div class="k">OCR原文</div><div class="v mono">${esc(s.ocr_text||'(无)')}</div>
+            <div class="k">时间</div><div class="v">${esc(s.created_at||'')}</div>
+          </div>
+          <div class="rv-actions">
+            <div class="rv-reviewer">审核人 <input type="text" id="rvReviewer" value="${esc(reviewer())}" placeholder="填名字" style="width:130px">
+              <span style="color:#9ca3af;font-size:11px">（记住，后续不用重复填）</span></div>
+            <div class="rv-btns">
+              <button class="rv-btn inc ${dec==='识别错误-纳入'?'sel':''}" data-dec="识别错误-纳入">✓ 识别错误-纳入</button>
+              <button class="rv-btn exc ${dec==='业务放行-排除'?'sel':''}" data-dec="业务放行-排除">✕ 业务放行-排除</button>
+              <button class="rv-btn doubt ${dec==='存疑'?'sel':''}" data-dec="存疑">? 存疑</button>
+            </div>
+            <input type="text" class="rv-note" id="rvNote" placeholder="备注（可选，如：红章盖住厚度 / 客户特批放行）" value="${esc(s.review&&s.review.note||'')}">
+            <div id="rvStatus" class="rv-status ${dec?'done':'pending'}">${dec
+              ? `✓ 已审：${esc(dec)} · ${esc(s.review.reviewer||'-')} · ${esc(s.review.reviewed_at||'')}`
+              : '○ 尚未审核 — 点上方按钮定性'}</div>
+          </div>
+        </div>
+      </div>`;
+
+    const img = $('rvMainImg');
+    if(img) img.onclick = ()=>{ $('rvLightboxImg').src = img.src; $('rvLightbox').style.display='flex'; };
+    $('rvReviewer').oninput = e => setReviewer(e.target.value);
+    $('rv_detail').querySelectorAll('.rv-btn').forEach(b=>{
+      b.onclick = ()=>submitDecision(s, b.dataset.dec);
+    });
+  }
+
+  function submitDecision(s, decision){
+    const rv = $('rvReviewer').value.trim();
+    const note = $('rvNote').value.trim();
+    if(rv) setReviewer(rv);
+    const btn = $('rv_detail').querySelector(`.rv-btn[data-dec="${decision}"]`);
+    if(btn) btn.disabled = true;
+    fetch('/api/v1/ocr-review/decision',{
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({event_id:s.event_id, decision, reviewer:rv, note})
+    }).then(r=>r.json()).then(d=>{
+      if(!d.success) throw new Error(d.error||'保存失败');
+      s.review = d.decision;
+      renderList();
+      // 局部更新按钮高亮，不重绘整块（保留图片滚动位置）
+      $('rv_detail').querySelectorAll('.rv-btn').forEach(b=>{
+        b.classList.toggle('sel', b.dataset.dec===decision);
+      });
+      // 状态行：首次审核也必定存在，不再依赖 div:last-child 选择器
+      const st = $('rvStatus');
+      if(st){ st.className = 'rv-status done';
+        st.textContent = `✓ 已审：${decision} · ${rv||'-'} · ${d.decision.reviewed_at}`; }
+      showToast('✓ 已保存：' + decision + '（' + (rv||'未署名') + '）', false);
+    }).catch(e=>{ showToast('✗ 保存失败: '+e.message, true); }).finally(()=>{ if(btn) btn.disabled=false; });
+  }
+
+  $('btn_reload').onclick = load;
+  ['f_category','f_kind','f_page','f_review'].forEach(id=>$(id).onchange=applyFilter);
+  $('f_q').oninput = applyFilter;
+  $('rvLightbox').onclick = ()=>{ $('rvLightbox').style.display='none'; };
+  document.addEventListener('keydown', e=>{ if(e.key==='Escape') $('rvLightbox').style.display='none'; });
+
+  load();
+})();
+</script>
+{% endblock %}

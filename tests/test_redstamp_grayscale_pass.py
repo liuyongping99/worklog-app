@@ -106,7 +106,12 @@ class RedstampGrayscalePassTests(unittest.TestCase):
         np_orig = np.zeros((40, 30, 3), dtype=np.uint8)
         np_pre = np.ones((40, 30, 3), dtype=np.uint8) * 100
         np_pre_gray = np.full((40, 30, 3), 50, dtype=np.uint8)
+        # 本测试专注 redstamp 分支内部灰度 pass,不走 2026-12-14 新增的
+        # 「图像红章确认」前置(假图无红章会被降级,绕过待测分支)。
+        # 红章确认逻辑由 tests/test_redstamp_image_confirm.py 单独覆盖。
         with patch.object(engine, '_ensure_model'), \
+             patch.object(engine, '_confirm_redstamp_kind',
+                          side_effect=lambda k, r, p: k), \
              patch.object(engine, '_resize_if_needed', return_value=b'data'), \
              patch('blueprints.ocr_engine.Image.open'), \
              patch('blueprints.ocr_engine.np.array',

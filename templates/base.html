@@ -264,6 +264,7 @@
                     <a href="/workflow" class="{% if request.endpoint == 'workflow' %}active{% endif %}">🔀 业务流程</a>
                     <a href="/help" class="{% if request.endpoint == 'help_page' %}active{% endif %}">📘 使用手册</a>
                     <a href="{{ url_for('audit.audit_ocr_events') }}" class="{% if request.endpoint == 'audit.audit_ocr_events' %}active{% endif %}">📊 OCR 事件审计</a>
+                    <a href="{{ url_for('ocr_review.review_page') }}" class="{% if request.endpoint == 'ocr_review.review_page' %}active{% endif %}">🔍 OCR 样本审核</a>
                 </div>
             </li>
             <li><a href="/stockout" class="{% if request.endpoint == 'stockout' %}active{% endif %}">🚫 当前缺货</a></li>

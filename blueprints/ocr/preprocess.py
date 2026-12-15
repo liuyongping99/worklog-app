@@ -7,6 +7,7 @@ blueprints/ocr_engine.py 保留为兼容门面并 re-export 本模块的全部�
 契约测试 tests/test_ocr_engine_facade_contract.py 锁住这一行为。
 """
 import logging
+import re
 from typing import Optional
 
 import numpy as np
@@ -77,10 +78,17 @@ KIND_GLARE = 'glare'                 # 无纺布:透明膜反光 → 反光抑�
 KIND_REDSTAMP = 'redstamp'           # 杂胶/纯胶:红章污染 → 红章掩膜+擦除
 
 _FORM_NOLINES_VARIANTS = frozenset({
-    '白磅布三文治', '黑磅布三文治', 'B级 磅布三文治',
-    '7P环保磅布三文治',
+    '白磅布三文治', '黑磅布三文治', 'B级磅布三文治', 'B级 磅布三文治',
+    # 【2026-12-14】磅布三文治两族已由 pangbu_family() 先行分流(见下方常量区),
+    # 本集合对这三个名字已是冗余保险(保留以防 family 判定被绕过)。原 'B级 磅布三文治'
+    # 带空格写法与真实品名 'B级磅布三文治' 不匹配,只能靠品类码兜底 —— 两种写法都留。
     # '磅布三文治' 已移除:它是其他变体的公共子串,
     # 会误中「环保磅布三文治」(有表格线标签,不走 form_nolines 分行 OCR)
+    # 【2026-12-14】'7P环保磅布三文治' 已移除,改走 redstamp(整图)。
+    # 原假设「7P 是无表格线标签」与实测不符:3 张真实图(img 2198/2203/2337)
+    # 全是带外框+横线+竖分隔线的横版表格。分行 OCR 实测 0/3 读不出厚度
+    # (「厚度：1」截断),整图 3/3 正确。移出后经「环保磅布三文治」子串
+    # 命中 _REDSTAMP_VARIANTS → 图像红章确认(有章擦除/无章降级整图)。
 })
 
 _GLARE_VARIANTS = frozenset({'无纺布'})
@@ -118,8 +126,163 @@ _FORM_NOLINES_EXCLUDES = frozenset({
 })
 
 _WRINKLE_CATEGORY_CODES = frozenset({
-    '0212', '021003', '021201', '021202', '021203',
+    '0212', '021201', '021202', '021203',
+    # 【2026-12-14】'021003' 已移除:它只服务「7P环保磅布三文治」(product 表 0 品名,
+    # 仅历史事件出现),而该变体是横版表格标签,轨 2 会把从白名单移出的 7P 又拉回
+    # 分行 OCR(实测 0/3 读不出厚度)。0212=黑/白/B级磅布三文治(无表格线,保留)。
 })
+
+# ══════════════════════════════════════════════════════════════════════
+# 磅布三文治两族分离（2026-12-14，用户口径）
+# ══════════════════════════════════════════════════════════════════════
+# 用户原话：「区分好环保磅布三文治和普通的黑磅布三文治，白磅布三文治。
+#           普通的，不带环保字样，7P,15P,18P,21P 字样」
+#
+# 两族是两种物理标签，不只是两个品名，退化路径必须分开：
+#   eco  环保族：2×2 横版表格（品名/规格），标签印「环保」+ 7P/15P/18P/21P 前缀。
+#        **厚度不是独立字段**，藏在「规格」值里（如「规格：1.0黑色中硬」）。
+#        带外框 + 横线 + 竖分隔线 → 必须整图 OCR；分行会按 4 带切碎 2 行表格，
+#        实测 0/3 读不出厚度（img 2198/2203/2337）。
+#   plain 普通族（黑/白/B级）：4 行无表格线表单（品名/厚度/手感/底布），
+#        厚度是独立行「厚度：1.0mm」→ 分行 OCR 行召回更高。
+#
+# 原先靠三个变体集合的子串命中表达，无法覆盖「15P/18P/21P 同属环保族」
+# （这些前缀只印在标签上，不进商品档案），且 'B级 磅布三文治' 带空格写法
+# 与真实品名 'B级磅布三文治' 不匹配，只能由品类码兜底。
+PANGU_FAMILY_ECO = 'eco'
+PANGU_FAMILY_PLAIN = 'plain'
+
+_PANGU_NAME_CORE = '磅布三文治'
+# 环保族前缀：只认整词（7P/15P/18P/21P），数字紧邻时不命中，避免误伤 117P 之类
+_PANGU_ECO_PREFIX_RE = re.compile(r'(?<!\d)(?:7P|15P|18P|21P)(?!\d)',
+                                  re.IGNORECASE)
+_PANGU_PLAIN_MARKERS = ('黑磅布三文治', '白磅布三文治', 'B级磅布三文治')
+
+
+def pangbu_family(product_name: Optional[str]) -> Optional[str]:
+    """磅布三文治族判定：'eco' / 'plain' / None（非本品类，不猜）。
+
+    判定顺序（先环保后普通）：品名含「环保」或 7P/15P/18P/21P 前缀 → eco；
+    含 黑/白/B级 磅布三文治 → plain。泛称「磅布三文治」无法判定族别，
+    返回 None（不套任何预处理，保持默认整图路径），避免猜错方向。
+
+    防御：非字符串/None/不含「磅布三文治」→ None，不抛。
+    """
+    try:
+        if not product_name or not isinstance(product_name, str):
+            return None
+        name = product_name.replace(' ', '').replace('\u3000', '')
+        if _PANGU_NAME_CORE not in name:
+            return None
+        if '环保' in name or _PANGU_ECO_PREFIX_RE.search(name):
+            return PANGU_FAMILY_ECO
+        if any(marker in name for marker in _PANGU_PLAIN_MARKERS):
+            return PANGU_FAMILY_PLAIN
+        return None
+    except Exception:
+        return None
+
+
+# ── 自动回正（2026-12-15）：倾斜拍摄的标签在进入分行/整图 OCR 前先回正 ──
+# 背景：_form_row_bands / _cluster_items_to_rows 假设文字行水平，倾斜时垂直
+# 投影互相重叠，4 带切行会漏行/漂移（实测 5° 时「手感」行丢失）；而 _text_roi
+# 本身按外接矩形裁剪，倾斜只会把 ROI 撑大、裁掉至多 ~0.1% 边缘像素，不是主因。
+# 方案：水平投影集中度（暗像素按 y 投影的平方和）在文字行水平时最大，逐角度
+# 旋转掩膜取峰值 → 回正角；仅在 |倾角| >= SKEW_MIN_ANGLE 时旋转，扩画布并
+# 用边缘中位色填充，避免黑角污染 ROI/背景色检测。实测 38 张真实样本中 37 张
+# 判为 ±1°（不动），1 张真实倾斜 -5° 回正后残余 0°。
+SKEW_MIN_ANGLE = 1.5
+SKEW_MAX_ANGLE = 15.0
+_SKEW_MAX_W = 420
+
+
+def estimate_skew_angle(gray_np, max_angle: float = SKEW_MAX_ANGLE,
+                        step: float = 1.0, max_w: int = _SKEW_MAX_W) -> float:
+    """估计文字行倾斜角，返回**回正所需**的旋转角（cv2 约定，逆时针为正）。
+
+    在缩到长边 <= max_w 的灰度图上，取暗像素掩膜（灰度<80；深底浅字反转），
+    逐角度旋转掩膜并算水平投影平方和，先 1° 粗扫再 ±0.75° 内 0.25° 精扫。
+    无文字 / 尺寸过小 / 失败返回 0.0（调用方视为不回正）。
+    """
+    try:
+        import cv2
+        g = np.asarray(gray_np)
+        if g is None:
+            return 0.0
+        if g.ndim == 3:
+            g = cv2.cvtColor(g, cv2.COLOR_RGB2GRAY)
+        h, w = g.shape[:2]
+        if h < 16 or w < 16:
+            return 0.0
+        if w > max_w:
+            ratio = max_w / float(w)
+            g = cv2.resize(g, (max_w, max(1, int(round(h * ratio)))),
+                           interpolation=cv2.INTER_AREA)
+        mask = g < 80
+        if float(mask.mean()) > 0.5:   # 深色底浅色字 → 反转
+            mask = ~mask
+        mask = mask.astype(np.float32)
+        if float(mask.sum()) < 50:
+            return 0.0
+        mh, mw = mask.shape
+        center = (mw / 2.0, mh / 2.0)
+
+        def _score(angle: float) -> float:
+            M = cv2.getRotationMatrix2D(center, angle, 1.0)
+            rot = cv2.warpAffine(mask, M, (mw, mh),
+                                 flags=cv2.INTER_LINEAR, borderValue=0)
+            proj = rot.sum(axis=1).astype(np.float64)
+            return float((proj * proj).sum())
+
+        best_score, best_angle = -1.0, 0.0
+        for a in np.arange(-max_angle, max_angle + 1e-9, step):
+            sc = _score(float(a))
+            if sc > best_score:
+                best_score, best_angle = sc, float(a)
+        for a in np.arange(best_angle - 0.75, best_angle + 0.75 + 1e-9, 0.25):
+            if abs(a) > max_angle:
+                continue
+            sc = _score(float(a))
+            if sc > best_score:
+                best_score, best_angle = sc, float(a)
+        return float(best_angle)
+    except Exception as e:
+        logger.debug('倾斜角估计失败: %s', e)
+        return 0.0
+
+
+def deskew_image(image_rgb, min_angle: float = SKEW_MIN_ANGLE,
+                 max_angle: float = SKEW_MAX_ANGLE):
+    """自动回正：|倾角| >= min_angle 时旋转（扩画布 + 边缘中位色填充）。
+
+    返回 (image, applied_angle)。未达阈值 / 非 3 通道 / 失败：原样返回输入与 0.0。
+    """
+    try:
+        import cv2
+        arr = np.asarray(image_rgb)
+        if arr is None or arr.ndim != 3 or arr.shape[2] < 3:
+            return image_rgb, 0.0
+        gray = cv2.cvtColor(arr, cv2.COLOR_RGB2GRAY)
+        angle = estimate_skew_angle(gray, max_angle=max_angle)
+        if abs(angle) < min_angle:
+            return image_rgb, 0.0
+        h, w = arr.shape[:2]
+        border = np.concatenate([arr[0], arr[-1], arr[:, 0], arr[:, -1]],
+                                axis=0)
+        fill = tuple(int(x) for x in np.median(border, axis=0))
+        M = cv2.getRotationMatrix2D((w / 2.0, h / 2.0), angle, 1.0)
+        cos, sin = abs(M[0, 0]), abs(M[0, 1])
+        nw = max(1, int(round(w * cos + h * sin)))
+        nh = max(1, int(round(w * sin + h * cos)))
+        M[0, 2] += nw / 2.0 - w / 2.0
+        M[1, 2] += nh / 2.0 - h / 2.0
+        out = cv2.warpAffine(arr, M, (nw, nh), flags=cv2.INTER_CUBIC,
+                             borderMode=cv2.BORDER_CONSTANT, borderValue=fill)
+        return out, float(angle)
+    except Exception as e:
+        logger.debug('自动回正失败,沿用原图: %s', e)
+        return image_rgb, 0.0
+
 
 def _text_roi(gray: np.ndarray, margin: int = 10) -> tuple:
     """据文字暗像素投影估计标签文字区域,返回 (y0, y1, x0, x1)。
@@ -353,6 +516,54 @@ def _suppress_red_stamp(rgb: np.ndarray) -> np.ndarray:
     except Exception as e:
         logger.warning('去红处理失败中回原图: %s', e)
         return rgb
+
+# ═══════════════════════════════════════════════════════════════════
+# 红章确认(2026-12-14):红章白名单不再「必走红章」,改用图像确认
+# ═══════════════════════════════════════════════════════════════════
+# 品名白名单(_REDSTAMP_VARIANTS)是多年实测沉淀,但「品名命中 ≠ 图上一定有红章」。
+# 无红章的图走 redstamp 三遍取优时原图通常胜出 → 结果与 default 等价,却白付 2 遍
+# OCR;更关键的是品名路由无法区分「同名标签有章/无章」。
+# 新规则:白名单命中后先做图像确认 —— 有红章 → redstamp;无红章 → 降级走
+# form_nolines / glare / default(按品名排除 redstamp 轨重算)。
+#
+# 阈值从严(0.3%):实测真红章 img3804 占比 0.0083、img8647 0.0433;假红(打光偏色/
+# 棕色卷材/胶带反光)可达 0.13~0.35,与真红章在总占比上重叠 → 不能用高阈值
+# (会漏降真红章)。只要保证真红章不被误降级即可,因为无红章时降级结果与原路径
+# 等价(原图胜出),故「宁多走红章、不可误降真红章」是安全侧。
+RED_STAMP_MIN_RATIO = 0.003
+RED_STAMP_CHECK_MAX_SIDE = 640
+
+
+def detect_red_stamp_ratio(rgb: np.ndarray,
+                           max_side: int = RED_STAMP_CHECK_MAX_SIDE) -> tuple:
+    """红章确认:缩略后按 _suppress_red_stamp 同掩膜算红色像素占比。
+
+    返回 (ratio, has_stamp),has_stamp = ratio >= RED_STAMP_MIN_RATIO。
+    缩略图 640 长边约 6ms(全图 ~50ms),与全图占比相关系数 1.0000(实测标定)。
+    异常时返回 (1.0, True):保守走原 redstamp 路径,绝不改变既有行为。
+    """
+    try:
+        import cv2
+        img = rgb
+        h, w = img.shape[:2]
+        if max(h, w) > max_side:
+            s = max_side / float(max(h, w))
+            img = cv2.resize(img, (int(w * s), int(h * s)),
+                             interpolation=cv2.INTER_AREA)
+        hsv = cv2.cvtColor(img, cv2.COLOR_RGB2HSV)
+        H, S, V = hsv[..., 0], hsv[..., 1], hsv[..., 2]
+        arr = img.astype(np.int16)
+        r, g = arr[..., 0], arr[..., 1]
+        strong = (((H <= 15) | (H >= 165)) & (S > 50)
+                  & (V > 100) & ((r - g) > 15))
+        faded = (((H <= 15) | (H >= 165)) & ((r - g) > 12)
+                 & (r > g + 8) & (V > 100))
+        ratio = float((strong | faded).mean())
+        return ratio, ratio >= RED_STAMP_MIN_RATIO
+    except Exception as e:
+        logger.warning('红章检测失败,按有红章处理: %s', e)
+        return 1.0, True
+
 
 def _preprocess_for_kind(img_np: np.ndarray, kind: Optional[str]) -> np.ndarray:
     """按退化类型返回预处理后的 RGB 图。form_nolines 不在图级预处理(走分行 OCR)。

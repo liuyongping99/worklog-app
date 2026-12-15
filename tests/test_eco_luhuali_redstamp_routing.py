@@ -61,8 +61,13 @@ class EcoLuhualiRedstampRoutingTests(unittest.TestCase):
             ocr_preprocess_kind('无纺布A白'), KIND_GLARE)
 
     def test_form_nolines_categories_unchanged(self):
-        """黑磅布三文治 / 白磅布三文治 / 7P环保磅布三文治 仍走 KIND_FORM_NOLINES,不变。"""
-        for name in ('黑磅布三文治', '白磅布三文治', '7P环保磅布三文治'):
+        """黑磅布三文治 / 白磅布三文治 仍走 KIND_FORM_NOLINES,不变。
+
+        7P环保磅布三文治 于 2026-12-14 移出(真实图实测为横版表格,
+        分行 OCR 0/3 读不出厚度),改走 redstamp,见
+        test_eco_pangburger_redstamp_routing.py。
+        """
+        for name in ('黑磅布三文治', '白磅布三文治'):
             with self.subTest(name=name):
                 self.assertEqual(
                     ocr_preprocess_kind(name), KIND_FORM_NOLINES)

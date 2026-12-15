@@ -1,0 +1,373 @@
+{
+  "meta": {
+    "name": "OCR golden set 门禁样本",
+    "source": "scratchtools/ocr_review_decisions.json decision='识别错误-纳入'",
+    "generated_at": "2026-12-15",
+    "gate_count": 13,
+    "pending_count": 6,
+    "contract": "只锁结果：expect 里的正则必须出现在 OCR 输出；不锁路径：kind_at_capture 仅诊断，不作断言。换算法/加 pass/改路由均可，只要结果不退化。"
+  },
+  "cases": [
+    {
+      "event_id": 998,
+      "image_id": 3218,
+      "fixture": "tests/fixtures/ocr_golden_set/998_3218.jpg",
+      "source_image": "upload/2026-08/b55d5fbae9b24e1b8a8796f6e961c960.jpg",
+      "product_name": "环保磅布三文治",
+      "specification": "1.2黑双中性",
+      "kind_at_capture": "redstamp",
+      "expect": [
+        {
+          "label": "厚度 1.2",
+          "regex": "(?<![\\d.])1\\.2(?![\\d.])"
+        }
+      ],
+      "status": "gate",
+      "miss_note": "",
+      "reviewer": "柳",
+      "reviewed_at": "2026-12-14 17:13:18"
+    },
+    {
+      "event_id": 999,
+      "image_id": 3217,
+      "fixture": "tests/fixtures/ocr_golden_set/999_3217.jpg",
+      "source_image": "upload/2026-08/44760952a4df4e76a36f96454c45d60f.jpg",
+      "product_name": "环保磅布三文治",
+      "specification": "1.0黑双中性",
+      "kind_at_capture": "redstamp",
+      "expect": [
+        {
+          "label": "厚度 1.0",
+          "regex": "(?<![\\d.])1\\.0(?![\\d.])"
+        }
+      ],
+      "status": "gate",
+      "miss_note": "",
+      "reviewer": "柳",
+      "reviewed_at": "2026-12-14 17:13:24"
+    },
+    {
+      "event_id": 1000,
+      "image_id": 3216,
+      "fixture": "tests/fixtures/ocr_golden_set/1000_3216.jpg",
+      "source_image": "upload/2026-08/dcdab74de8c4410eb5a1d62b6d8366af.jpg",
+      "product_name": "环保磅布三文治",
+      "specification": "1.2黑双中性",
+      "kind_at_capture": "redstamp",
+      "expect": [
+        {
+          "label": "厚度 1.2",
+          "regex": "(?<![\\d.])1\\.2(?![\\d.])"
+        }
+      ],
+      "status": "gate",
+      "miss_note": "",
+      "reviewer": "柳",
+      "reviewed_at": "2026-12-14 17:13:03"
+    },
+    {
+      "event_id": 1271,
+      "image_id": 3545,
+      "fixture": "tests/fixtures/ocr_golden_set/1271_3545.png",
+      "source_image": "upload/2026-08/de9978dcc92244a58173b340c3c26e3b.png",
+      "product_name": "环保杂胶",
+      "specification": "0.8黑中",
+      "kind_at_capture": "redstamp",
+      "expect": [
+        {
+          "label": "厚度 0.8",
+          "regex": "(?<![\\d.])0\\.8(?![\\d.])"
+        }
+      ],
+      "status": "gate",
+      "miss_note": "",
+      "reviewer": "柳",
+      "reviewed_at": "2026-12-14 17:12:55"
+    },
+    {
+      "event_id": 1284,
+      "image_id": 3554,
+      "fixture": "tests/fixtures/ocr_golden_set/1284_3554.jpg",
+      "source_image": "upload/2026-08/2c524061d7334e218729344b01122389.jpg",
+      "product_name": "环保三文治",
+      "specification": "0.8黑双",
+      "kind_at_capture": "",
+      "expect": [
+        {
+          "label": "厚度 0.8",
+          "regex": "(?<![\\d.])0\\.8(?![\\d.])"
+        }
+      ],
+      "status": "gate",
+      "miss_note": "",
+      "reviewer": "柳",
+      "reviewed_at": "2026-12-14 17:12:46"
+    },
+    {
+      "event_id": 1317,
+      "image_id": 3570,
+      "fixture": "tests/fixtures/ocr_golden_set/1317_3570.jpg",
+      "source_image": "upload/2026-08/b6319c96ceaf4db2b67fa273ca068387.jpg",
+      "product_name": "环保磅布三文治",
+      "specification": "1.0白双中性",
+      "kind_at_capture": "redstamp",
+      "expect": [
+        {
+          "label": "厚度 1.0",
+          "regex": "(?<![\\d.])1\\.0(?![\\d.])"
+        }
+      ],
+      "status": "gate",
+      "miss_note": "",
+      "reviewer": "柳",
+      "reviewed_at": "2026-12-14 17:12:21"
+    },
+    {
+      "event_id": 4110,
+      "image_id": 7969,
+      "fixture": "tests/fixtures/ocr_golden_set/4110_7969.jpg",
+      "source_image": "upload/2026-11/78e6c814c14e45468ee23e94324c314e.jpg",
+      "product_name": "无纺布-9G白",
+      "specification": "850码*1.5米",
+      "kind_at_capture": "glare",
+      "expect": [
+        {
+          "label": "克重 9g",
+          "regex": "(?<![\\d.])9\\s*g"
+        }
+      ],
+      "status": "gate",
+      "miss_note": "",
+      "reviewer": "柳",
+      "reviewed_at": "2026-12-14 17:07:16"
+    },
+    {
+      "event_id": 5132,
+      "image_id": 9820,
+      "fixture": "tests/fixtures/ocr_golden_set/5132_9820.jpg",
+      "source_image": "upload/2026-11/140a07c309034ed0bde578b3f8527ff8.jpg",
+      "product_name": "无纺布200G白",
+      "specification": "白色1.5M*88Y",
+      "kind_at_capture": "glare",
+      "expect": [
+        {
+          "label": "克重 200g",
+          "regex": "(?<![\\d.])200\\s*g"
+        }
+      ],
+      "status": "gate",
+      "miss_note": "",
+      "reviewer": "柳",
+      "reviewed_at": "2026-12-14 17:05:24"
+    },
+    {
+      "event_id": 5578,
+      "image_id": 10524,
+      "fixture": "tests/fixtures/ocr_golden_set/5578_10524.jpg",
+      "source_image": "upload/2026-12/a4a48f5f61dd4f2c8d3321e7d271c7df.jpg",
+      "product_name": "无纺布A白",
+      "specification": "A16 100g",
+      "kind_at_capture": "glare",
+      "expect": [
+        {
+          "label": "克重 100g",
+          "regex": "(?<![\\d.])100\\s*g"
+        }
+      ],
+      "status": "gate",
+      "miss_note": "",
+      "reviewer": "柳",
+      "reviewed_at": "2026-12-14 17:04:16"
+    },
+    {
+      "event_id": 5600,
+      "image_id": 10569,
+      "fixture": "tests/fixtures/ocr_golden_set/5600_10569.jpg",
+      "source_image": "upload/2026-12/4e7a4baf2d934a9486ce7f559233db7f.jpg",
+      "product_name": "环保杂胶",
+      "specification": "0.8白软加面",
+      "kind_at_capture": "redstamp",
+      "expect": [
+        {
+          "label": "厚度 0.8",
+          "regex": "(?<![\\d.])0\\.8(?![\\d.])"
+        }
+      ],
+      "status": "gate",
+      "miss_note": "",
+      "reviewer": "柳",
+      "reviewed_at": "2026-12-14 17:03:53"
+    },
+    {
+      "event_id": 5678,
+      "image_id": 10724,
+      "fixture": "tests/fixtures/ocr_golden_set/5678_10724.jpg",
+      "source_image": "upload/2026-12/789ec517d02e409290ff8a730d622567.jpg",
+      "product_name": "无纺布50G黑",
+      "specification": "黑色1.5M*310Y",
+      "kind_at_capture": "glare",
+      "expect": [
+        {
+          "label": "克重 50g",
+          "regex": "(?<![\\d.])50\\s*g"
+        }
+      ],
+      "status": "gate",
+      "miss_note": "",
+      "reviewer": "柳",
+      "reviewed_at": "2026-12-14 17:02:32"
+    },
+    {
+      "event_id": 5681,
+      "image_id": 10706,
+      "fixture": "tests/fixtures/ocr_golden_set/5681_10706.jpg",
+      "source_image": "upload/2026-12/ee869207e4844da8883baa1b54c3a025.jpg",
+      "product_name": "无纺布A白",
+      "specification": "A16 50g",
+      "kind_at_capture": "glare",
+      "expect": [
+        {
+          "label": "克重 50g",
+          "regex": "(?<![\\d.])50\\s*g"
+        }
+      ],
+      "status": "gate",
+      "miss_note": "",
+      "reviewer": "柳",
+      "reviewed_at": "2026-12-14 17:02:07"
+    },
+    {
+      "event_id": 5738,
+      "image_id": 10820,
+      "fixture": "tests/fixtures/ocr_golden_set/5738_10820.jpg",
+      "source_image": "upload/2026-12/386e86c36ff24210bbfb8979029bff95.jpg",
+      "product_name": "纯胶",
+      "specification": "0.8白软纯胶",
+      "kind_at_capture": "redstamp",
+      "expect": [
+        {
+          "label": "厚度 0.8",
+          "regex": "(?<![\\d.])0\\.8(?![\\d.])"
+        }
+      ],
+      "status": "gate",
+      "miss_note": "",
+      "reviewer": "柳",
+      "reviewed_at": "2026-12-14 17:01:15"
+    },
+    {
+      "event_id": 3350,
+      "image_id": 6552,
+      "fixture": "tests/fixtures/ocr_golden_set/3350_6552.jpg",
+      "source_image": "upload/2026-10/2d2f1ca1edc141d3a7a8df95eb5289ac.jpg",
+      "product_name": "环保三文治",
+      "specification": "1.4黑双",
+      "kind_at_capture": "",
+      "expect": [
+        {
+          "label": "厚度 1.4",
+          "regex": "(?<![\\d.])1\\.4(?![\\d.])"
+        }
+      ],
+      "status": "pending",
+      "miss_note": "品名「环保三文治」无匹配 kind(None)，输出「规格：4黑色」，1.4 被手写黑笔干扰",
+      "reviewer": "柳",
+      "reviewed_at": "2026-12-14 17:09:27"
+    },
+    {
+      "event_id": 4768,
+      "image_id": 9131,
+      "fixture": "tests/fixtures/ocr_golden_set/4768_9131.jpg",
+      "source_image": "upload/2026-11/eb0d4bed97c448419cdf0b907213fb5d.jpg",
+      "product_name": "白磅布三文治",
+      "specification": "0.8软性",
+      "kind_at_capture": "form_nolines",
+      "expect": [
+        {
+          "label": "厚度 0.8",
+          "regex": "(?<![\\d.])0\\.8(?![\\d.])"
+        }
+      ],
+      "status": "pending",
+      "miss_note": "白磅布三文治(褶皱)：厚度行整行丢失，输出只有品名/手感/底布；原图印着 0.8mm",
+      "reviewer": "柳",
+      "reviewed_at": "2026-12-14 17:06:18"
+    },
+    {
+      "event_id": 4810,
+      "image_id": 9238,
+      "fixture": "tests/fixtures/ocr_golden_set/4810_9238.jpg",
+      "source_image": "upload/2026-11/8a1fe9b79b1043bc9de49320389c3380.jpg",
+      "product_name": "环保HA猪皮纹",
+      "specification": "0.6-014#杏色",
+      "kind_at_capture": "redstamp",
+      "expect": [
+        {
+          "label": "厚度 0.6",
+          "regex": "(?<![\\d.])0\\.6(?![\\d.])"
+        }
+      ],
+      "status": "pending",
+      "miss_note": "输出「0.64014色」，0.6 后粘连 014 色号",
+      "reviewer": "柳",
+      "reviewed_at": "2026-12-14 17:06:11"
+    },
+    {
+      "event_id": 5491,
+      "image_id": 10383,
+      "fixture": "tests/fixtures/ocr_golden_set/5491_10383.jpg",
+      "source_image": "upload/2026-12/5ce2f83861914151ab4e5170e6bccf0f.jpg",
+      "product_name": "HA猪皮纹特软",
+      "specification": "黑色-0.8",
+      "kind_at_capture": "redstamp",
+      "expect": [
+        {
+          "label": "厚度 0.8",
+          "regex": "(?<![\\d.])0\\.8(?![\\d.])"
+        }
+      ],
+      "status": "pending",
+      "miss_note": "红章/手写混排，输出 40.8-黑色（小数前被加 4）",
+      "reviewer": "柳",
+      "reviewed_at": "2026-12-14 17:04:24"
+    },
+    {
+      "event_id": 5614,
+      "image_id": 10602,
+      "fixture": "tests/fixtures/ocr_golden_set/5614_10602.jpg",
+      "source_image": "upload/2026-12/07cef1095e7d40bd9fea020cadd109fd.jpg",
+      "product_name": "露华里",
+      "specification": "足0.8面料黑",
+      "kind_at_capture": "",
+      "expect": [
+        {
+          "label": "厚度 0.8",
+          "regex": "(?<![\\d.])0\\.8(?![\\d.])"
+        }
+      ],
+      "status": "pending",
+      "miss_note": "品名键「露华里」不在任何退化白名单(kind=None)，输出「路华里|80」，0.8 读丢小数点",
+      "reviewer": "柳",
+      "reviewed_at": "2026-12-14 17:03:42"
+    },
+    {
+      "event_id": 5714,
+      "image_id": 10785,
+      "fixture": "tests/fixtures/ocr_golden_set/5714_10785.jpg",
+      "source_image": "upload/2026-12/d913c9dd466d4e99a51fe28e03c99859.jpg",
+      "product_name": "HA猪皮纹特软",
+      "specification": "黑色-1.2",
+      "kind_at_capture": "redstamp",
+      "expect": [
+        {
+          "label": "厚度 1.2",
+          "regex": "(?<![\\d.])1\\.2(?![\\d.])"
+        }
+      ],
+      "status": "pending",
+      "miss_note": "redstamp 只读出「OHA鱼鳞布特软/2026-05/合/黑色」，厚度 1.2 未识别",
+      "reviewer": "柳",
+      "reviewed_at": "2026-12-14 17:01:47"
+    }
+  ]
+}

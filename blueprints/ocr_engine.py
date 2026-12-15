@@ -65,6 +65,9 @@ from blueprints.ocr.preprocess import (  # noqa: E402
     _WRINKLE_CATEGORY_CODES, _text_roi, _form_row_bands, _gaussian_blur,
     _suppress_glare, _suppress_red_stamp, _preprocess_for_kind,
     _sharpen_for_ocr, _sharpen_strong_for_ocr, _to_grayscale,
+    detect_red_stamp_ratio, RED_STAMP_MIN_RATIO,
+    PANGU_FAMILY_ECO, PANGU_FAMILY_PLAIN, pangbu_family,
+    SKEW_MIN_ANGLE, SKEW_MAX_ANGLE, estimate_skew_angle, deskew_image,
 )
 
 # ── 产品知识层已迁至 blueprints/ocr/product_knowledge.py（2026-12-10 拆分第 4 步）──
@@ -160,10 +163,13 @@ OCR_MATCH_PROMPT_VERSION = 'compare_rows_v3'
 # 因红章干扰 OCR 严重漏字。
 # 修复:加到 _REDSTAMP_VARIANTS,走 commit 8412d03 已建的红章擦除 + 双 pass 取优。
 # 表格线 + 默认 _ocr 整图路径不冲突(redstamp 走整图,不分行)。
-# 注意:7P环保磅布三文治仍在 _FORM_NOLINES_VARIANTS,因轨 1 按声明顺序先匹配
-# _FORM_NOLINES(_FORM_NOLINES_EXCLUDES 已不再包含 环保磅布三文治),子串「环保磅布
-# 三文治」也能命中 form_nolines,但 7P 前缀会优先命中 _FORM_NOLINES_VARIANTS 第一项。
+# 【2026-12-14 更正】7P环保磅布三文治 已从 _FORM_NOLINES_VARIANTS 移除。
+# 原注释假设「7P 是无表格线标签, 7P 前缀会优先命中 form_nolines」与实测不符:
+# 3 张真实图(img 2198/2203/2337)全是带外框+横线+竖分隔线的横版表格, 分行 OCR
+# 实测 0/3 读不出厚度(输出「厚度：1」截断), 整图 3/3 正确。现经子串「环保磅布
+# 三文治」命中 _REDSTAMP_VARIANTS → 图像红章确认(有章擦除/无章降级整图)。
 # 详见 memory: ocr-eco-pangburger-redstamp-routing-2026-09-02
+# 详见 memory: .workbuddy/memory/2026-12-14.md（7P 版式实测）
 
 # 【2026-08-27 修复】已知有表格线标签, 显式排除 — 不会被任何轨命中 form_nolines。
 # 背景:订单 TD-2026-08-27-006(879/阿桂)三条「环保磅布三文治」OCR 不全。
@@ -177,13 +183,18 @@ OCR_MATCH_PROMPT_VERSION = 'compare_rows_v3'
 # 轨 2:品类 code 白名单(DeepSeekEngine._classify_product 返回值命中即算)
 # 目前仅 form_nolines 有稳定 code;glare/redstamp 以子串轨覆盖。
 
-def ocr_preprocess_kind(product_name: Optional[str]) -> Optional[str]:
+def ocr_preprocess_kind(product_name: Optional[str],
+                        exclude_kinds: Optional[tuple] = None) -> Optional[str]:
     """双轨判定:品名属于哪类退化标签,返回对应预处理 kind。
 
     返回 'form_nolines' / 'glare' / 'redstamp' / None。
 
     轨 1:子串匹配(覆盖当前数据)——任一变体子串命中即返回其 kind。
     轨 2:品类 code(覆盖未来未知变体)——仅映射 form_nolines。
+
+    exclude_kinds: 降级用(2026-12-14)。白名单命中 redstamp 但图像确认无红章时,
+    调用方传 ('redstamp',) 重算 → 得到 form_nolines / glare / None,即「无红章
+    走其他路径」。默认 None 保持原行为,老调用方零感知。
 
     防御:
       - product_name 空/None → None(不抛)
@@ -193,9 +204,25 @@ def ocr_preprocess_kind(product_name: Optional[str]) -> Optional[str]:
     if not product_name:
         return None
 
+    # 【2026-12-14】磅布三文治两族显式分流(用户口径)——先于下面的变体子串匹配。
+    # 环保族 = 2×2 横版表格(品名/规格,厚度藏在规格值里) → 整图 + 红章处理;
+    # 普通族(黑/白/B级) = 4 行无表格线表单(厚度独立行) → 分行 OCR。
+    # 这两句让「15P/18P/21P」前缀写法也能归到环保族(原先只有子串「环保」能命中)。
+    family = pangbu_family(product_name)
+    if family == PANGU_FAMILY_ECO:
+        if exclude_kinds and KIND_REDSTAMP in exclude_kinds:
+            # 图像确认无红章 → 走整图(返回 None 即默认 _ocr 路径)。
+            # 不能落回 form_nolines:2 行表格被 4 带切碎,规格行(含厚度)必丢。
+            return None
+        return KIND_REDSTAMP
+    if family == PANGU_FAMILY_PLAIN:
+        return KIND_FORM_NOLINES
+
     # 已知有表格线标签 — 显式排除所有 kind(2026-08-27)。
-    # 用 startswith 精确匹配: 避免「环保磅布三文治」误中「7P环保磅布三文治」
-    # (后者是真正无表格线标签, 应继续命中 form_nolines)。
+    # 用 startswith 精确匹配, 避免公共子串互相误中。
+    # 【2026-12-14】集合当前为空:环保磅布三文治 2026-09-02 改走 redstamp,
+    # 7P 变体同日按真实图实测移出 form_nolines(它是横版表格, 非无表格线)。
+    # 机制保留, 将来发现新的「有表格线却命中白名单」标签可直接加进来。
     for excl in _FORM_NOLINES_EXCLUDES:
         if product_name.startswith(excl):
             return None
@@ -204,6 +231,8 @@ def ocr_preprocess_kind(product_name: Optional[str]) -> Optional[str]:
     for kind, variants in ((KIND_FORM_NOLINES, _FORM_NOLINES_VARIANTS),
                            (KIND_GLARE, _GLARE_VARIANTS),
                            (KIND_REDSTAMP, _REDSTAMP_VARIANTS)):
+        if exclude_kinds and kind in exclude_kinds:
+            continue
         try:
             for v in variants:
                 if v in product_name:
@@ -401,7 +430,64 @@ class PaddleOCREngine(BaseOCREngine):
             # 解码失败就退回原始 bytes,PaddleOCR 自行解码(至多损失小字召回)
             return image_bytes
 
-    def _extract_form_lines(self, image_np: np.ndarray, ocr, bg_color=None):
+    # 厚度行形态:必须带小数(磅布三文治厚度全为 0.x/1.x),用于判断是否残缺
+    _THICK_ROW_RE = re.compile(r'厚度\s*[:：]?\s*(\d+\.\d+)')
+
+    def _extract_form_lines(self, image_np: np.ndarray, ocr, bg_color=None,
+                            repair: bool = True):
+        """分行 OCR 门面:先走原实现,再按需修补「厚度行残缺」。
+
+        2026-12-14(褶皱/涂抹标签):普通黑/白磅布三文治的「厚度：1.0mm」常被
+        读成「厚度：1」甚至整行丢失(实测 img 2499 原图 4 行里厚度行空,而
+        `_sharpen_for_ocr` pass 能稳定读出「1.0mm」)。故**仅当**结果里没有任何
+        「厚度 + 小数」形态时,追加一次锐化 pass,并且**只回填厚度那一行**——
+        其余行保留原结果,避免锐化把「品名：磅布三文治」读成「品名：品磅布三文治」
+        污染品名(实测该 pass 会多出一个「品」)。
+
+        repair=False 供「反光兜底 pass」使用,避免递归叠加第二遍锐化。
+        """
+        lines, confs = self._extract_form_lines_raw(
+            image_np, ocr, bg_color=bg_color)
+        if not repair or not lines:
+            return lines, confs
+        if any(self._THICK_ROW_RE.search(_l or '') for _l in lines):
+            return lines, confs
+        try:
+            if image_np is None or getattr(image_np, 'ndim', 0) != 3:
+                return lines, confs
+            sharp = _sharpen_for_ocr(image_np)
+            s_lines, s_confs = self._extract_form_lines_raw(
+                sharp, ocr, bg_color=bg_color)
+        except Exception as e:
+            logger.debug('厚度行修补:锐化 pass 失败,沿用原结果: %s', e)
+            return lines, confs
+        picked = next(((i, _l) for i, _l in enumerate(s_lines or [])
+                       if self._THICK_ROW_RE.search(_l or '')), None)
+        if not picked:
+            return lines, confs
+        s_idx, s_line = picked
+        s_conf = s_confs[s_idx] if s_idx < len(s_confs) else 0.0
+        # 回填位置优先级:①已有「厚度/度」行(含截断成整数的)→ ②空行占位
+        # ③都没有才插入第 2 行。先替换空行是为了不留空占位(否则两者并存成 5 行)。
+        target = next((i for i, _l in enumerate(lines)
+                       if (_l or '').startswith('厚度') or (_l or '').startswith('度')),
+                      None)
+        if target is None:
+            target = next((i for i, _l in enumerate(lines) if not (_l or '').strip()),
+                          None)
+        if target is not None:
+            logger.info('厚度行修补: 第 %d 行 %r → %r(锐化 pass)',
+                        target + 1, lines[target], s_line)
+            lines[target] = s_line
+            confs[target] = s_conf
+            return lines, confs
+        pos = min(1, len(lines))
+        logger.info('厚度行修补: 原结果无厚度行,插入 %r(锐化 pass)', s_line)
+        lines.insert(pos, s_line)
+        confs.insert(min(pos, len(confs)), s_conf)
+        return lines, confs
+
+    def _extract_form_lines_raw(self, image_np: np.ndarray, ocr, bg_color=None):
         """无表格线表单分行 OCR:逐带识别,再按几何坐标把同一行的左列单字
         与右列字段拼回成完整字段行。
 
@@ -799,6 +885,35 @@ class PaddleOCREngine(BaseOCREngine):
             return [], []
         return list(passes[best_idx][0]), list(passes[best_idx][1])
 
+    # 【2026-12-14】横版表格标签:表格竖线紧贴厚度数字左侧,被 OCR 读成「1」前缀
+    # (0.6→10.6 / 0.8→10.8 / 1.0→11.0)。全样本 61 条异常前缀中磅布三文治仅 10 条,
+    # 纯胶/环保杂胶/环保三文治等横版表格品类同样中招(51 条)——同一根因,不按品名分流。
+    # 现有 _pick_best_of_n 厚度首键用 \d+\.\d+,「10.6」照样命中且字符更多,反而胜过
+    # 正确的「0.6」pass → 必须在文本出口纠正,而不是改打分(改打分会破坏 0.8 vs 928
+    # 的既有择优)。
+    # 防误伤:无纺布标签有真实「10.6 kg」(重量)、「10.6/m」(克重),故不用品类白名单,
+    # 改用「剥后紧跟中文(颜色/手感)或 mm」强上下文约束——真实重量后接 kg/换行,不匹配。
+    # 合法厚度域 0.6/0.8/1.0/1.2/1.4/1.5 之外的 1X.Y 一律不动。
+    _TABLE_LINE_THICKNESS = ('0.6', '0.8', '1.0', '1.2', '1.4', '1.5')
+    _TABLE_LINE_LEADING_ONE_RE = None  # 惰性编译缓存
+
+    @classmethod
+    def _normalize_table_line_thickness(cls, text):
+        """剥离横版表格标签厚度数字前被误读成「1」的表格竖线前缀。
+
+        例:'规格：\\n10.6白色' → '规格：\\n0.6白色'。只在 1X.Y 的 X.Y 属于
+        合法厚度域、且后面紧跟中文(颜色/手感)或 mm 时剥离;真实重量「10.6 kg」
+        因后接 kg/换行不命中,不受影响。
+        """
+        if not text:
+            return text
+        if cls._TABLE_LINE_LEADING_ONE_RE is None:
+            import re as _re_pb
+            alt = '|'.join(_re_pb.escape(v) for v in cls._TABLE_LINE_THICKNESS)
+            cls._TABLE_LINE_LEADING_ONE_RE = _re_pb.compile(
+                r'(?<![\d.])1(' + alt + r')(?=[\u4e00-\u9fff]|mm)')
+        return cls._TABLE_LINE_LEADING_ONE_RE.sub(r'\1', text)
+
     def _resolve_kind(self, preprocess_kind, apply_wrinkle_enhance):
         """统一 kind 入参:优先 preprocess_kind;旧参数 apply_wrinkle_enhance=True
         等价于 'form_nolines'(向后兼容别名)。"""
@@ -808,11 +923,68 @@ class PaddleOCREngine(BaseOCREngine):
             return KIND_FORM_NOLINES
         return None
 
+    def _deskew_resized(self, resized, kind=None):
+        """自动回正（2026-12-15）：仅无表格线表单(form_nolines)倾斜 ≥ SKEW_MIN_ANGLE 时旋转回正。
+
+        resized: _resize_if_needed 的返回值（np RGB 数组，解码失败时为 bytes）。
+        kind: 预处理分支;仅 KIND_FORM_NOLINES 执行回正,其他分支(glare/redstamp/
+        None)直接原样返回 —— 实测基准中红章/反光/普通走整图 OCR 本身耐受倾斜,
+        回正对它们无收益反而二次插值引入过转(反光 -8° 退化 1 例)。
+        返回 (图像, 应用角度)；未达阈值 / 失败时原样返回输入（bytes 分支不变）。
+        必须与 extract_text / extract_text_with_conf 同构调用。
+        """
+        try:
+            if kind != KIND_FORM_NOLINES:
+                return resized, 0.0
+            # 解码失败才会是 bytes（_resize_if_needed 异常分支）；此时不额外
+            # 解码，原样返回，保持既有 bytes 兜底路径与测试 mock 不变。
+            if isinstance(resized, (bytes, bytearray)):
+                return resized, 0.0
+            fixed, angle = deskew_image(resized)
+            if angle:
+                logger.info('自动回正: 旋转 %.1f°（倾斜拍摄回正）', angle)
+                return fixed, angle
+        except Exception as e:
+            logger.debug('自动回正失败,沿用原图: %s', e)
+        return resized, 0.0
+
+    def _confirm_redstamp_kind(self, kind, resized, product_name):
+        """红章白名单命中后的图像确认(2026-12-14)。
+
+        kind == 'redstamp'(品名白名单命中)时:
+          - 图像检测到红章 → 保持 redstamp;
+          - 图像无红章      → 按品名「排除 redstamp 轨」重算,得到
+                            form_nolines / glare / None(无红章走其他路径)。
+        非 redstamp 的 kind 原样返回(不检测,零额外开销)。
+
+        resized: _resize_if_needed 的返回值(np RGB 数组,失败时为 bytes)。
+        检测异常/解码失败 → 保持 redstamp(保守,不改变既有行为)。
+        """
+        if kind != KIND_REDSTAMP:
+            return kind
+        try:
+            if isinstance(resized, (bytes, bytearray)):
+                img_np = np.array(Image.open(io.BytesIO(resized)).convert('RGB'))
+            else:
+                img_np = resized
+            _ratio, has_stamp = detect_red_stamp_ratio(img_np)
+        except Exception:
+            return kind            # 检测/解码异常 → 沿用 redstamp
+        if has_stamp:
+            return kind
+        fallback = (ocr_preprocess_kind(product_name,
+                                        exclude_kinds=(KIND_REDSTAMP,))
+                    if product_name else None)
+        logger.info('红章白名单品名 %r 图像未见红章(占比阈值 %.3f),降级 kind=%r',
+                    product_name, RED_STAMP_MIN_RATIO, fallback)
+        return fallback
+
     @log_ocr_call('ocr.paddle', evt='extract_text',
                   failed_if=lambda r: not r,          # 失败时吞异常返回空串
                   payload=image_payload, outcome=text_outcome)
     def extract_text(self, image_bytes, preprocess_kind=None,
-                     apply_wrinkle_enhance: bool = False):
+                     apply_wrinkle_enhance: bool = False,
+                     product_name=None):
         """只做 OCR 提取纯文本(换行拼接),供行级/整单匹配复用。
 
         Args:
@@ -824,6 +996,9 @@ class PaddleOCREngine(BaseOCREngine):
               None/其它      → 默认 _ocr(老路径,完全向后兼容)
             apply_wrinkle_enhance: [已废弃] 兼容别名,True 等价于
               preprocess_kind='form_nolines'。
+            product_name: 品名(可选,2026-12-14)。仅当 preprocess_kind=='redstamp'
+              时用于「图像确认无红章 → 按品名降级」;不传则白名单命中后图片无红章
+              降级为 default。非 redstamp 路径忽略此参数。
 
         行为契约:
           - 默认 None,老调用方零感知。
@@ -835,6 +1010,10 @@ class PaddleOCREngine(BaseOCREngine):
         try:
             self._ensure_model()
             resized = self._resize_if_needed(image_bytes)
+            # 【2026-12-15】倾斜拍摄自动回正（两出口同构；未达阈值原样返回）
+            resized, _skew = self._deskew_resized(resized, kind)
+            # 【2026-12-14】红章白名单命中 → 图像确认,无红章降级走其他路径
+            kind = self._confirm_redstamp_kind(kind, resized, product_name)
             if kind == KIND_FORM_NOLINES:
                 # 无表格线表单:分行 OCR(逐行识别,避免行合并/漏行),结果再与
                 # 整图 OCR 择优(字符更多者胜)。详见 _extract_form_lines。
@@ -870,7 +1049,7 @@ class PaddleOCREngine(BaseOCREngine):
                     glare_np = _suppress_glare(img_np)
                     if glare_np is not img_np:
                         glare_lines, glare_confs = self._extract_form_lines(
-                            glare_np, ocr, bg_color=bg_color)
+                            glare_np, ocr, bg_color=bg_color, repair=False)
                         if glare_lines:
                             lines, confs = self._merge_form_candidates(
                                 lines, confs, glare_lines, glare_confs)
@@ -928,9 +1107,12 @@ class PaddleOCREngine(BaseOCREngine):
                                 and winner_first
                                 and orig_first not in winner_first
                                 and orig_first != winner_first):
-                            # 把 orig 首行替换 winner 首行,保留 winner 其它行(含厚度)
-                            lines = [orig_first] + [
-                                _l for _l in lines if _l != winner_first]
+                            # 2026-12-14 修重复行:orig 首行(品名)本就在 winner 里时
+                            # 不再借用——原先无条件 prepend,环保磅布三文治 2×2 表格
+                            # 会输出两遍品名行(img 5495: '18P环保磅布三文治' ×2)。
+                            if orig_first not in lines:
+                                lines = [orig_first] + [
+                                    _l for _l in lines if _l != winner_first]
                 else:
                     pre = _preprocess_for_kind(img_np, kind)
                     lines, _confs = self._collect(ocr.ocr(pre, cls=True))
@@ -945,13 +1127,16 @@ class PaddleOCREngine(BaseOCREngine):
             import re as _re
             text = _re.sub(r'(?m)^\s*度\s*[:：]\s*(\d+\.?\d*)\s*mm?\s*$',
                            r'厚度：\1mm', text)
+            # 【2026-12-14】表格竖线误读成「1」前缀(0.6→10.6),源头纠正
+            text = self._normalize_table_line_thickness(text)
             return text
         except Exception as e:
             logger.exception('PaddleOCR extract_text failed: %s', e)
             return ''
 
     def extract_text_with_conf(self, image_bytes, preprocess_kind=None,
-                               apply_wrinkle_enhance: bool = False):
+                               apply_wrinkle_enhance: bool = False,
+                               product_name=None):
         """与 extract_text 类似,但额外返回平均置信度 (0~1)。
 
         用途:移动端 Task 6,ocr 置信度低时(模糊图)在 reason 上追加提示,
@@ -961,6 +1146,7 @@ class PaddleOCREngine(BaseOCREngine):
             image_bytes: 图片字节流。
             preprocess_kind: 退化类型预处理开关(同 extract_text)。
             apply_wrinkle_enhance: [已废弃] 兼容别名。
+            product_name: 品名(可选,2026-12-14,同 extract_text)。
 
         Returns:
             (text, avg_conf): text 为拼接后的 OCR 纯文本(与 extract_text 行为一致
@@ -971,6 +1157,10 @@ class PaddleOCREngine(BaseOCREngine):
         try:
             self._ensure_model()
             resized = self._resize_if_needed(image_bytes)
+            # 【2026-12-15】与 extract_text 同构:倾斜拍摄自动回正
+            resized, _skew = self._deskew_resized(resized, kind)
+            # 【2026-12-14】与 extract_text 同构:红章白名单命中 → 图像确认降级
+            kind = self._confirm_redstamp_kind(kind, resized, product_name)
             if kind == KIND_FORM_NOLINES:
                 # 同 extract_text:无表格线表单走分行 OCR,并带置信度。
                 if isinstance(resized, (bytes, bytearray)):
@@ -994,7 +1184,7 @@ class PaddleOCREngine(BaseOCREngine):
                     glare_np = _suppress_glare(img_np)
                     if glare_np is not img_np:
                         glare_lines, glare_confs = self._extract_form_lines(
-                            glare_np, ocr, bg_color=bg_color)
+                            glare_np, ocr, bg_color=bg_color, repair=False)
                         if glare_lines:
                             lines, confs = self._merge_form_candidates(
                                 lines, confs, glare_lines, glare_confs)
@@ -1045,15 +1235,17 @@ class PaddleOCREngine(BaseOCREngine):
                                 and winner_first
                                 and orig_first not in winner_first
                                 and orig_first != winner_first):
-                            lines = [orig_first] + [
-                                _l for _l in lines if _l != winner_first]
-                            # confs 同步:借用 orig 首行置信度,其余用 winner 原置信度
-                            orig_first_conf = (orig_confs[0]
-                                               if orig_confs else 0.95)
-                            tail_confs = confs[1:] if len(confs) > 1 else []
-                            confs = [orig_first_conf] + tail_confs
-                            if len(confs) != len(lines):
-                                confs = [0.95] * len(lines)
+                            # 原位替换(2026-12-14 修重复行,与 extract_text 同构)
+                            if orig_first not in lines:
+                                lines = [orig_first] + [
+                                    _l for _l in lines if _l != winner_first]
+                                # confs 同步:借用 orig 首行置信度,其余用 winner 原置信度
+                                orig_first_conf = (orig_confs[0]
+                                                   if orig_confs else 0.95)
+                                tail_confs = confs[1:] if len(confs) > 1 else []
+                                confs = [orig_first_conf] + tail_confs
+                                if len(confs) != len(lines):
+                                    confs = [0.95] * len(lines)
                 else:
                     pre = _preprocess_for_kind(img_np, kind)
                     lines, confs = self._collect(ocr.ocr(pre, cls=True))
@@ -1066,6 +1258,8 @@ class PaddleOCREngine(BaseOCREngine):
             import re as _re
             text = _re.sub(r'(?m)^\s*度\s*[:：]\s*(\d+\.?\d*)\s*mm?\s*$',
                            r'厚度：\1mm', text)
+            # 【2026-12-14】与 extract_text 同构:表格竖线误读前缀纠正
+            text = self._normalize_table_line_thickness(text)
             avg_conf = sum(confs) / len(confs) if confs else 1.0
             return text, avg_conf
         except Exception as e:

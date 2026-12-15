@@ -14,7 +14,8 @@ KIND_REDSTAMP 路径 = 整图 _ocr(对表格线无副作用)+ 红章擦除 + 双
 
 防回归:
   1. routing 验证:环保磅布三文治 → redstamp,其它磅布三文治变体不变
-  2. 不破坏 7P环保磅布三文治(横版表格标签但无红章,继续走 form_nolines)
+  2. 不破坏 7P环保磅布三文治（2026-12-14 更正：它是横版表格，走 redstamp；
+     原假设「无表格线走 form_nolines」与真实图实测不符）
   3. 不破坏 黑磅布三文治/白磅布三文治(form_nolines 不变)
   4. 其它 kind 白名单不动(无纺布/杂胶/纯胶)
 """
@@ -35,11 +36,18 @@ class EcoPangBurgerRedstampRoutingTests(unittest.TestCase):
         self.assertEqual(kind, KIND_REDSTAMP,
             '环保磅布三文治 横版表格标签常带红章,应走 redstamp 路径')
 
-    def test_7p_eco_pangburger_keeps_form_nolines(self):
-        """7P环保磅布三文治 仍走 KIND_FORM_NOLINES(轨 1 顺序匹配,不被覆盖)。"""
+    def test_7p_eco_pangburger_routes_to_redstamp(self):
+        """7P环保磅布三文治 走 KIND_REDSTAMP(2026-12-14 更正)。
+
+        历史注释假设「7P 是无表格线标签」与真实图不符:3 张原图
+        (img 2198/2203/2337)全是带外框+横线+竖分隔线的横版表格;
+        分行 OCR 实测 0/3 读不出厚度(输出「厚度:1」截断),整图 3/3 正确。
+        现经子串「环保磅布三文治」命中 _REDSTAMP_VARIANTS,后续由图像红章
+        确认分流(有章擦除/无章降级整图)。
+        """
         kind = ocr_preprocess_kind('7P环保磅布三文治')
-        self.assertEqual(kind, KIND_FORM_NOLINES,
-            '7P环保磅布三文治 含 7P 前缀,优先匹配 _FORM_NOLINES_VARIANTS')
+        self.assertEqual(kind, KIND_REDSTAMP,
+            '7P环保磅布三文治 是横版表格标签,应走 redstamp 而非分行 OCR')
 
     def test_black_pangburger_keeps_form_nolines(self):
         """黑磅布三文治 routing 不变(KIND_FORM_NOLINES)。"""
