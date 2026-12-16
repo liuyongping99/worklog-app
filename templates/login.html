@@ -26,6 +26,8 @@
 
         {% if staff_list %}
         <form action="/login" method="POST" class="space-y-5">
+            {# 登录后回到来源页(移动端「选我」入口会带 next)—— 2026-12-16 #}
+            <input type="hidden" name="next" value="{{ next_url or '' }}">
             <div>
                 <label for="staff_id" class="block text-sm font-medium text-gray-700 mb-2">
                     选择操作员

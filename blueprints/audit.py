@@ -11,6 +11,7 @@ import io
 from datetime import datetime
 from flask import Blueprint, render_template, request, jsonify, Response, current_app
 
+from blueprints._perm import Action, has
 from models import OcrEventAudit
 from models.audit_query import _EXPORT_FIELDS
 
@@ -100,6 +101,10 @@ def api_audit_records():
 
 @bp.route('/api/v1/audit/ocr-events/export.csv')
 def api_audit_export_csv():
+    # 2026-12-16 A 档:导出实测 20MB,含完整 AI 提示词 + 大模型原始返回 +
+    #   人工核查人姓名 → 只给文员/调度(仓管也不给,这是审计数据不是业务数据)。
+    if not has(Action.EXPORT_AUDIT):
+        return jsonify({'success': False, 'error': '无权限导出审计事件'}), 403
     start = request.args.get('start_date', '').strip() or None
     end = request.args.get('end_date', '').strip() or None
     et_csv = request.args.get('event_types', '').strip()

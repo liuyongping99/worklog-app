@@ -425,6 +425,15 @@ worklog-app/
 
 **登录闸门**：`_require_login` 保护除 `/static` `/api/` `/m/` `/upload/` 外所有页面。session 模型 = `session['operator_id']`（int, Staff.id），**无密码，选人即登录**。多人化时只加密码层，gate 不变（`staff.login_name` / `password_hash` 列已存在未启用）。`inject_current_operator` 主动 `session.pop` 失效 operator。
 
+**角色门（2026-12-16 A 档 · 行为变更）**：`can()` 此前**只在 task_flow 被调用** → 三单写端点 / 库存改账 / 审计导出 / 商品主数据全都裸奔（实机：打码角色能改删他人订单与行级图、能导出 20MB 审计 CSV）。现在统一走 `blueprints/_perm.py`：改单 / 删图 / 人工核查 → 文员·调度·仓管；审计导出 → 文员·调度；成本价与库存改账 → 文员·调度·仓管；签收完成 → 本单司机或文员/仓管。权限检查插在端点**最前面**（未授权时**不泄露**「记录是否存在」）。口径集中在 `models/_permissions.py` 一处，改那里即可全局生效。
+
+**A 档补漏（2026-12-16 · 独立复核后）**：A 档只接了「三单共享实现」的 6 个写端点，三单蓝图自己的写端点仍裸奔（实测「打码」能建单/加明细/改单头/删明细）→ 现在`blueprints/_order_write_gate.py` 用**蓝图级表驱动闸门**按「方法+路径」统一拦：建单/改单头/加删改明细/AI判定/人工核查 → `EDIT_ORDER`/`MANUAL_VERIFY`（文员·调度·仓管）；**现场采集**（拍照/摆放图/打点/拷贝纸）单独一类 `CAPTURE`（文员·调度·仓管·司机·搬运）——只加证据、不改单据，别把现场作业卡死。摆放图 OpenCV 重检(`detect`)与任务证据照上传/删除也接了同一套口径；人员档案另接 `MANAGE_STAFF`（调度·文员·仓管）——此前「打码」能 `POST /staff/add` 造出 `role=调度` 账号（提权链）。另修：`ocr_match_event` 迁移的回填**动态生成**（只引用实际存在的表）+ 失败中止启动（此前老库恢复会静默缺 `record_source` → 人工核查全线 500）；移动端 `/m/*` 未登录时给「👤 选我」入口（`/login?next=`，登录后回原页）——此前移动端没有身份入口，而写操作要求 `operator_id` → 现场拍照/确认/点数全是 401。另修 `app.py` 停用复检的 `except: pass`（注释写 fail-closed、代码实际 fail-open）→现在身份不可验证时**写操作直接拒 401**。
+
+**免登录的边界（2026-12-16 A 档）**：
+- `/upload/**` 原来认 `session['mobile_guest']`（访问一次 `/m/` 就打上的**全局布尔**）→ 任何人访问一次 `/m/` 就能下载 `upload/` 下**任意**文件（实测 1.15MB 标签照 200 直接取走，「只拿到 URL 的人取不到」根本没成立）。已改成**签名 URL**（`blueprints/_upload_sign.py`：按路径签 + 1 小时 TTL，模板写 `{{ upload_url(path) }}`）。
+- `POST /m/stock-count/identity` 原来直接写 `session['operator_id']` → 任何人可**铸造**任意身份（含文员）。现在发**盘点专用**作用域身份（`op_scope='stock_count'` + 12h TTL：只能调 `/api/v1/stock/counts/*`，其余 API 403、其余页面送回盘点页），领身份还要**能盘点**（文员/仓管）且有频次限制。
+- ⚠️ 「选人即登录」是既定模型（`/login` 同样不校验密码）—— 本次只收窄**免登录页面那个入口**的权限半径；认证本身（密码 / PIN）需要产品决策，是下一批的活。
+
 **人员档案**：6 种角色（司机/调度/搬运/打码/仓管/文员）+ 软删 + 启用。⚠️ 当前 `staff` 54 行中多为测试残留（见待办）。
 
 ---
@@ -558,6 +567,8 @@ python -m pytest tests/ -v
 - 登录闸门要先于 context_processor 清理 session——只在 `inject_current_operator` 清会导致页面渲染但 operator=None。
 - 每请求结束清业务上下文 + trace_id（`_reset_log_context` after_request 兜底）。
 - `/m/*` 免登录白名单，端点不能假设有 session。
+- **`mobile_guest` 是假防线**：全局布尔 → 访问一次 `/m/` 就能下载 `upload/` 下任意文件。
+  凡是「给匿名用户开一点权限」的设计，都要想清楚**权限半径**（按路径签、按资源绑、按 TTL）。
 
 ### 9.6 模板与前端
 

@@ -54,7 +54,7 @@ from blueprints.ocr_engine import (
     ocr_preprocess_kind, _VALID_ENGINES, VALID_ENGINES_HINT,
 )
 from blueprints.ocr_pipeline import (
-    RecordImageProcessor, _OCR_LOCK, _ASYNC_JOBS,
+    RecordImageProcessor, _OCR_LOCK, _ASYNC_JOBS, cap_local_green,
 )
 from blueprints import _helpers
 from models._db import get_db
@@ -116,6 +116,14 @@ def _is_board(product_name) -> bool:
 
 bp = Blueprint('shipping', __name__)
 
+# ══ A 档(2026-12-16 · 独立复核补漏):三单写端点的角色门 ══
+# 本蓝图自己的写端点(建单/加明细/改单头/传图/AI 判定…)此前一处都没接角色门
+#   → 实测「打码」能建单、加明细、改单头、删明细。
+# 口径集中在 blueprints/_order_write_gate.py(表驱动,三单共用一张表)。
+from blueprints._order_write_gate import install_order_write_gate  # noqa: E402
+
+install_order_write_gate(bp)
+
 
 # ── 2026-12-16 第 3 批「同构收敛」:8 个订单/明细/行级图端点已收敛到
 # blueprints/_order_api_common.py(出货/入库/装柜共用一份),此处只留差异白名单 Spec。
@@ -146,7 +154,8 @@ logger = logging.getLogger(__name__)
 # 重新解析 get_ocr_engine —— 这样测试 mock.patch('blueprints.shipping.get_ocr_engine')
 # 能正常生效(直接传 get_ocr_engine 引用会被锁在 import 时绑定,patch 不生效)。
 shipping_processor = RecordImageProcessor(
-    ShippingImage, ocr_engine_getter=lambda name: get_ocr_engine(name))
+    ShippingImage, ocr_engine_getter=lambda name: get_ocr_engine(name),
+    record_source='shipping')
 
 
 # ── 行级图异步编排薄壳 ─────────────────────────────────────────────
@@ -1248,6 +1257,9 @@ def api_v1_shipping_orders_fuzzy_match_image(image_id):
         extracted['ocr_text'],
         record.get('product_name', ''),
         record.get('specification', ''))
+    # 2026-12-16 第 0 批(绿牌不变量): 手动重跑走的是**本地机器判定**,
+    # 不是核对者 → DeepSeek 可用时绿牌封顶为黄牌, 并保留降级留痕。
+    status, reason = cap_local_green(status, reason)
     ShippingImage.set_match(image_id, status, score or 0, reason, source='local_fuzzy')
 
     return jsonify({
@@ -1301,6 +1313,8 @@ def api_v1_shipping_orders_re_ocr_image(image_id):
         extracted['ocr_text'],
         record.get('product_name', ''),
         record.get('specification', ''))
+    # 2026-12-16 第 0 批(绿牌不变量): 同 /fuzzy-match —— 本地机器判定不得出绿牌。
+    status, reason = cap_local_green(status, reason)
     source_label = 'local_fuzzy'
     if status:
         ShippingImage.set_match(image_id, status, score or 0, reason, source=source_label)
@@ -1310,7 +1324,7 @@ def api_v1_shipping_orders_re_ocr_image(image_id):
         OcrMatchEvent.create(
             'record_ocr', record_id=img['record_pk'], order_id=img['order_pk'],
             image_id=image_id, ocr_text=extracted['ocr_text'],
-            ocr_engine='paddleocr',
+            ocr_engine='paddleocr', record_source='shipping',
             ai_engine=source_label if status else None,
             ai_match_status=status or None,
             ai_match_score=score, ai_match_reason=reason or None,
@@ -1822,6 +1836,7 @@ def api_v1_shipping_orders_ai_match(order_id):
             OcrMatchEvent.create(
                 'ai_match',
                 record_id=rid, order_id=order_id, image_id=None,
+                record_source='shipping',
                 ocr_text=ocr_text,
                 ocr_engine='paddleocr',
                 product_name=rec.get('product_name', ''),

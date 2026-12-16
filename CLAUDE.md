@@ -293,6 +293,14 @@ worklog-app/
   （`upload` / `ai` / `placement` / `copy_paper_label`）与摆放图计数列；**计数点在图片表，不在 marks 表**。
 - **库存**：定点整数 ×10000；`stock_ledger` 是唯一来源、只追加，`product_stock` 是可重算的投影。
 - **明细存文本快照不存 `product_id`**：改主数据必须连带改下游快照表；`ocr_match_event` 不参与半角化。
+- **`ocr_match_event` 是三单共用表**（2026-12-16 第 0 批根治）：
+  ① 新增 `record_source` 列（`shipping`/`inbound`/`loading`）标明事件属于哪一单；
+  ② **去掉 `record_id` 外键** —— 三单明细 id 空间系统性重叠，原外键只指向
+     `shipping_records`，导致入库/装柜的事件被 FK 静默拒绝（生产库：入库 65 张行级图
+     28 张无事件、装柜 50 张 42 张无事件）；
+  ③ 查询侧改用 **`(record_id, order_id)` 联合**定位（实测可唯一定位单），
+     **不用 `record_source` 过滤** —— 历史回填有约 6.4% 歧义，过滤会让正常数据「查不到」，
+     表现为「从没比对过」。`record_source` 只作审计标注。
 
 > 废表走「迁数据 + 删表 + 删模型 + 删端点」四步（`product_units_new`、`copy_paper_images` 已删）。
 
@@ -748,7 +756,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 |---|---|---|
 | 页面闸门 | `_require_login` | 除白名单外的**页面**没 session 就跳 `/login` |
 | API 闸门 | `_require_operator_for_api_mutations` | **`/api/v1/` 下所有方法**都要 `operator_id`（含 GET） |
-| 文件闸门 | `blueprints/upload.py` 的 `bp.before_request` | `/upload/**` 要 `operator_id` **或** `mobile_guest` |
+| 文件闸门 | `blueprints/upload.py` 的 `bp.before_request` | `/upload/**` 要 `operator_id` **或**有效**签名 URL**（`sig`+`exp`，按路径签、1 小时 TTL） |
 
 **API 匿名读白名单**（`_API_PUBLIC_GET_RE` / `_API_PUBLIC_GET_OCR_DETAIL_RE`）——
 只有移动端免登录页面真正要用的两个形状：
@@ -763,9 +771,15 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 ### B. 移动端免登录的边界（`/m/*`）
 
 - `/m/*` 页面**仍然免登录**（微信里点链接直接用，是明确的产品决策，别动）。
-- 渲染 `/m/*` 页面时打 `session['mobile_guest']=True`（`app.py` 的 `_mark_mobile_guest`），
-  这样页面里的 `<img src="/upload/...">` 能正常加载。
-- 该标记**不代表任何身份** —— 写操作仍然要 `operator_id`。
+- ⚠️ 2026-12-16 A 档：`mobile_guest` 这个**全局布尔**已整条撤销（`app.py` 的
+  `_mark_mobile_guest` 已删）。它是**假防线**：任何人访问一次 `/m/` 就被打上标记，
+  之后就能下载 `upload/` 下**任意**文件（实测 1.15MB 标签照 200 直接取走）——
+  「只拿到 URL 的人取不到」这个设计意图**根本没成立**。
+- 现在改用**签名 URL**（`blueprints/_upload_sign.py`）：服务端渲染时给每个图片 URL 附
+  HMAC 签名 + 过期时间；签名绑定**具体路径** → 拿到 A 图的签名下不了 B 图，
+  外传的链接过期即失效。模板里写 `{{ upload_url(img.rel_path) }}`
+  （`upload_url` 是 Jinja 全局，`app.py` 里注册）。
+- 签名**不代表任何身份** —— 写操作仍然要 `operator_id`。
 - `voice-debug/` 子目录**不对外提供**（原始录音 webm + 裸 pcm，含客户口述内容）；
   录音调试的落盘位置已从 `upload/voice-debug/` 迁到 `log/voice-debug/`。
 
@@ -784,6 +798,108 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
   → 浏览器里**不会**渲染含源码的错误页，也没有可执行代码的 `/console`。
 - 未捕获异常的完整 traceback 仍然打到**控制台与 `log/YYYYMM/app-*.log`**（不经过 HTTP 响应）。
 - `WORKLOG_INTERACTIVE_DEBUGGER=1` 时，程序会**强制只绑 127.0.0.1** —— 它绝不能挂在局域网地址上。
+
+### E. 角色门（`can()`）与作用域身份（2026-12-16 A 档）
+
+> 起因：2026-12-16 复审实机复现 —— `models/_permissions.can()` 此前**只在
+> `blueprints/task_flow.py` 被调用**。三单写端点、库存改账、审计导出、商品主数据
+> **一处都没接** → 最低权限的「打码」员工实测能改/删他人订单与行级图、能导出
+> 20MB 审计 CSV、能提交盘点改动账面数。任务流那 7 个动作有门，订单/库存/审计
+> 几十个写口**裸奔**。另外 `GATE_TO_ACTION` 缺「已完成」键 → 推进到最后一步时
+> 权限校验整段被跳过（搬运/司机/文员/调度四种角色全部 200）。
+
+**角色口径**（按生产库实际分布：文员 44 / 调度 6 / 仓管 2 / 司机 1 / 打码 1）：
+
+| Action | 允许角色 | 覆盖的端点 |
+|---|---|---|
+| `EDIT_ORDER` | 文员、调度、仓管 | 改明细 / 改订单头 / 删订单 / 删商品 |
+| `DELETE_IMAGE` | 文员、调度、仓管 | 删行级图（= 删证据） |
+| `MANUAL_VERIFY` | 文员、调度、仓管 | 人工核查（覆盖 AI 判定 → 绿牌）、单条警告核查 |
+| `EXPORT_AUDIT` | 文员、调度 | 审计事件导出（含 AI 提示词与原始返回） |
+| `VIEW_COST_PRICE` | 文员、调度、仓管 | 商品主数据（含 `cost_price`） |
+| `STOCK_POST` | 文员、调度、仓管 | 过账 / 红冲 / 归零 / 启停 / 提交盘点 |
+| `SIGN_OFF` | 本单司机，或文员/仓管代录 | 已卸货 → 已完成 |
+| `CAPTURE` | 文员、调度、仓管、司机、搬运 | 现场采集：拍照 / 摆放图 / 打点 / 拷贝纸（只加证据，不改单据） |
+| `MANAGE_STAFF` | 调度、文员、仓管 | 人员档案增删改（权限的源头） |
+
+- 统一出口：`blueprints/_perm.py`（`current_operator()` / `has(action)` / `deny_msg(action)`）。
+- 权限检查插在端点**最前面** → 未授权时**不泄露**「记录是否存在」（403 而不是 404）。
+- 商品列表端点**不拦整个列表**，只把 `cost_price` 摘掉（低权限角色仍要选品）。
+- ⚠️ 这是**行为变更**：此前这些写口「登录即全能」。口径如需调整，改
+  `models/_permissions.py` 的规则段一处即可（不要在各蓝图里另写判断）。
+
+**作用域身份（Scoped Identity）**：
+
+- `POST /m/stock-count/identity` 此前直接写 `session['operator_id']` → 任何人可
+  **铸造**任意身份（包括文员），且免登录页把在册员工的 id+姓名+角色整份渲染进 HTML。
+- 现在发的是**盘点专用**身份：`session['op_scope']='stock_count'` + `op_scope_exp`
+  （12 小时 TTL），**只能调 `/api/v1/stock/counts/*`**（`app.py` 的 `_scope_denied`
+  统一拦，其余 API 403、其余页面送回盘点页）；领身份还要**能盘点**（文员/仓管）
+  且有频次限制（同会话 60 秒 3 次、同 IP 10 分钟 20 次），并写审计日志。
+- 已经是完整登录态的人再点「选我」→ 保持 `/login` 的换人语义（**不降权**）。
+- ⚠️ 「选人即登录」是本产品的既定模型（`/login` 同样不校验密码）—— 本节只收窄
+  **免登录页面那个入口**的权限半径；认证本身（密码 / PIN）是另一批的活，需要产品决策。
+
+### F. 三单写端点角色门 + 迁移健壮性 + 人员档案门 + 移动端身份入口（2026-12-16 A 档补漏）
+
+> 📌 本批（0 档 + A 档）的实施与复核记录已归档 → [`docs/history/第4批-绿牌不变量与认证授权.md`](docs/history/第4批-绿牌不变量与认证授权.md)（含独立复核抓到的 5 处、角色口径表、下一批清单）。
+
+> 起因：A 档收尾后的**独立复核**（verifier 子代理）实机复现出三条洞 + 我自查出一条断链：
+> ① **三单写端点仍裸奔**：A 档只接了「三单共享实现」的 6 个写端点
+>    （`blueprints/_order_api_common.py`），三单蓝图**自己**的写端点一处没接 → 实测
+>    「打码」`POST /api/v1/shipping-orders` → 201 建单、`POST .../records` → 201 加明细、
+>    `PATCH .../<id>` → 200 改单头、`DELETE .../records/<id>` → 200 删明细。
+> ② **迁移静默失败**：`ocr_match_event` 的回填表达式**硬引用** 9 张业务表，而这些表在
+>    `init_db` 的**后面**才建 → 老库 / 换机恢复场景报 `no such table: shipping_images`
+>    且被 `except` 吞掉 → 表里没有 `record_source` → 之后每次 OCR 事件 INSERT 都失败
+>    → **人工核查全线 500**（证据链断）。
+> ③ **人员档案提权链**：`POST /staff/add` 无门 → 实测「打码」真建出 `role=调度` 账号
+>    → 再登录即拿到高权限。
+> ④ **移动端现场作业断链**（自查）：API 闸门要求所有写操作有 `operator_id`，但移动端
+>    页面**没有身份入口**（navbar 被 `{% block navbar %}{% endblock %}` 抹掉）→ 现场人员
+>    在手机上拍照 / 确认 / 点数只会拿到 401「未登录」→ 现场没法作业。
+
+**① 三单写端点角色门（表驱动）** —— `blueprints/_order_write_gate.py`
+
+- 蓝图级 `before_request`，按「方法 + 路径」查表，命中即要求对应 Action；三单同构 → 一张表覆盖三单。
+- 为什么不逐个端点插 `has()`：写端点一百多个，逐个插漏一个就是一个洞（本批已经漏了一轮）。
+- 覆盖：建单 / 复制单 / 改单头 / 加删改明细 / 移动明细 / 删单 / 删行级图 / 每日盘点手填 /
+  AI 判定（`fuzzy-match`·`re-ocr`·`ai-judge`·`ai-match`·`ai-recognize`）/ 提示词增删 /
+  人工核查 / 逐条警告核查 / 摆放图 OpenCV 重检（`detect`）。
+- 任务流的**证据照**上传 / 删除也接上了同一套口径（`task_flow.py`：上传 `CAPTURE`、
+  删除 `DELETE_IMAGE`）—— 司机要传装车照/签收单，不能按「改单据」口径卡死。
+- **当前覆盖数字**（按 Flask url_map 实际枚举，204 个写端点）：
+  **114 个有门 / 90 个无门**。剩下的无门端点集中在**基础记录(22) / 通知(12) /
+  独立点数(11) / 商品主数据(9) / 盘点单(7) / 语音(5) / 车辆(4) / 缺货(3) /
+  提示词管理(2) / 任务硬删(1)** 等模块 → 列入下一批清单，本批未动。
+- **现场采集**（`CAPTURE`）单独一类：拍照 / 摆放图 / 打点 / 拷贝纸只**加证据**、不改单据数字
+  → 文员·调度·仓管·司机·搬运都放行（别把现场作业卡死），「打码」不行。
+- 拷贝纸上传原先挂在 `EDIT_ORDER`（改单据）口径下 → 现场搬运上传会被 403，已改挂 `CAPTURE`。
+
+**② 迁移健壮性** —— `models/_init.py`
+
+- 回填表达式**动态生成**：只引用**实际存在**的表（老库 / 换机恢复时业务表可能还没建）。
+- 回填失败 → 兜底「只加列不回填」的 schema-only 重建；再失败 → **中止启动**
+  （宁可起不来，也不要带着断掉的证据链运行）。
+
+**③ 人员档案门** —— `MANAGE_STAFF`（调度 / 文员 / 仓管）：人员档案是权限的源头，
+低权限账号能建「调度」账号就是提权链。
+
+**④ 移动端身份入口** —— `/m/*` 页面**仍然免登录可看**，但写操作需要身份：
+
+- 未登录时页面顶部给「👤 选我」入口 → `/login?next=<原页>`；
+- `/login` 支持 `?next=`（**只允许站内相对路径**，防开放重定向），登录后回到原页面；
+- 已登录的人不再显示该条（`current_operator` 有值即隐藏）。
+
+**⑤ API 闸门 fail-closed**（独立复核 F）：`app.py` 里停用复检的 `except: pass`
+**注释写着「不直接放行写操作」但代码是 pass → 实际 fail-open**。现在：
+身份不可验证（查库异常）→ **写操作直接拒 401**（fail-closed）+ 清不可信 session；
+读操作放行（staff 表异常时不该整站瘫）但记错误日志。接了角色门的端点另有
+`can()` 兜底（拿不到人也一律 403）。
+
+⚠️ 口径调整记录：人员档案的 `MANAGE_STAFF` 允许**文员**维护名册 —— 文员本就持有
+`EXPORT_AUDIT` / `EDIT_ORDER`，放行名册不构成新的提权路径（真正的提权路径是「打码 → 调度」，
+已封）。若要收紧到只留调度，改 `models/_permissions.py` 一处即可。
 
 ### D. `SECRET_KEY` 缺失 = 启动失败
 
@@ -820,6 +936,15 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 ⭐ `ocr_pipeline.classify()` 里 `deepseek_failed=True`（AI 参与但失败）时，
 本地兜底结论**最高只到黄牌**，reason 追加 `[AI 比对不可用,已降级本地模糊匹配,未获最终确认]`；
 未配 key 的用户不受影响（`deepseek_failed=False`）。
+
+⭐ **2026-12-16 第 0 批：封顶提到模块级，四处同源**。
+   上面那条封顶原先**只写在 `classify()` 内部**，而 4 个「手动重跑本地」端点
+   （`/fuzzy-match` ×3、`/re-ocr`）直接调 `match_label_to_row()`，**绕过了封顶**
+   → 降级黄牌被一键改写成绿牌，且 reason 里的降级留痕被抹掉。
+   现在封顶统一在 `blueprints/ocr_pipeline.cap_local_green(status, reason)`，
+   `classify()` 与 4 个手动端点共用同一口径（`force_cap=True` 用于「已配 key 但本次调用失败」）。
+   手动端点的封顶判定看「DeepSeek **是否配置了** key」—— 配了 key 时本地匹配只是兜底，
+   机器判定不得出绿牌；没配 key 的用户行为不变。
 
 ⭐ **`deepseek_failed` 必须回传前端**：出货 `/match-status` 与 `/ai-judge`、
 入库上传响应都带这个字段 —— 前端 `_record_image_script.html` 的降级提示就靠它

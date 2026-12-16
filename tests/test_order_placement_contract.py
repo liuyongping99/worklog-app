@@ -22,6 +22,7 @@
     归一化会剔掉随运行变化的字段(路径/时间戳/自增 id),
     保留**业务语义字段**(状态、错误文案、计数字段名、匹配结果)。
 """
+import io
 import json
 import os
 import sqlite3
@@ -44,6 +45,28 @@ VOLATILE_KEYS = {
     'sort_order', 'bg_color', 'reason', 'match_status', 'match_score',
     'match_source', 'human_verified',
 }
+
+
+def _png_bytes():
+    """生成一张 1x1 的真 PNG(上传端点要做 magic bytes + Pillow 解码校验)。"""
+    from PIL import Image
+    import io as _io
+    buf = _io.BytesIO()
+    Image.new('RGB', (2, 2), (255, 255, 255)).save(buf, format='PNG')
+    return buf.getvalue()
+
+
+def _scrub_upload_paths(body):
+    """上传响应里的 `image` 是相对路径(月份目录 + 随机文件名)→ 归一化成占位符。
+
+    ⚠️ 不能把它加进 VOLATILE_KEYS —— 那个集合是全局生效的,
+    一改就可能把别的用例的字段一起抹掉。
+    """
+    if isinstance(body, dict) and isinstance(body.get('images'), list):
+        for it in body['images']:
+            if isinstance(it, dict) and 'image' in it:
+                it['image'] = '<path>'
+    return body
 
 
 def normalize(obj):
@@ -123,6 +146,11 @@ class PlacementApiContractTests(unittest.TestCase):
         self.tmp.close()
         self._orig = _db.DB_PATH
         _db.DB_PATH = self.tmp.name
+        # 上传目录改到临时目录,别往生产 upload/ 里丢测试文件
+        import blueprints._helpers as _helpers
+        self._orig_base = _helpers.BASE_DIR
+        self._tmpdir = tempfile.mkdtemp(prefix='wk_placement_contract_')
+        _helpers.BASE_DIR = self._tmpdir
         from models import init_db
         init_db()
         from app import create_app
@@ -140,6 +168,8 @@ class PlacementApiContractTests(unittest.TestCase):
             self.fx[kind] = {'fx': f, 'oid': oid, 'rid': rid, 'iid': iid}
 
     def tearDown(self):
+        import blueprints._helpers as _helpers
+        _helpers.BASE_DIR = self._orig_base
         _db.DB_PATH = self._orig
         for ext in ('', '-wal', '-shm'):
             p = self.tmp.name + ext
@@ -262,6 +292,61 @@ class PlacementApiContractTests(unittest.TestCase):
             self._check('unload_off', kind, 'POST',
                         '%s/placement-images/%d/unload' % (pre, iid),
                         {})
+
+            # 13. 上传摆放图 —— ⚠️ 2026-12-16 第 0 档补的盲区:
+            #     11 个形状里**只有上传**没有契约用例,而它恰好是 Spec 差异最多的:
+            #     404/403/400 的文案三单各不相同(入库还是英文),
+            #     base64 只有出货/装柜支持(入库 supports_base64=False)。
+            self._check('upload_404', kind, 'POST',
+                        '%s/records/%d/placement-images' % (pre, rid + 99999))
+            conn = sqlite3.connect(_db.DB_PATH)
+            table = {'shipping': 'shipping_orders', 'inbound': 'inbound_orders',
+                     'loading': 'loading_orders'}[kind]
+            conn.execute('UPDATE %s SET is_locked = 1 WHERE id = ?' % table, (oid,))
+            conn.commit()
+            conn.close()
+            self._check('upload_locked', kind, 'POST',
+                        '%s/records/%d/placement-images' % (pre, rid))
+            conn = sqlite3.connect(_db.DB_PATH)
+            conn.execute('UPDATE %s SET is_locked = 0 WHERE id = ?' % table, (oid,))
+            conn.commit()
+            conn.close()
+            self._check('upload_no_image', kind, 'POST',
+                        '%s/records/%d/placement-images' % (pre, rid))
+            data = {'image': (io.BytesIO(_png_bytes()), 'p.png')}
+            r = self.client.post(
+                '%s/records/%d/placement-images' % (pre, rid),
+                data=data, content_type='multipart/form-data')
+            try:
+                body = r.get_json()
+            except Exception:
+                body = r.get_data(as_text=True)
+            self._snapshot('upload_ok', kind, r.status_code,
+                          _scrub_upload_paths(body))
+            if kind != 'inbound':
+                # base64 通道:响应字段与 multipart 略有不同(没有 sort_order)
+                r = self.client.post(
+                    '%s/records/%d/placement-images' % (pre, rid),
+                    json={'image': 'data:image/png;base64,' +
+                          __import__('base64').b64encode(_png_bytes()).decode()})
+                try:
+                    body = r.get_json()
+                except Exception:
+                    body = r.get_data(as_text=True)
+                self._snapshot('upload_base64_ok', kind, r.status_code,
+                              _scrub_upload_paths(body))
+            else:
+                # 入库不支持 base64 → JSON 提交一律 400
+                r = self.client.post(
+                    '%s/records/%d/placement-images' % (pre, rid),
+                    json={'image': 'data:image/png;base64,' +
+                          __import__('base64').b64encode(_png_bytes()).decode()})
+                try:
+                    body = r.get_json()
+                except Exception:
+                    body = r.get_data(as_text=True)
+                self._snapshot('upload_base64_unsupported', kind, r.status_code,
+                              body)
 
         # 快照写盘(仅 UPDATE_SNAPSHOT 模式)
         if os.environ.get('UPDATE_SNAPSHOT'):

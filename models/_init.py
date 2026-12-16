@@ -11,7 +11,8 @@ def _fk_pairs(conn, table):
     return {(r['from'], r['table']) for r in conn.execute(f'PRAGMA foreign_key_list({table})')}
 
 
-def _rebuild_table_for_fk(conn, cursor, tbl, ddl_tpl, want_fks, indexes=(), triggers=()):
+def _rebuild_table_for_fk(conn, cursor, tbl, ddl_tpl, want_fks, indexes=(), triggers=(),
+                          need_cols=(), forbid_fks=(), extra_cols=()):
     """给已存在的表补外键约束 —— SQLite 的 ALTER TABLE **加不了**约束,只能重建表。
 
     重建要过 4 道坎(每一条都踩过坑,别简化):
@@ -24,11 +25,22 @@ def _rebuild_table_for_fk(conn, cursor, tbl, ddl_tpl, want_fks, indexes=(), trig
       ④ 数据搬运要**按列名**写,不能用 SELECT * —— 新旧列顺序可能不同
          (ALTER 追加的列在末尾),按位置对应会错位。
 
-    幂等:目标 FK 已经都在 → 直接跳过,什么都不做。
+    幂等:目标 FK 已经都在(且没有要禁掉的 FK、该有的列都在) → 直接跳过。
     返回 True = 真的重建了。
+
+    2026-12-16 第 0 批扩展:
+      · need_cols  — 缺这些列时也要重建(用于「加列」类迁移)
+      · forbid_fks — 这些 FK **不允许存在**(用于「去外键」类迁移:
+                     SQLite 的 ALTER TABLE 改不了约束,只能重建)
+      · extra_cols — [(新列名, SQL 表达式)], 搬运时按表达式**计算**新列的值
+                     (用于回填, 如按 image_id 反查来源单)
+                     表达式里的 {tbl} 会被替换成**源表名**。
     """
     have = _fk_pairs(conn, tbl)
-    if all(fk in have for fk in want_fks):
+    have_cols = {r['name'] for r in conn.execute(f'PRAGMA table_info({tbl})')}
+    missing_cols = [c for c in need_cols if c not in have_cols]
+    forbidden_hit = any(fk in have for fk in forbid_fks)
+    if not missing_cols and not forbidden_hit and all(fk in have for fk in want_fks):
         return False
 
     conn.commit()                     # 确保不在事务里(PRAGMA 在事务内是 no-op)
@@ -47,9 +59,12 @@ def _rebuild_table_for_fk(conn, cursor, tbl, ddl_tpl, want_fks, indexes=(), trig
             raise RuntimeError(
                 f'重建 {tbl} 会丢列 {lost}(新 DDL 里没有这些列)—— 已中止,请先对齐 DDL')
         common = [c for c in old_cols if c in new_cols]
-        collist = ', '.join(common)
-        if common:
-            cursor.execute(f'INSERT INTO {tmp} ({collist}) SELECT {collist} FROM {tbl}')
+        extra_names = [c for c, _ in extra_cols]
+        if common or extra_names:
+            cols_sel = ', '.join(common + extra_names)
+            exprs = ', '.join(list(common)
+                              + [e.replace('{tbl}', tbl) for _, e in extra_cols])
+            cursor.execute(f'INSERT INTO {tmp} ({cols_sel}) SELECT {exprs} FROM {tbl}')
 
         cursor.execute(f'DROP TABLE {tbl}')
         cursor.execute(f'ALTER TABLE {tmp} RENAME TO {tbl}')
@@ -87,6 +102,36 @@ def init_db():
             conn.close()
         except Exception:
             pass
+
+
+# ocr_match_event 的建表 DDL —— 建表与「去外键 + 加 record_source」重建共用一份,
+# 保证两处的表结构永远一致(重建时若列对不上会直接炸,不会静默丢数据)。
+# {tbl} 占位: 建表时替换为真实表名, 重建时替换为临时表名。
+_OCR_MATCH_EVENT_DDL = '''
+    CREATE TABLE IF NOT EXISTS {tbl} (
+        id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+        record_id           INTEGER NOT NULL,
+        record_source       TEXT NOT NULL DEFAULT 'shipping',
+        image_id            INTEGER,
+        order_id            INTEGER NOT NULL,
+        event_type          TEXT NOT NULL,
+        ocr_text            TEXT,
+        ocr_engine          TEXT,
+        product_name        TEXT,
+        specification       TEXT,
+        prompt_payload      TEXT,
+        ai_match_status     TEXT,
+        ai_match_score      REAL,
+        ai_match_reason     TEXT,
+        ai_raw_response     TEXT,
+        ai_engine           TEXT,
+        prompt_version      TEXT,
+        human_status        TEXT,
+        human_reason        TEXT,
+        human_verified_by   INTEGER,
+        created_at          TEXT NOT NULL
+    )
+'''
 
 
 def _init_db_impl(conn):
@@ -457,34 +502,109 @@ def _init_db_impl(conn):
         pass
 
     # 迁移(2026-07-27):出货 OCR 比对事件 append-only 日志,供未来提示词优化用
-    cursor.execute('''
-    CREATE TABLE IF NOT EXISTS ocr_match_event (
-        id                  INTEGER PRIMARY KEY AUTOINCREMENT,
-        record_id           INTEGER NOT NULL,
-        image_id            INTEGER,
-        order_id            INTEGER NOT NULL,
-        event_type          TEXT NOT NULL,
-        ocr_text            TEXT,
-        ocr_engine          TEXT,
-        product_name        TEXT,
-        specification       TEXT,
-        prompt_payload      TEXT,
-        ai_match_status     TEXT,
-        ai_match_score      REAL,
-        ai_match_reason     TEXT,
-        ai_raw_response     TEXT,
-        ai_engine           TEXT,
-        prompt_version      TEXT,
-        human_status        TEXT,
-        human_reason        TEXT,
-        human_verified_by   INTEGER,
-        created_at          TEXT NOT NULL,
-        FOREIGN KEY (record_id) REFERENCES shipping_records(id) ON DELETE CASCADE
-    )
-    ''')
+    # ⚠️ 2026-12-16 第 0 批:三单共用本表 → record_id **不再**引用
+    #    shipping_records(id)(那会让入库/装柜的事件被 FK 静默拒绝),
+    #    改用 record_source 列标明来源单('shipping'/'inbound'/'loading')。
+    #    详见下方同名迁移段(幂等重建)。
+    cursor.execute(_OCR_MATCH_EVENT_DDL.replace('{tbl}', 'ocr_match_event'))
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_ocr_match_record ON ocr_match_event(record_id, event_type, created_at DESC)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_ocr_match_order  ON ocr_match_event(order_id, created_at DESC)')
+    # ⚠️ idx_ocr_match_source 要等 record_source 列存在(下方迁移重建表之后)才能建,
+    #    否则旧库上会报 no such column → 建在迁移段之后。
 
+    # 迁移(2026-12-16 第 0 批): ocr_match_event 去外键 + 加 record_source。
+    #   幂等:已有 record_source 且没有 (record_id→shipping_records) 外键 → 跳过。
+    #   回填:按「图片表 → 明细表 → 订单表」三级反查 record_source。
+    #     三单明细 id 空间**系统性重叠**(入库 1125/1333 与出货同 id),
+    #     历史事件本身不带单类型 → 无法 100% 还原。实测(生产库副本):
+    #       · 单靠 image_id 回填: 123 条歧义(图片表 id 数值会撞)
+    #       · 本表达式(image_id+order_id+record_id 联合 → record+order → order):
+    #         与「image_id 唯一所属」比对 5355/5719 一致, 其余 364 条是
+    #         「图片已删」的历史事件(record+order 联合仍能唯一定位单)
+    #     ⚠ 因此**查询侧不按 record_source 过滤**(历史标错会让正常数据查不到),
+    #        一律用 (record_id, order_id) 联合 —— 实测跨单判定冲突组数 = 0。
+    # ⚠ 2026-12-16 独立复核发现(本批修正):回填表达式**硬引用**了 9 张业务表,
+    #   而这些表在 init_db 的**后面**才建(旧库 / 换机恢复场景)。
+    #   → 老库首次启动报「no such table: shipping_images」→ 异常被吞 →
+    #     表里没有 record_source → 之后每次 OCR 事件 INSERT 都失败 →
+    #     人工核查全线 500(证据链断)。现在:
+    #     ① 回填只引用**实际存在**的表(动态拼表达式);
+    #     ② 回填失败 → 兜底做「只加列不回填」的 schema-only 重建;
+    #     ③ 连 schema-only 都失败 → **中止启动**
+    #        (宁可起不来,也不要带着断掉的证据链运行)。
+    def _tbl_exists(_c, _name):
+        return bool(_c.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+            (_name,)).fetchone())
+
+    _backfill_parts = []
+    for _src, _tbl, _al in (
+            ('shipping', 'shipping_images', 's'),
+            ('inbound', 'inbound_images', 'i'),
+            ('loading', 'loading_order_images', 'l')):
+        if _tbl_exists(conn, _tbl):
+            _backfill_parts.append(
+                "(SELECT '%s' FROM %s %s WHERE %s.id = {tbl}.image_id "
+                "AND %s.order_pk = {tbl}.order_id "
+                "AND (%s.record_pk IS NULL OR %s.record_pk = {tbl}.record_id))"
+                % (_src, _tbl, _al, _al, _al, _al, _al))
+    for _src, _tbl, _al in (
+            ('shipping', 'shipping_records', 'r'),
+            ('inbound', 'inbound_records', 'r'),
+            ('loading', 'loading_order_records', 'r')):
+        if _tbl_exists(conn, _tbl):
+            _backfill_parts.append(
+                "(SELECT '%s' FROM %s %s WHERE %s.id = {tbl}.record_id "
+                "AND %s.order_pk = {tbl}.order_id)"
+                % (_src, _tbl, _al, _al, _al))
+    for _src, _tbl, _al in (
+            ('shipping', 'shipping_orders', 'o'),
+            ('inbound', 'inbound_orders', 'o'),
+            ('loading', 'loading_orders', 'o')):
+        if _tbl_exists(conn, _tbl):
+            _backfill_parts.append(
+                "(SELECT '%s' FROM %s %s WHERE %s.id = {tbl}.order_id)"
+                % (_src, _tbl, _al, _al))
+    _backfill_expr = (('COALESCE(' + ', '.join(_backfill_parts) + ')')
+                      if _backfill_parts else "'shipping'")
+    _ocr_idx_list = [
+        'CREATE INDEX IF NOT EXISTS idx_ocr_match_record ON ocr_match_event(record_id, event_type, created_at DESC)',
+        'CREATE INDEX IF NOT EXISTS idx_ocr_match_order  ON ocr_match_event(order_id, created_at DESC)',
+        'CREATE INDEX IF NOT EXISTS idx_ocr_match_source ON ocr_match_event(record_source, record_id, event_type)',
+    ]
+    try:
+        _rebuild_table_for_fk(
+            conn, cursor, 'ocr_match_event', _OCR_MATCH_EVENT_DDL,
+            want_fks=set(),
+            forbid_fks={('record_id', 'shipping_records')},
+            need_cols=('record_source',),
+            extra_cols=[('record_source', _backfill_expr)],
+            indexes=_ocr_idx_list,
+        )
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception(
+            'ocr_match_event 迁移失败(去外键+record_source)—— 改用「只加列不回填」兜底')
+        try:
+            _rebuild_table_for_fk(
+                conn, cursor, 'ocr_match_event', _OCR_MATCH_EVENT_DDL,
+                want_fks=set(),
+                forbid_fks={('record_id', 'shipping_records')},
+                need_cols=('record_source',),
+                extra_cols=[('record_source', "'shipping'")],
+                indexes=_ocr_idx_list,
+            )
+        except Exception:
+            logging.getLogger(__name__).exception(
+                'ocr_match_event schema 兜底也失败 —— 中止启动'
+                '(record_source 缺失会让 OCR 事件全丢、人工核查全线 500)')
+            raise
+    # record_source 列就位后再建索引(迁移跳过时也补建, 幂等)
+    try:
+        cursor.execute('CREATE INDEX IF NOT EXISTS idx_ocr_match_source '
+                       'ON ocr_match_event(record_source, record_id, event_type)')
+    except Exception:
+        pass
     # ── shipping_images（出货订单图片） ──
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS shipping_images (

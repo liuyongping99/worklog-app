@@ -61,6 +61,11 @@ GATE_TO_ACTION = {
     "已点数": Action.COUNT,
     "已到达": Action.ARRIVE,
     "已卸货": Action.UNLOAD,
+    # ⚠️ 2026-12-16 A 档:此前**缺这一项** → 推进到「已完成」时
+    #   action = GATE_TO_ACTION.get("已完成") = None
+    #   → `if action is not None and not can(...)` 整段跳过
+    #   → 实测搬运/司机/文员/调度**四种角色全部 200**, 权限校验在最后一步形同虚设。
+    "已完成": Action.SIGN_OFF,
 }
 
 
@@ -332,6 +337,10 @@ def upload_image(tid):
     op = _current_operator()
     if not op:
         return jsonify(success=False, error="未登录"), 401
+    # 2026-12-16 A 档补漏:任务证据照上传 = 现场采集(只加证据,不改单据)
+    #   → 文员/调度/仓管/司机/搬运都可(司机要传装车照/签收单)。
+    if not can(op, Action.CAPTURE):
+        return jsonify(success=False, error="无权限上传任务证据照"), 403
     t = TaskDB.get_by_id(tid)
     if not t:
         return jsonify(success=False, error="任务不存在"), 404
@@ -368,6 +377,9 @@ def delete_task_image(iid):
     op = _current_operator()
     if op is None:
         return jsonify(success=False, error="未登录"), 401
+    # 2026-12-16 A 档补漏:删任务证据照 = 删证据 → 文员/调度/仓管。
+    if not can(op, Action.DELETE_IMAGE):
+        return jsonify(success=False, error="无权限删除任务证据照"), 403
 
     from models._db import get_db
     row = get_db().execute(

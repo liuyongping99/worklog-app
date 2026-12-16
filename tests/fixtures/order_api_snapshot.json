@@ -111,6 +111,14 @@
     },
     "status": 200
   },
+  "inbound::manual_verify_str_false": {
+    "body": {
+      "human_verified": false,
+      "image_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
   "inbound::ocr_detail_404": {
     "body": {
       "error": "图片不存在",
@@ -353,6 +361,14 @@
     },
     "status": 200
   },
+  "loading::manual_verify_str_false": {
+    "body": {
+      "human_verified": false,
+      "image_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
   "loading::ocr_detail_404": {
     "body": {
       "error": "图片不存在",
@@ -590,6 +606,14 @@
   "shipping::manual_verify_ok": {
     "body": {
       "human_verified": true,
+      "image_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::manual_verify_str_false": {
+    "body": {
+      "human_verified": false,
       "image_id": 1,
       "success": true
     },

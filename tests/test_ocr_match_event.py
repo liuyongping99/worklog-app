@@ -30,11 +30,18 @@ class OcrMatchEventTableTests(unittest.TestCase):
             rows = conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_ocr_match_%'"
             ).fetchall()
-            self.assertEqual(len(rows), 2, '应有 2 个索引')
+            self.assertEqual(len(rows), 3, '应有 3 个索引(record / order / source)')
+            names = sorted(r['name'] for r in rows)
+            self.assertEqual(names, ['idx_ocr_match_order', 'idx_ocr_match_record',
+                                     'idx_ocr_match_source'],
+                             '2026-12-16 第 0 批:事件表加了 record_source 索引')
             conn.close()
         finally:
             _db.DB_PATH = orig
-            os.unlink(tmp.name)
+            try:
+                os.unlink(tmp.name)
+            except OSError:
+                pass
 
 
 class OcrMatchEventModelTests(unittest.TestCase):
@@ -55,7 +62,10 @@ class OcrMatchEventModelTests(unittest.TestCase):
             p = self.tmp.name + ext
             if os.path.exists(p):
                 try:
-                    os.unlink(p)
+                    try:
+                        os.unlink(p)
+                    except OSError:
+                        pass
                 except OSError:
                     pass
 

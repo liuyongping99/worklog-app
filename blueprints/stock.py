@@ -52,6 +52,7 @@ from models.audit import AuditLog
 from models.products import Product, ProductCategory, ProductUnit
 
 from blueprints._helpers import get_ypp, pieces_equivalent
+from blueprints._perm import Action, has
 
 from blueprints.stock_posting import (PostingError, get_stock_status,
                                        post_inbound_order, post_message,
@@ -626,6 +627,9 @@ def api_inbound_post(order_id: int):
     operator_id, operator_name = _require_operator()
     if operator_id is None:
         return jsonify({'success': False, 'error': '未登录,请先选择身份'}), 401
+    # 2026-12-16 A 档:过账/冲销 = 动账面数(可红冲改错)→ 文员/调度/仓管。
+    if not has(Action.STOCK_POST):
+        return jsonify({'success': False, 'error': '无权限执行库存改账'}), 403
     try:
         result = post_inbound_order(order_id, operator_id=operator_id,
                                     operator_name=operator_name)
@@ -674,6 +678,9 @@ def api_inbound_reverse(order_id: int):
     operator_id, operator_name = _require_operator()
     if operator_id is None:
         return jsonify({'success': False, 'error': '未登录,请先选择身份'}), 401
+    # 2026-12-16 A 档:过账/冲销 = 动账面数(可红冲改错)→ 文员/调度/仓管。
+    if not has(Action.STOCK_POST):
+        return jsonify({'success': False, 'error': '无权限执行库存改账'}), 403
     try:
         result = reverse_inbound_order(order_id, operator_id=operator_id,
                                        operator_name=operator_name)
@@ -726,6 +733,9 @@ def _posting_write_response(spec, order_id, action, entity_type):
     operator_id, operator_name = _require_operator()
     if operator_id is None:
         return jsonify({'success': False, 'error': '未登录,请先选择身份'}), 401
+    # 2026-12-16 A 档:过账/冲销 = 动账面数(可红冲改错)→ 文员/调度/仓管。
+    if not has(Action.STOCK_POST):
+        return jsonify({'success': False, 'error': '无权限执行库存改账'}), 403
     try:
         if action == 'post':
             result = post_order(spec, order_id, operator_id=operator_id,

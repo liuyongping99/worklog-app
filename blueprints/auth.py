@@ -21,17 +21,31 @@ from models.tasks_flow import StaffDB
 bp = Blueprint("auth", __name__)
 
 
+def _safe_next(raw):
+    """站内相对路径校验(防开放重定向)。
+
+    2026-12-16:移动端页面需要「选我」之后**回到原页面** —— 否则登录完被丢回首页,
+    现场人员还得再找一遍单子。只允许站内绝对路径;"//host" 这种协议相对地址一律拒绝。
+    """
+    nxt = (raw or "").strip()
+    if not nxt.startswith("/") or nxt.startswith("//"):
+        return url_for("info_pages.index")
+    return nxt
+
+
 @bp.route("/login", methods=["GET"])
 def login():
     """渲染登录页 — 不需要登录就能访问(否则套娃)。"""
-    # 已登录的用户访问 /login 时,直接跳 /
+    next_url = _safe_next(request.args.get("next"))
+    # 已登录的用户访问 /login 时,直接跳(有 next 就回 next)
     if session.get("operator_id"):
-        return redirect(url_for("info_pages.index"))
+        return redirect(next_url)
     staff_list = StaffDB.get_active()
     return render_template(
         "login.html",
         staff_list=staff_list,
         page_title="登录",
+        next_url=next_url,
     )
 
 
@@ -39,24 +53,25 @@ def login():
 def login_post():
     """提交登录表单:校验 staff_id(必须 is_active=1),设 session,跳 /"""
     raw = request.form.get("staff_id", "").strip()
+    next_url = _safe_next(request.form.get("next"))
     if not raw:
         flash("请选择一个人", "error")
-        return redirect(url_for("auth.login"))
+        return redirect(url_for("auth.login", next=next_url))
     try:
         staff_id = int(raw)
     except (ValueError, TypeError):
         flash("无效的人员 id", "error")
-        return redirect(url_for("auth.login"))
+        return redirect(url_for("auth.login", next=next_url))
 
     staff = StaffDB.get_by_id(staff_id)
     if not staff or staff.get("is_active") != 1:
         flash("该人员不存在或已停用", "error")
-        return redirect(url_for("auth.login"))
+        return redirect(url_for("auth.login", next=next_url))
 
     # 写入 session,后续请求的 inject_current_operator 会自动读取
     session["operator_id"] = staff["id"]
     session.permanent = True
-    return redirect(url_for("info_pages.index"))
+    return redirect(next_url)
 
 
 @bp.route("/logout", methods=["GET", "POST"])

@@ -35,6 +35,14 @@ class ApiReadAuthGateTest(unittest.TestCase):
         init_db()
         self.anchor = anchor_temp_db()
 
+        # 2026-12-16 A 档-1:API 闸门加了 is_active 复检 → session 里的
+        #   operator_id 必须**真的对应一个在册且启用的人**。
+        #   原来这里写死 1(临时库里查不到人)→ 现在会被判「身份已失效」401。
+        #   顺带把 A 档的角色门口径也覆盖到:文员能导出审计。
+        from models.tasks_flow import StaffDB
+        self.staff_id = StaffDB.create(name='闸门测试员', role='文员',
+                                         is_active=1)['id']
+
         self.oid = ShippingOrder.create('2026-12-14', '闸门测试客户')
         self.rid = ShippingRecord.create(
             '2026-12-14', '闸门测试客户', '硬加面', '黑色', '10', 'y', '', self.oid)
@@ -60,7 +68,7 @@ class ApiReadAuthGateTest(unittest.TestCase):
 
     def _login(self):
         with self.client.session_transaction() as sess:
-            sess['operator_id'] = 1
+            sess['operator_id'] = self.staff_id
 
     # ── 读口:必须 401 ──────────────────────────────────────────────
     def test_export_csv_requires_login(self):
@@ -144,6 +152,10 @@ class UploadAuthTest(unittest.TestCase):
         from models import init_db
         init_db()
         self.anchor = anchor_temp_db()
+        # 2026-12-16 A 档-1:operator_id 必须是真实在册且启用的人(见上文)
+        from models.tasks_flow import StaffDB
+        self.staff_id = StaffDB.create(name='闸门测试员', role='文员',
+                                         is_active=1)['id']
         from app import create_app
         self.app = create_app()
         self.client = self.app.test_client()
@@ -160,26 +172,47 @@ class UploadAuthTest(unittest.TestCase):
     def test_upload_allowed_for_logged_in(self):
         """已登录 GET /upload/xxx → 不是 401(鉴权放行了,文件本身可能 404)。"""
         with self.client.session_transaction() as sess:
-            sess['operator_id'] = 1
+            sess['operator_id'] = self.staff_id
         r = self.client.get('/upload/2026-12/whatever.jpg')
         self.assertNotEqual(r.status_code, 401,
                             '已登录用户不该被 upload/ 闸门拦住')
 
-    def test_mobile_guest_flag_allows_upload(self):
-        """访问过 /m/* 页面的人(移动端匿名访客)能看图片 —— 否则移动端整页图挂。"""
+    def test_mobile_guest_cannot_download_arbitrary_upload(self):
+        """⚠️ 2026-12-16 A 档:访问过 /m/* **不再**等于放行整个 upload/ 目录。
+
+        旧行为(session['mobile_guest'] 全局布尔)是**假防线**:
+        任何人访问一次 /m/ 就能下载 upload/ 下**任意**文件(实测 1.15MB 标签照 200)。
+        现在匿名只认**签名 URL**(按路径签 + 带 TTL)。
+        """
         r = self.client.get('/m/')
         self.assertEqual(r.status_code, 200, f'/m/ 应可匿名访问,实际 {r.status_code}')
-        with self.client.session_transaction() as sess:
-            self.assertTrue(sess.get('mobile_guest'),
-                            '访问 /m/ 后应打上 mobile_guest 标记')
         r2 = self.client.get('/upload/2026-12/whatever.jpg')
-        self.assertNotEqual(r2.status_code, 401,
-                            '移动端访客不该被 upload/ 闸门拦住')
+        self.assertEqual(r2.status_code, 401,
+                         f'匿名访客不该能取任意上传文件,实际 {r2.status_code}')
+
+    def test_signed_upload_url_allowed_for_anonymous(self):
+        """带有效签名的图片 URL → 放行(免登录移动端页面照样能看图)。"""
+        from blueprints._upload_sign import upload_url
+        with self.app.app_context():
+            url = upload_url('2026-12/whatever.jpg')
+        r = self.client.get(url)
+        self.assertNotEqual(r.status_code, 401,
+                            f'签名 URL 不该被 upload/ 闸门拦住,实际 {r.status_code}')
+
+    def test_tampered_signature_rejected(self):
+        """签名被改(换成别的路径的签名)→ 401(签名绑定路径)。"""
+        from blueprints._upload_sign import upload_url
+        with self.app.app_context():
+            url = upload_url('2026-12/other.jpg')
+        tampered = url.replace('other.jpg', 'whatever.jpg')
+        r = self.client.get(tampered)
+        self.assertEqual(r.status_code, 401,
+                         f'改过路径的签名不该放行,实际 {r.status_code}')
 
     def test_voice_debug_subpath_blocked(self):
         """voice-debug/ 不对外提供(原始录音,含客户口述内容)。"""
         with self.client.session_transaction() as sess:
-            sess['operator_id'] = 1
+            sess['operator_id'] = self.staff_id
         r = self.client.get('/upload/voice-debug/20261214_120000_000/recording.pcm')
         self.assertEqual(r.status_code, 404,
                          f'voice-debug 应被封禁,实际 {r.status_code}')

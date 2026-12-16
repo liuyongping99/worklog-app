@@ -7,6 +7,7 @@
 - /api/v1/products (RESTful JSON API)
 """
 from flask import Blueprint, render_template, request, redirect, url_for, flash, jsonify
+from blueprints._perm import Action, has
 from models import ProductUnit, ProductCategory, Product, Warehouse, ProductStock
 from models.products import ProductConflictError
 
@@ -239,6 +240,12 @@ def api_v1_products_list():
             return jsonify({'success': False, 'error': 'category_id 必须是整数'}), 400
     else:
         products = Product.get_all()
+    # 2026-12-16 A 档:成本价(cost_price)是敏感字段 —— 只有文员/调度/仓管看得到。
+    #   商品主数据本身(品名/规格/编号/库存)是业务公共信息 → **不拦整个列表**,
+    #   只把成本价摘掉(否则低权限角色连选品都做不了)。
+    if not has(Action.VIEW_COST_PRICE):
+        products = [{k: v for k, v in p.items() if k != 'cost_price'}
+                    for p in products]
     return jsonify({'success': True, 'products': _attach_stock(products),
                     'warehouse': Warehouse.get_default()})
 
@@ -246,6 +253,9 @@ def api_v1_products_list():
 @bp.route('/api/v1/products', methods=['POST'])
 def api_v1_products_create():
     """创建产品 → 201"""
+    # 2026-12-16 A 档:建档要写 cost_price → 文员/调度/仓管。
+    if not has(Action.VIEW_COST_PRICE):
+        return jsonify({'success': False, 'error': '无权限维护商品主数据'}), 403
     data = request.get_json()
     if not data:
         return jsonify({'success': False, 'error': '请求体不能为空'}), 400
@@ -282,6 +292,9 @@ def api_v1_products_create():
 @bp.route('/api/v1/products/<int:product_id>', methods=['PUT'])
 def api_v1_products_update(product_id):
     """更新产品 → 200"""
+    # 2026-12-16 A 档:更新可改 cost_price → 文员/调度/仓管。
+    if not has(Action.VIEW_COST_PRICE):
+        return jsonify({'success': False, 'error': '无权限维护商品主数据'}), 403
     product = Product.get_by_id(product_id)
     if not product:
         return jsonify({'success': False, 'error': '产品不存在'}), 404
@@ -293,12 +306,17 @@ def api_v1_products_update(product_id):
     except ProductConflictError as e:
         return jsonify({'success': False, 'error': e.message}), 400
     updated = Product.get_by_id(product_id)
+    if not has(Action.VIEW_COST_PRICE):
+        updated = {k: v for k, v in updated.items() if k != 'cost_price'}
     return jsonify({'success': True, 'product': _attach_stock([updated])[0]})
 
 
 @bp.route('/api/v1/products/<int:product_id>', methods=['DELETE'])
 def api_v1_products_delete(product_id):
     """删除产品 → 200"""
+    # 2026-12-16 A 档:删主数据 = 改单据 → 文员/调度/仓管。
+    if not has(Action.EDIT_ORDER):
+        return jsonify({'success': False, 'error': '无权限删除商品'}), 403
     product = Product.get_by_id(product_id)
     if not product:
         return jsonify({'success': False, 'error': '产品不存在'}), 404

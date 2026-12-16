@@ -46,7 +46,7 @@ from blueprints.ocr_engine import (
     PaddleOCREngine, get_ocr_engine, OCR_MATCH_PROMPT_VERSION, ocr_preprocess_kind,
     _VALID_ENGINES, VALID_ENGINES_HINT,
 )
-from blueprints.ocr_pipeline import RecordImageProcessor
+from blueprints.ocr_pipeline import RecordImageProcessor, cap_local_green
 from blueprints.ocr_log import set_log_context
 # 2026-12-14: 入库对齐出货/装柜 —— 免 AI 比对标签图(0105-0108)共用谓词/富化/落库 source。
 # shipping 不反向 import inbound,无循环风险(装柜页同款做法)。
@@ -57,6 +57,14 @@ from blueprints.shipping import (
 )
 
 bp = Blueprint('inbound', __name__)
+
+# ══ A 档(2026-12-16 · 独立复核补漏):三单写端点的角色门 ══
+# 本蓝图自己的写端点(建单/加明细/改单头/传图/AI 判定…)此前一处都没接角色门
+#   → 实测「打码」能建单、加明细、改单头、删明细。
+# 口径集中在 blueprints/_order_write_gate.py(表驱动,三单共用一张表)。
+from blueprints._order_write_gate import install_order_write_gate  # noqa: E402
+
+install_order_write_gate(bp)
 
 # 2026-10-09: 散码解析统一调 _helpers.parse_loose_yards(先抠掉「X支*Yy」乘法项)。
 #   旧 SANMA_RE(以及字符串字面量里的 `\\d` 漏写反斜杠导致变成字符 'd' 的 bug)
@@ -72,7 +80,8 @@ def _get_upload_dir():
 # 替代旧的 _classify_and_match_image / _run_label_match(2026-08-19 抽取到 ocr_pipeline)。
 # ocr_engine_getter 用 lambda 包裹让 monkeypatch 生效。
 inbound_processor = RecordImageProcessor(
-    InboundImage, ocr_engine_getter=lambda name: get_ocr_engine(name))
+    InboundImage, ocr_engine_getter=lambda name: get_ocr_engine(name),
+    record_source='inbound')
 
 
 # ── 2026-12-16 第 3 批「同构收敛」:8 个订单/明细/行级图端点已收敛到
@@ -996,6 +1005,8 @@ def api_v1_inbound_orders_fuzzy_match_image(image_id):
 
     status, score, reason = match_label_to_row(
         ocr_text, record.get('product_name', ''), record.get('specification', ''))
+    # 2026-12-16 第 0 批(绿牌不变量): 本地机器判定不得出绿牌(DeepSeek 可用时)。
+    status, reason = cap_local_green(status, reason)
 
     InboundImage.set_match(image_id, status, score or 0, reason, source='local_fuzzy')
 

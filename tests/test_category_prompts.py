@@ -550,11 +550,40 @@ class AiMatchLayerInjectionTests(_TempDb):
             mfg.return_value = fake_engine
 
             with app.test_client() as c:
-                with c.session_transaction() as s: s['operator_id'] = 1
+                with c.session_transaction() as s: s['operator_id'] = _test_operator_id()
                 r = c.post('/api/v1/shipping-orders/2/ai-match')  # 订单不存在 404,不进入 compare_rows 也可
                 # 这里虽然 404,但我们其实要 mock 到整个 ai-match 的中段;
                 # 简化策略:看 compare_rows 是否进入了,并验证 prompt 文本拼接
                 self.assertIn(r.status_code, (403, 404))  # 因为没造订单
+
+
+
+# ── 2026-12-16 A 档-1:闸门加了 is_active 复检 → operator_id 必须是真实在册的人 ──
+def _test_operator_id(role='文员'):
+    """造一个真实在册且启用的操作员(每次调都新建,避免跨临时库缓存串号)。
+
+    ⚠️ 这里自己写 SQL 而不是用 StaffDB.create():后者**不关连接** →
+    Windows 上临时库文件仍被占着 → tearDown 的 os.unlink 报 WinError 32
+    (测试红了,但跟业务无关)。自己写就必须自己 close()。
+    """
+    from models._db import get_db
+    conn = get_db()
+    try:
+        # 临时库可能没建过 staff 表(没跑 init_db 的用例)→ 兜一个最小表
+        conn.execute(
+            'CREATE TABLE IF NOT EXISTS staff ('
+            'id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, '
+            'role TEXT NOT NULL, is_active INTEGER NOT NULL DEFAULT 1, '
+            "created_at TEXT DEFAULT (datetime('now','localtime')))")
+        conn.execute(
+            "INSERT INTO staff (name, role, is_active, created_at) "
+            "VALUES (?, ?, 1, datetime('now','localtime'))",
+            ('闸门测试员', role))
+        conn.commit()
+        sid = conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+    finally:
+        conn.close()
+    return int(sid)
 
 
 if __name__ == '__main__':

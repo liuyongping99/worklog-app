@@ -25,6 +25,7 @@ from models import ProductStock, StockCount, Warehouse
 from models.audit import AuditLog
 from models.products import ProductCategory
 
+from blueprints._perm import Action, has
 from blueprints.stock import (_fetch_stock_rows, _parse_stock_query,
                               _parse_tracking, _qs, _require_operator,
                               _require_session, _resolve_warehouse)
@@ -134,6 +135,9 @@ def api_stock_zero():
     operator_id, operator_name = _require_operator()
     if operator_id is None:
         return jsonify({'success': False, 'error': '未登录,请先选择身份'}), 401
+    # 2026-12-16 A 档:归零/启停 = 改账面数或改启用状态 → 文员/调度/仓管。
+    if not has(Action.STOCK_POST):
+        return jsonify({'success': False, 'error': '无权限执行库存改账'}), 403
 
     data = _json_body()
     product_ids = data.get('product_ids') or []
@@ -229,6 +233,9 @@ def api_stock_tracking(product_id: int):
     operator_id, operator_name = _require_operator()
     if operator_id is None:
         return jsonify({'success': False, 'error': '未登录,请先选择身份'}), 401
+    # 2026-12-16 A 档:归零/启停 = 改账面数或改启用状态 → 文员/调度/仓管。
+    if not has(Action.STOCK_POST):
+        return jsonify({'success': False, 'error': '无权限执行库存改账'}), 403
 
     data = _json_body()
     enable = data.get('enable')

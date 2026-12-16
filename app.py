@@ -21,6 +21,7 @@
 import os
 import re
 import socket
+import time
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from dotenv import load_dotenv
 
@@ -75,7 +76,7 @@ def _lan_ip():
         return ''
 
 
-from flask import Flask, redirect, request, session, url_for  # noqa: E402
+from flask import Flask, current_app, redirect, request, session, url_for  # noqa: E402
 from models import init_db, Notice  # noqa: E402
 from logging_setup import init_logging  # noqa: E402
 
@@ -152,6 +153,12 @@ def create_app():
             notices = []
         return dict(all_notices=notices)
 
+    # === 模板全局:图片签名 URL(A 档 2026-12-16) ===
+    #   免登录页面(/m/*)里的 <img src="/upload/..."> 改成服务端签名,
+    #   匿名只认「签名有效且未过期」的 URL —— 详见 blueprints/_upload_sign.py。
+    from blueprints._upload_sign import upload_url as _upload_url
+    app.jinja_env.globals['upload_url'] = _upload_url
+
     # === 全局上下文：注入当前操作员 (Task 6 / T6) ===
     # 模板里直接用 {{ current_operator.name }} / {{ current_operator.role }}
     # 未登录时为 None — 模板需自行判空(登录页 login.html 不依赖此值)。
@@ -174,6 +181,43 @@ def create_app():
                 session.pop("operator_id", None)
         return dict(current_operator=op)
 
+    # === A 档(2026-12-16):作用域身份(Scoped Identity) ===
+    # /m/stock-count/identity 发的不是「完整登录」,而是**盘点专用**身份:
+    #   只能调 /api/v1/stock/counts/*(盘点录数与提交),别的写口一律 403。
+    # 目的:免登录页面给的这个身份**不能**顺手当成文员/调度用
+    #   (此前任何人 POST 一下 staff_id 就能变注文员 → 改订单/导出审计/过账全开)。
+    _SCOPE_ALLOWED = {
+        'stock_count': ('/m/stock-count', '/api/v1/stock/counts',
+                        '/static/', '/upload/', '/login', '/logout',
+                        '/favicon.ico'),
+    }
+
+    def _scope_denied(path):
+        """该路径是否**超出**当前作用域身份的授权范围(超出 → 返回 scope 名)。
+
+        过期处理:作用域身份到期 → 清掉身份,当没登录处理(交给下面的闸门)。
+        """
+        scope = session.get('op_scope')
+        if not scope:
+            return None
+        exp = session.get('op_scope_exp') or 0
+        try:
+            expired = float(exp) < time.time()
+        except (TypeError, ValueError):
+            expired = True
+        if expired:
+            session.pop('operator_id', None)
+            session.pop('op_scope', None)
+            session.pop('op_scope_exp', None)
+            return None
+        allowed = _SCOPE_ALLOWED.get(scope)
+        if not allowed:
+            return None
+        for prefix in allowed:
+            if path.startswith(prefix):
+                return None
+        return scope
+
     # === 登录闸门：保护除了 /login /logout /static /api 之外的所有页面 (T6) ===
     # 单人用场景也给登录"选身份"加一道闸门,
     # 目的:1) 记录谁在操作;2) 让多人化只需加密码层、不用改 gate。
@@ -184,8 +228,14 @@ def create_app():
 
     @app.before_request
     def _require_login():
-        # 1. 公开路径直接放行
         p = request.path
+        # A 档:作用域身份(盘点)只能访问它被授权的那几页 —— 必须**先于**公开前缀判断,
+        #   因为 /m/* 本来就在公开前缀里,否则作用域身份还能逛别的移动端页面。
+        #   ⚠️ /api/ 路径例外:API 要回 403 JSON,不能 302 跳到 HTML 页
+        #   (前端按 JSON 解析响应,收到跳转会当成「没登录」而不是「越权」)。
+        if not p.startswith('/api/') and _scope_denied(p):
+            return redirect(url_for('stock_count_mobile.mobile_stock_count_list'))
+        # 1. 公开路径直接放行
         for prefix in _AUTH_PUBLIC_PREFIXES:
             if p.startswith(prefix):
                 return None
@@ -239,29 +289,52 @@ def create_app():
     def _require_operator_for_api_mutations():
         if not request.path.startswith(_API_PREFIX):
             return None
-        if session.get("operator_id") is None:
+        op_id = session.get("operator_id")
+        if op_id is None:
             if request.method in _API_MUTATION_METHODS:
                 from flask import jsonify
                 return jsonify({'success': False, 'error': '未登录,请先选择身份'}), 401
             if request.method in _API_READ_METHODS and not _is_public_api_read(request.path):
                 from flask import jsonify
                 return jsonify({'success': False, 'error': '未登录,请先选择身份'}), 401
-        return None
+            return None
 
-    @app.before_request
-    def _mark_mobile_guest():
-        """渲染 /m/* 页面时打上「移动端匿名访客」标记。
+        # 2026-12-16 A 档:停用/离职人员的 session 在 **API 侧**也必须失效。
+        #   页面闸门(_require_login)有 is_active 复检,但它在公开前缀里
+        #   对 /api/ 路径**不执行** → 停用后 API 侧仍完全可用(实测 200)。
+        #   而 session 是 permanent(31 天有效)→ 离职员工的 cookie 还能用一周。
+        #   ⚠️ 页面端与 API 端必须一致: 页面已拦、API 没拦 = 行为不一致。
+        try:
+            from models.tasks_flow import StaffDB
+            op = StaffDB.get_by_id(op_id)
+            if not op or op.get('is_active') != 1:
+                session.pop('operator_id', None)
+                from flask import jsonify
+                return jsonify({'success': False, 'error': '身份已失效,请重新选择身份'}), 401
+        except Exception:
+            # 2026-12-16 A 档补漏(独立复核 F):**查不到人 ≠ 人还在**。
+            #   原注释写的是「不直接放行写操作」,但代码是 pass → 实际是 fail-open
+            #   (独立复核原文:「except: pass 是 fail-open(注释却称 fail-closed)」)。
+            #   现在按「身份不可验证 = 无身份」处理:
+            #   · 写操作 → 直接拒(fail-closed),并清掉不可信 session;
+            #   · 读操作 → 放行(staff 表异常时不该整站瘫),但记错误日志。
+            #   注:接了角色门的端点自己还有一道 can() 兜底(拿不到人也一律 403)。
+            if request.method in _API_MUTATION_METHODS:
+                from flask import jsonify
+                session.pop('operator_id', None)
+                current_app.logger.exception(
+                    'API 闸门:身份复检失败 → 按无身份处理,本次写操作已拒')
+                return jsonify({'success': False,
+                                'error': '身份校验失败,请重新选择身份'}), 401
+            current_app.logger.exception('API 闸门:身份复检失败(读操作放行)')
+            return None
 
-        背景:/m/* 是**有意免登录**的(微信里点链接直接用),而这些页面把图片
-        用 <img src="/upload/..."> 内联渲染。blueprints/upload.py 会对 upload/
-        加会话鉴权(避免「只拿到图片 URL 的人」匿名下载标签照/客户单据),
-        所以这里给访问过移动端页面的人发一个标记,让图片能正常加载。
-
-        标记只表示「这个人打开过移动端页面」,不代表任何身份 ——
-        真正的写操作仍然要 operator_id(见 _require_operator_for_api_mutations)。
-        """
-        if request.path.startswith('/m/'):
-            session['mobile_guest'] = True
+        # A 档:作用域身份(盘点)只能调 /api/v1/stock/counts/* —— 其余一律 403。
+        #   注意这条在「已登录」分支里:匿名本来就被上面的 401 拦掉了。
+        if _scope_denied(request.path):
+            from flask import jsonify
+            return jsonify({'success': False,
+                            'error': '当前身份仅限盘点操作,请登录后再操作其他功能'}), 403
         return None
 
     # === 缓存控制 ===

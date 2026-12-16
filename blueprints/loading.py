@@ -46,7 +46,8 @@ from blueprints.ocr_engine import (
     PaddleOCREngine, get_ocr_engine, OCR_MATCH_PROMPT_VERSION, ocr_preprocess_kind,
     _VALID_ENGINES, VALID_ENGINES_HINT,
 )
-from blueprints.ocr_pipeline import RecordImageProcessor, _OCR_LOCK, _ASYNC_JOBS
+from blueprints.ocr_pipeline import (RecordImageProcessor, _OCR_LOCK, _ASYNC_JOBS,
+                                cap_local_green)
 from blueprints import _helpers
 from models._db import get_db
 from blueprints.ocr_log import set_log_context
@@ -59,6 +60,14 @@ from blueprints.shipping import (
 )
 
 bp = Blueprint('loading', __name__)
+
+# ══ A 档(2026-12-16 · 独立复核补漏):三单写端点的角色门 ══
+# 本蓝图自己的写端点(建单/加明细/改单头/传图/AI 判定…)此前一处都没接角色门
+#   → 实测「打码」能建单、加明细、改单头、删明细。
+# 口径集中在 blueprints/_order_write_gate.py(表驱动,三单共用一张表)。
+from blueprints._order_write_gate import install_order_write_gate  # noqa: E402
+
+install_order_write_gate(bp)
 
 
 # ── 2026-12-16 第 3 批「同构收敛」:8 个订单/明细/行级图端点已收敛到
@@ -89,7 +98,8 @@ register_order_api_endpoints(bp, LOADING_ORDER_API_SPEC)
 # 装柜行为:不注入自适应提示词(2026-07-30 起 loading 不拼 CategoryPrompt;
 # 后续是否补,看准确率再说),端点显式传 with_supplement=False。
 loading_processor = RecordImageProcessor(
-    LoadingOrderImage, ocr_engine_getter=lambda name: get_ocr_engine(name))
+    LoadingOrderImage, ocr_engine_getter=lambda name: get_ocr_engine(name),
+    record_source='loading')
 
 
 # 2026-09-18: 行级图异步 OCR+AI 触发器 — 与出货 shipping._spawn_record_image_processing 同源。
@@ -918,6 +928,8 @@ def api_v1_loading_orders_fuzzy_match_image(image_id):
         extracted['ocr_text'],
         record.get('product_name', ''),
         record.get('specification', ''))
+    # 2026-12-16 第 0 批(绿牌不变量): 本地机器判定不得出绿牌(DeepSeek 可用时)。
+    status, reason = cap_local_green(status, reason)
     LoadingOrderImage.set_match(image_id, status, score or 0, reason, source='local_fuzzy')
 
     return jsonify({

@@ -47,6 +47,7 @@ from blueprints._helpers import (
     validate_weight_unit,
 )
 from blueprints.ocr_log import set_log_context
+from blueprints._perm import Action, has
 from models import OcrMatchEvent, Product
 from models._db import get_db
 from models.audit import AuditLog
@@ -89,6 +90,10 @@ class OrderApiSpec:
     order_model: Any
     record_model: Any
     image_model: Any
+    # 来源单标记 —— 三单共用 ocr_match_event,明细 id 空间重叠,
+    # 事件必须标明来源单,否则查询会取到别的单的 AI 判定(2026-12-16 第 0 批)。
+    # ⚠️ dataclass 要求「有默认值的字段」必须排在无默认值字段之后,故放在这里。
+    record_source: str = 'shipping'
     # ── 文案（刻意不统一）──
     err_record_not_found: str = '记录不存在'
     err_order_not_found: str = '订单不存在'
@@ -120,6 +125,10 @@ def register_order_api_endpoints(bp, spec: OrderApiSpec):
     # ── 1. PUT 改明细 ───────────────────────────────────────
     def api_update_record(record_id):
         """更新明细 → 200"""
+        # 2026-12-16 A 档:改单据 = 写生产数据 → 只有文员/调度/仓管。
+        #   放在**最前面**:未授权时连「记录存不存在」都不该泄露(403 vs 404)。
+        if not has(Action.EDIT_ORDER):
+            return jsonify({'success': False, 'error': '无权限修改订单'}), 403
         record = spec.record_model.get_by_id(record_id)
         if not record:
             return jsonify({'success': False, 'error': spec.err_record_not_found}), 404
@@ -173,6 +182,9 @@ def register_order_api_endpoints(bp, spec: OrderApiSpec):
     # ── 3. DELETE 删订单 ───────────────────────────────────
     def api_delete_order(order_id):
         """删除订单 → 200（有明细或图片时拒绝）"""
+        # 2026-12-16 A 档:删单是不可逆操作 → 文员/调度/仓管。
+        if not has(Action.EDIT_ORDER):
+            return jsonify({'success': False, 'error': '无权限删除订单'}), 403
         order = spec.order_model.get_by_id(order_id)
         if not order:
             return jsonify({'success': False, 'error': spec.err_order_not_found}), 404
@@ -188,6 +200,9 @@ def register_order_api_endpoints(bp, spec: OrderApiSpec):
     # ── 5. DELETE 删行级图 ──────────────────────────────────
     def api_delete_image(image_id):
         """删除记录图片 → 200"""
+        # 2026-12-16 A 档:删图 = 删证据(标签照/摆放图)→ 文员/调度/仓管。
+        if not has(Action.DELETE_IMAGE):
+            return jsonify({'success': False, 'error': '无权限删除图片'}), 403
         img = spec.image_model.get_by_id(image_id)
         if not img:
             return jsonify({'success': False, 'error': spec.err_image_not_found}), 404
@@ -205,9 +220,28 @@ def register_order_api_endpoints(bp, spec: OrderApiSpec):
     def api_manual_verify_image(image_id):
         """人工覆盖 AI 比对结果(把红牌标记为已确认)→ 200
 
-        Body (可选): {"verified": true|false}，默认 true。
-        副作用:写 <表>.human_verified + 写审计日志。
+        Body (可选): {"verified": true|false, "reason": "人工核查说明"}，默认 true。
+        副作用:写 <表>.human_verified + 写 human_verify 事件 + 写审计日志。
+
+        ⚠️ 2026-12-16 第 0 批(绿牌不变量 · 留痕完整性):
+          「绿牌 = 已核对无误」要成立, 必须留下**谁**、**何时**、**为什么**。
+          改动前有三个洞:
+            ① human_reason 从不写入 → 审核页只能显示「人工翻绿(理由未知)」
+            ② OcrMatchEvent.create 内部吞异常并**返回 None**, 调用方的
+               try/except 永远不触发 → 「事件写失败也照样置绿」
+            ③ 置绿与留痕不原子 → 留痕失败 = 绿牌没有凭据
+          现在:
+            - human_reason 一律落库(后端已支持 body.reason)
+            - 判**返回值**而不是靠异常 → 留痕失败时**不置绿**, 退回待确认并报错
+            - ⚠️ 订单级共享图(record_pk 为 NULL)没有明细行可核对,
+              ocr_match_event.record_id 是 NOT NULL → 事件本就写不进去,
+              这条路径沿用旧行为(尽力写、不阻断), 只在有 record_pk 时强制留痕。
         """
+        # 2026-12-16 A 档:人工核查 = 把红/黄牌翻成绿牌 = 唯一的「放行」动作,
+        #   谁能放行谁就该有责 → 文员/调度/仓管。
+        if not has(Action.MANUAL_VERIFY):
+            return jsonify({'success': False,
+                            'error': '无权限执行人工核查'}), 403
         img = spec.image_model.get_by_id(image_id)
         if not img:
             return jsonify({'success': False, 'error': spec.err_image_not_found}), 404
@@ -217,31 +251,54 @@ def register_order_api_endpoints(bp, spec: OrderApiSpec):
                             'error': spec.err_locked_manual_verify}), 403
         data = request.get_json(silent=True) or {}
         verified = spec.as_bool_impl(data.get('verified'), default=True)
+        human_reason = (data.get('reason') or '').strip() or None
+        record_pk = img.get('record_pk')
 
-        # 新增:append-only human_verify 事件(先读 AI 当前状态快照)
-        # 写入失败不阻断主流程 — 与 AuditLog 哲学一致
+        # append-only human_verify 事件(先读 AI 当前状态快照)
+        # ⚠️ OcrMatchEvent.create 内部吞异常并返回 None(失败) —— 必须判返回值,
+        #    只靠 try/except 那条路径永远不会触发(这是改动前的第 ② 个洞)。
+        event_id = None
         try:
             ai_snapshot = spec.image_model.get_by_id(image_id)
             ai_status = ai_snapshot.get('match_status') if ai_snapshot else None
             ai_reason = ai_snapshot.get('reason') if ai_snapshot else None
-            OcrMatchEvent.create(
+            event_id = OcrMatchEvent.create(
                 'human_verify',
-                record_id=img.get('record_pk'),  # 行级图才有 record_pk,订单级共享图为 None
+                record_id=record_pk,  # 行级图才有 record_pk,订单级共享图为 None
                 order_id=img['order_pk'],
                 image_id=image_id,
+                record_source=spec.record_source,
                 ai_match_status=ai_status,
                 ai_match_reason=ai_reason,
                 human_status='green' if verified else None,  # 取消核查不写状态
+                human_reason=human_reason,
                 human_verified_by=session.get('operator_id'),
             )
         except Exception:
-            current_app.logger.exception('human_verify 事件写库失败(不阻断)')
+            current_app.logger.exception('human_verify 事件写库异常')
+
+        if record_pk and event_id is None:
+            # 留痕失败 → 不置绿(绿牌必须有凭据), 退回待确认
+            current_app.logger.error(
+                'human_verify 事件写库失败, 不置绿: image_id=%s operator=%s',
+                image_id, session.get('operator_id'))
+            AuditLog.log(
+                'manual_verify_event_failed', spec.audit_order_entity, img['order_pk'],
+                detail={'image_id': image_id,
+                        'operator_id': session.get('operator_id')},
+            )
+            return jsonify({'success': False,
+                            'error': '核查留痕写入失败,本次确认未生效,请重试'}), 500
 
         spec.image_model.set_human_verified(image_id, verified)
         AuditLog.log(
             'manual_verify_image', spec.audit_order_entity, img['order_pk'],
-            detail={'image_id': image_id, 'human_verified': 1 if verified else 0},
+            detail={'image_id': image_id, 'human_verified': 1 if verified else 0,
+                    'human_reason': human_reason, 'event_id': event_id},
         )
+        # ⚠️ 响应体保持原样(不返回 human_reason)—— 契约快照是三单共享实现的
+        #    行为基线, 改响应体属于契约变更; 理由的价值在**落库**(审核页可显示),
+        #    不在响应里 → 落库 + 审计日志即可。
         return jsonify({'success': True, 'image_id': image_id, 'human_verified': verified})
 
     # ── 7. POST 单条警告核查 ────────────────────────────────
@@ -253,6 +310,10 @@ def register_order_api_endpoints(bp, spec: OrderApiSpec):
         - verified=false → 从 verified_warnings 移除 rule_id,警告重新弹出
         与整行 verified 字段并存:verified=1 仍代表"整行所有警告已核查"。
         """
+        # 2026-12-16 A 档:逐条「已核查」同样是人工放行动作 → 同 manual-verify。
+        if not has(Action.MANUAL_VERIFY):
+            return jsonify({'success': False,
+                            'error': '无权限执行人工核查'}), 403
         record = spec.record_model.get_by_id(record_id)
         if not record:
             return jsonify({'success': False, 'error': spec.err_record_not_found}), 404
@@ -313,16 +374,27 @@ def register_order_api_endpoints(bp, spec: OrderApiSpec):
         if img.get('record_pk'):
             record = spec.record_model.get_by_id(img['record_pk'])
 
-        def _latest_event(event_type: str, image_id_arg=None, record_id_arg=None):
+        def _latest_event(event_type: str, image_id_arg=None, record_id_arg=None,
+                          order_id_arg=None):
             """取某类型下对应 image/record 的最新事件(没事件返回 None)。"""
+            ev = None
             if image_id_arg is not None:
-                return OcrMatchEvent.get_latest_by_image(image_id_arg, event_type=event_type)
-            if record_id_arg is not None:
-                return OcrMatchEvent.get_latest_by_record(record_id_arg, event_type=event_type)
-            return None
+                ev = OcrMatchEvent.get_latest_by_image(image_id_arg, event_type=event_type)
+            elif record_id_arg is not None:
+                # ⚠️ 必须带 order_id —— 三单明细 id 空间重叠, 只按 record_id 查
+                # 会取到**别的单**同 id 记录的 AI 判定(2026-12-16 第 0 批)。
+                # (record_id, order_id) 联合实测可唯一定位单, 且对历史数据同样准确。
+                ev = OcrMatchEvent.get_latest_by_record(
+                    record_id_arg, event_type=event_type, order_id=order_id_arg)
+            if ev:
+                # record_source 是**内部标注**(这条事件属于哪一单),
+                # 不进对外响应 → 保持三单共享端点的响应契约不变。
+                ev = {k: v for k, v in ev.items() if k != 'record_source'}
+            return ev
 
         ocr_event = _latest_event('record_ocr', image_id_arg=image_id)
-        ai_event = _latest_event('ai_match', record_id_arg=img.get('record_pk'))
+        ai_event = _latest_event('ai_match', record_id_arg=img.get('record_pk'),
+                                  order_id_arg=img.get('order_pk'))
         human_event = _latest_event('human_verify', image_id_arg=image_id)
 
         def _staff_name(staff_id):
@@ -389,6 +461,11 @@ def register_order_api_endpoints(bp, spec: OrderApiSpec):
         # source 常量的唯一权威定义在 blueprints/shipping.py —— 函数内 import 避免循环依赖
         from blueprints.shipping import NO_AI_LABEL_SOURCE
 
+        # 2026-12-16 A 档补漏:往订单上挂图 = **现场采集**(只加证据,不改单据数字)
+        #   → 文员/调度/仓管/司机/搬运都可:现场拍照是搬运/司机的活,
+        #   用「改单据」口径会把现场作业卡死(移动端拷贝纸上传走的就是这条路径)。
+        if not has(Action.CAPTURE):
+            return jsonify({'success': False, 'error': '无权限上传图片'}), 403
         set_log_context(biz=spec.biz, record_id=rid, evt_src='copy_paper_upload')
         record = spec.record_model.get_by_id(rid)
         if not record:

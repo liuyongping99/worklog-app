@@ -86,7 +86,7 @@
       <div class="m-no-ai-label-area">
         {% for img in rec.label_images %}
         <div class="m-no-ai-label-thumb">
-          <img src="/upload/{{ img.relative_path }}" loading="lazy" alt="标签图">
+          <img src="{{ upload_url(img.relative_path) }}" loading="lazy" alt="标签图">
           <span class="m-no-ai-label-tag tag-label">标签</span>
         </div>
         {% endfor %}
@@ -106,7 +106,7 @@
     <div class="record-images" data-role="order-images-grid">
       {% for img in order_images %}
         <div class="record-image-cell">
-          <img src="/upload/{{ img.rel_path }}" alt="{{ img['original_name'] }}" onclick="showImgPreview(this.src)" loading="lazy">
+          <img src="{{ upload_url(img.rel_path) }}" alt="{{ img['original_name'] }}" onclick="showImgPreview(this.src)" loading="lazy">
           {% if img.source_tag %}<span class="img-source-tag">{{ img.source_tag }}</span>{% endif %}
         </div>
       {% endfor %}

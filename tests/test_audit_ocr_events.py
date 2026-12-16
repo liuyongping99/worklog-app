@@ -140,8 +140,12 @@ class AuditEndpointTests(_Base):
         # 2026-12-14:API 闸门从「只管写方法」扩到「/api/v1/ 全方法」。
         # 审计导出/聚合含 OCR 原文 + AI 原始返回 + 核查人,未登录必须 401,
         # 所以这些端点测试要先有操作人身份。
+        # 2026-12-16 A 档:① 闸门加 is_active 复检 → operator_id 得是**真实在册**的人;
+        #   ② 审计导出加了角色门(EXPORT_AUDIT = 文员/调度)→ 用文员。
+        from models.tasks_flow import StaffDB
+        self.clerk = StaffDB.create(name='审计测试员', role='文员', is_active=1)
         with self.client.session_transaction() as sess:
-            sess['operator_id'] = 1
+            sess['operator_id'] = self.clerk['id']
 
     def test_aggregate_endpoint(self):
         """aggregate 端点返 JSON,rows 至少 1 行。"""

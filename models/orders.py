@@ -8,6 +8,27 @@ from .order_placements import (
 )
 
 
+# ── 删明细时连带清 OCR/AI 事件(2026-12-16 第 0 批)────────────────────────
+def _delete_ocr_events(cursor, record_id, order_id, record_source: str):
+    """删一条明细时,把它在 ocr_match_event 里的事件一并清掉。
+
+    背景:`ocr_match_event` 是**三单共用**表,旧 DDL 上的
+    `record_id REFERENCES shipping_records(id) ON DELETE CASCADE` 是**错外键**
+    (只指向出货一张表)→ ① 入库/装柜的事件被 FK 静默拒收;
+    ② 删明细时按 record_id 误删**别的单**同 id 记录的事件。
+    2026-12-16 去掉了这个外键,级联删除随之没了 → 这里显式补回来。
+
+    ⚠️ 精确到 **(record_id, order_id, record_source)** 三元组:
+       三单明细 id 空间系统性重叠,只按 record_id 删会误伤别人的审计事件。
+    """
+    if order_id is None:
+        return
+    cursor.execute(
+        'DELETE FROM ocr_match_event '
+        'WHERE record_id = ? AND order_id = ? AND record_source = ?',
+        (record_id, order_id, record_source))
+
+
 # ── 明细「单条警告已核查」共享读写 ─────────────────────────────────────────
 # 三套订单明细(shipping_records / inbound_records / loading_order_records)都有
 # verified_warnings(JSON, NOT NULL DEFAULT '{}') 列,语义完全一致:
@@ -558,9 +579,14 @@ class ShippingRecord:
 
     @staticmethod
     def delete(record_id: int):
-        """删除单条明细"""
+        """删除单条明细(连带清掉它的 OCR/AI 事件)"""
         conn = get_db()
         cursor = conn.cursor()
+        cursor.execute('SELECT order_pk FROM shipping_records WHERE id = ?',
+                       (record_id,))
+        row = cursor.fetchone()
+        if row:
+            _delete_ocr_events(cursor, record_id, row['order_pk'], 'shipping')
         cursor.execute('DELETE FROM shipping_records WHERE id = ?', (record_id,))
         conn.commit()
         conn.close()
@@ -570,6 +596,9 @@ class ShippingRecord:
         """删除指定订单的所有明细（保留订单外壳）"""
         conn = get_db()
         cursor = conn.cursor()
+        cursor.execute('SELECT id FROM shipping_records WHERE order_pk = ?', (order_id,))
+        for _row in cursor.fetchall():
+            _delete_ocr_events(cursor, _row['id'], order_id, 'shipping')
         cursor.execute('DELETE FROM shipping_records WHERE order_pk = ?', (order_id,))
         conn.commit()
         conn.close()
@@ -966,8 +995,14 @@ class InboundRecord:
 
     @staticmethod
     def delete(record_id: int):
+        """删入库明细(连带清掉它的 OCR/AI 事件)"""
         conn = get_db()
         cursor = conn.cursor()
+        cursor.execute('SELECT order_pk FROM inbound_records WHERE id = ?',
+                       (record_id,))
+        row = cursor.fetchone()
+        if row:
+            _delete_ocr_events(cursor, record_id, row['order_pk'], 'inbound')
         cursor.execute('DELETE FROM inbound_records WHERE id = ?', (record_id,))
         conn.commit()
         conn.close()
@@ -1535,12 +1570,22 @@ class OcrMatchEvent:
         'prompt_payload', 'ai_match_status', 'ai_match_score',
         'ai_match_reason', 'ai_raw_response', 'ai_engine',
         'prompt_version', 'human_status', 'human_reason',
-        'human_verified_by', 'created_at',
+        'human_verified_by', 'created_at', 'record_source',
     }
 
     @staticmethod
-    def create(event_type: str, record_id: int, order_id: int, image_id: int = None, **fields) -> int:
-        """写一条事件。失败时 logger.error,不抛回。"""
+    def create(event_type: str, record_id: int, order_id: int, image_id: int = None,
+               record_source: str = 'shipping', **fields) -> int:
+        """写一条事件。失败时 logger.error,不抛回。**返回 None = 写失败**。
+
+        ⚠️ 2026-12-16 第 0 批:record_source 标明这条事件属于哪一单
+           ('shipping' / 'inbound' / 'loading')。三单共用本表且明细 id 空间
+           重叠,不标来源就分不清一条 record_id 属于哪一单 —— 查询侧必须按
+           source 过滤,否则会拿到**别的单**的 AI 判定。
+
+        ⚠️ 返回值语义:成功 = 事件 id(整数);失败 = None(内部吞异常,只记日志)。
+           「留痕失败」要能被调用方发现,必须判返回值,不能只靠 try/except。
+        """
         import logging
         from datetime import datetime as _dt
         from . import _db as _db_mod
@@ -1551,6 +1596,7 @@ class OcrMatchEvent:
             data = {
                 'event_type': event_type,
                 'record_id': record_id,
+                'record_source': record_source or 'shipping',
                 'order_id': order_id,
                 'image_id': image_id,
             }
@@ -1579,20 +1625,29 @@ class OcrMatchEvent:
             return None
 
     @staticmethod
-    def get_by_record(record_id: int, event_type: str = None) -> list:
-        """查某明细行的所有事件(老→新)。event_type 过滤可选。"""
+    def get_by_record(record_id: int, event_type: str = None,
+                      record_source: str = None) -> list:
+        """查某明细行的所有事件(老→新)。event_type 过滤可选。
+
+        ⚠️ 2026-12-16 第 0 批:record_source 参数用于**按来源单过滤**。
+           三单明细 id 空间重叠(入库 1125/1333 与出货同 id), 不传 source
+           就可能拿到**别的单**的事件。调用方应尽量传。
+        """
         conn = get_db()
         cursor = conn.cursor()
+        where = ['record_id = ?']
+        params = [record_id]
         if event_type:
-            cursor.execute(
-                'SELECT * FROM ocr_match_event WHERE record_id = ? AND event_type = ? ORDER BY created_at ASC, id ASC',
-                (record_id, event_type),
-            )
-        else:
-            cursor.execute(
-                'SELECT * FROM ocr_match_event WHERE record_id = ? ORDER BY created_at ASC, id ASC',
-                (record_id,),
-            )
+            where.append('event_type = ?')
+            params.append(event_type)
+        if record_source:
+            where.append('record_source = ?')
+            params.append(record_source)
+        cursor.execute(
+            'SELECT * FROM ocr_match_event WHERE ' + ' AND '.join(where)
+            + ' ORDER BY created_at ASC, id ASC',
+            params,
+        )
         rows = cursor.fetchall()
         conn.close()
         return [dict(r) for r in rows]
@@ -1621,17 +1676,31 @@ class OcrMatchEvent:
         return [dict(r) for r in rows]
 
     @staticmethod
-    def get_latest_by_record(record_id: int, event_type: str) -> dict | None:
+    def get_latest_by_record(record_id: int, event_type: str,
+                             record_source: str = None,
+                             order_id: int = None) -> dict | None:
         """取某 record 最新一条某类型事件(按 created_at DESC, id DESC 兜底)。
 
         主要给 ai_match 用(image_id=NULL,不能按图查)。
+
+        ⚠️ 2026-12-16 第 0 批:必须传 record_source —— 三单明细 id 空间重叠,
+           不传就会取到**别的单**同 id 记录的 AI 判定(实测: 入库记录 671
+           查出来的是出货记录 671 的 AI 事件)。
         """
         conn = get_db()
         cursor = conn.cursor()
+        where = ['record_id = ?', 'event_type = ?']
+        params = [record_id, event_type]
+        if order_id is not None:
+            where.append('order_id = ?')
+            params.append(order_id)
+        if record_source:
+            where.append('record_source = ?')
+            params.append(record_source)
         cursor.execute(
-            'SELECT * FROM ocr_match_event WHERE record_id = ? AND event_type = ? '
-            'ORDER BY created_at DESC, id DESC LIMIT 1',
-            (record_id, event_type),
+            'SELECT * FROM ocr_match_event WHERE ' + ' AND '.join(where)
+            + ' ORDER BY created_at DESC, id DESC LIMIT 1',
+            params,
         )
         row = cursor.fetchone()
         conn.close()
@@ -1901,8 +1970,14 @@ class LoadingOrderRecord:
 
     @staticmethod
     def delete(record_id: int):
+        """删装柜明细(连带清掉它的 OCR/AI 事件)"""
         conn = get_db()
         cursor = conn.cursor()
+        cursor.execute('SELECT order_pk FROM loading_order_records WHERE id = ?',
+                       (record_id,))
+        row = cursor.fetchone()
+        if row:
+            _delete_ocr_events(cursor, record_id, row['order_pk'], 'loading')
         cursor.execute('DELETE FROM loading_order_records WHERE id = ?', (record_id,))
         conn.commit()
         conn.close()

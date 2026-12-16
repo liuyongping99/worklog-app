@@ -39,6 +39,7 @@ from models import ProductStock, StockCount, StockCountItem, Warehouse
 from models.audit import AuditLog
 from models.products import ProductCategory
 
+from blueprints._perm import Action, has
 from blueprints.stock import (_require_operator, _require_session,
                               _resolve_warehouse)
 from blueprints.stock_counting import (CountError, MODE_INVENTORY, MODE_ZERO,
@@ -584,6 +585,10 @@ def api_count_submit(count_id: int):
     operator_id, operator_name = _require_operator()
     if operator_id is None:
         return jsonify({'success': False, 'error': '未登录,请先选择身份'}), 401
+    # 2026-12-16 A 档:提交盘点 = 写 adjust 流水(改账面数)→ 文员/调度/仓管。
+    #   ⚠️ 录数(POST items)不拦 —— 录数只是草稿,提交才是改账。
+    if not has(Action.STOCK_POST):
+        return jsonify({'success': False, 'error': '无权限执行库存改账'}), 403
 
     count = StockCount.get_by_id(count_id)
     if not count:

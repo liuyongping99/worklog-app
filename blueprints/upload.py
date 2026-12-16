@@ -13,8 +13,9 @@
 """
 import os
 
-from flask import Blueprint, send_from_directory, session, jsonify
+from flask import Blueprint, request, send_from_directory, session, jsonify
 
+from blueprints._upload_sign import verify_signature
 from models._paths import BASE_DIR as _AUTH_BASE_DIR, UPLOAD_ROOT as _AUTH_UPLOAD_ROOT
 
 bp = Blueprint('upload', __name__)
@@ -32,20 +33,26 @@ _BLOCKED_PREFIXES = ('voice-debug',)
 
 @bp.before_request
 def _require_session_for_upload():
-    """upload/ 下的文件不是公开资源 —— 需要「已登录」或「移动端匿名访客」。
+    """upload/ 下的文件不是公开资源 —— 需要「已登录」或**有效签名**。
 
     为什么不是纯公开:upload/ 里是出货/入库标签照、客户单据、内部录音,
     路径一旦从别处泄漏出去(截图、转发、日志)就能被匿名直接取走。
 
-    为什么保留「移动端匿名访客」豁免:/m/* 的页面是**有意免登录**的
-    (微信里点链接直接用),而这些页面把图片用 <img src="/upload/..."> 直接
-    内联渲染 —— 若强制登录,移动端整页图片全挂。
-    app.py 在渲染 /m/* 页面时会打上 session['mobile_guest'] 标记,
-    所以「先打开过移动端页面的人」能正常看图,「只拿到 URL 的人」取不到。
+    ⚠️ 2026-12-16 A 档改法(此前这里是「或 mobile_guest」):
+       mobile_guest 是个**全局布尔** —— 任何人访问一次 /m/ 就被打上,
+       之后就能下载 upload/ 下**任意**文件(实测 1.15MB 标签照 200 直接取走)。
+       「只拿到 URL 的人取不到」这个设计意图**根本没成立**。
+       现在改成**签名 URL**:免登录页面由服务端给每个图片 URL 附 HMAC 签名
+       + 过期时间,签名绑定**具体路径** → 拿到 A 图的签名下不了 B 图,
+       外传的链接过期后自动失效。已登录用户走老路直接放行。
     """
-    if session.get('operator_id') is None and not session.get('mobile_guest'):
-        return jsonify({'success': False, 'error': '未登录,请先选择身份'}), 401
-    return None
+    if session.get('operator_id') is not None:
+        return None
+    rel = (request.path[len('/upload/'):]
+           if request.path.startswith('/upload/') else '')
+    if verify_signature(rel, request.args.get('sig', ''), request.args.get('exp', '')):
+        return None
+    return jsonify({'success': False, 'error': '未登录,请先选择身份'}), 401
 
 
 @bp.route('/upload/<path:filepath>')

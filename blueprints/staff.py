@@ -16,6 +16,8 @@ from flask import Blueprint, render_template, request, redirect, url_for, flash
 
 from models.tasks_flow import StaffDB, VehicleDB
 
+from blueprints._perm import Action, has
+
 
 bp = Blueprint("staff", __name__)
 
@@ -62,6 +64,12 @@ def staff_add():
 
     role 不在 6 个枚举里 → 拒掉,不让入库。
     """
+    # 2026-12-16 A 档补漏(独立复核发现):人员档案 = 权限的源头。
+    #   此前任何登录者都能 POST /staff/add 建出 role=调度 的账号
+    #   → 再登录就拿到高权限(改订单/导出审计/库存改账)→ 提权链。
+    if not has(Action.MANAGE_STAFF):
+        flash("无权限维护人员档案", "error")
+        return redirect(url_for("staff.staff_list"))
     name = request.form.get("name", "").strip()
     role = request.form.get("role", "").strip()
     if not name:
@@ -85,6 +93,12 @@ def staff_add():
 @bp.route("/staff/update/<int:sid>", methods=["POST"])
 def staff_update(sid: int):
     """更新人员 — name + role 都允许改,但 role 仍必须在 6 选 1。"""
+    # 2026-12-16 A 档补漏(独立复核发现):人员档案 = 权限的源头。
+    #   此前任何登录者都能 POST /staff/add 建出 role=调度 的账号
+    #   → 再登录就拿到高权限(改订单/导出审计/库存改账)→ 提权链。
+    if not has(Action.MANAGE_STAFF):
+        flash("无权限维护人员档案", "error")
+        return redirect(url_for("staff.staff_list"))
     existing = StaffDB.get_by_id(sid)
     if not existing:
         flash("人员不存在", "error")
@@ -118,6 +132,12 @@ def staff_delete(sid: int):
     注意:即使该人员正在被某 task 的 driver_id/operator_id/coder_id 引用,
     软删不会触发 FK ON DELETE SET NULL(因为行还在)。
     """
+    # 2026-12-16 A 档补漏(独立复核发现):人员档案 = 权限的源头。
+    #   此前任何登录者都能 POST /staff/add 建出 role=调度 的账号
+    #   → 再登录就拿到高权限(改订单/导出审计/库存改账)→ 提权链。
+    if not has(Action.MANAGE_STAFF):
+        flash("无权限维护人员档案", "error")
+        return redirect(url_for("staff.staff_list"))
     s = StaffDB.get_by_id(sid)
     if not s:
         flash("人员不存在", "error")
@@ -134,6 +154,12 @@ def staff_delete(sid: int):
 @bp.route("/staff/enable/<int:sid>", methods=["POST"])
 def staff_enable(sid: int):
     """恢复停用人员 → is_active=1。"""
+    # 2026-12-16 A 档补漏(独立复核发现):人员档案 = 权限的源头。
+    #   此前任何登录者都能 POST /staff/add 建出 role=调度 的账号
+    #   → 再登录就拿到高权限(改订单/导出审计/库存改账)→ 提权链。
+    if not has(Action.MANAGE_STAFF):
+        flash("无权限维护人员档案", "error")
+        return redirect(url_for("staff.staff_list"))
     s = StaffDB.get_by_id(sid)
     if not s:
         flash("人员不存在", "error")

@@ -44,6 +44,64 @@ _ASYNC_JOBS = {}
 _OCR_LOCK = threading.Lock()
 
 
+# ── 绿牌不变量(2026-12-16 第 0 批)─────────────────────────────────
+# 绿牌 =「已核对无误」—— 必须有**核对者**。核对者只有两个:
+#   ① DeepSeek 判定成功   ② 人工确认(manual-verify)
+# 本地 RapidFuzz 是**机器**判定, 单独不构成核对者。
+#
+# ⚠️ 为什么要有这一层(2026-12-16 复审实测发现):
+#   第 2 批把「AI 比对不可用 → 不得出绿牌」的封顶**只写在 classify() 内部**,
+#   而 4 个「手动重跑本地」端点(/fuzzy-match ×3、/re-ocr)直接调
+#   match_label_to_row(), **绕过了封顶** → 降级黄牌被一键改写成绿牌,
+#   且 reason 里的降级留痕被抹掉(事后完全看不出该图曾在 AI 不可用时判过黄牌)。
+#   现在把封顶提到模块级, 让 classify() 与 4 个手动端点共用同一口径。
+
+# 降级标记 —— 与第 2 批 classify() 内联的文案逐字一致, 不改既有前端 hover 提示。
+GREEN_CAP_REASON = '[AI 比对不可用,已降级本地模糊匹配,未获最终确认]'
+
+
+def deepseek_configured() -> bool:
+    """DeepSeek 是否配置了 API key(决定本地匹配能否直出绿牌)。
+
+    口径与 classify() 内的 `getattr(ds, 'API_KEY', '')` 保持一致:
+      - 配了 key → AI 可用 → 本地 RapidFuzz 只是**兜底**, 机器判定不得出绿牌
+      - 没配 key → 本地匹配是**唯一**判定源 → 行为不变
+        (第 2 批既定口径:「未配 key 的用户行为不变」)
+    """
+    try:
+        ds = get_ocr_engine('deepseek')
+        return bool(getattr(ds, 'API_KEY', ''))
+    except Exception:
+        logger.warning('读取 DeepSeek 配置失败, 按「未配置」处理')
+        return False
+
+
+def cap_local_green(status, reason, *, force_cap=False):
+    """本地 RapidFuzz 的绿牌封顶(2026-12-16 第 0 批 · 绿牌不变量)。
+
+    Args:
+        status:  本地匹配原始结论 'green'|'yellow'|'red'|''。
+        reason:  本地匹配的中文依据。
+        force_cap: True = 无条件封顶(用于「DeepSeek 配了 key 但本次调用失败」
+                   的降级场景, 此时不必再读环境变量)。
+
+    Returns:
+        (status, reason): 需要封顶时 status 降为 'yellow',
+                          reason 末尾**追加**降级标记(保留依据, 不覆盖历史)。
+
+    ⚠️ 只改**结论**, 不改 score —— score 是相似度(客观), status 是结论(业务)。
+    """
+    if status != 'green':
+        return status, reason
+    if not force_cap and not deepseek_configured():
+        # 用户压根没配 DeepSeek key → 本地匹配是唯一判定源, 行为不变
+        return status, reason
+    new_reason = reason or ''
+    if GREEN_CAP_REASON not in new_reason:
+        new_reason = (new_reason + ' ' + GREEN_CAP_REASON).strip()
+    return 'yellow', new_reason
+
+
 # ── 私有 helper ──────────────────────────────────────────────────
 
 def _append_blur_reason_if_low_conf(image_model, image_id, avg_conf, threshold=0.5):
@@ -138,13 +196,18 @@ class RecordImageProcessor:
     默认 = ocr_pipeline 模块内的 get_ocr_engine。
     """
 
-    def __init__(self, image_model, ocr_engine_getter=None):
+    def __init__(self, image_model, ocr_engine_getter=None, record_source='shipping'):
         # 契约(image_model 必须实现):
         #   get_by_id(image_id) -> dict | None
         #   set_match(image_id, status, score, reason, source=...) -> None
         #   set_bg_color(image_id, bg_color) -> None
+        #
+        # ⚠️ record_source(2026-12-16 第 0 批):三单共用 ocr_match_event,
+        #    而三单明细 id 空间重叠 → 事件必须标明来源单, 否则查询会取到
+        #    **别的单**同 id 记录的 AI 判定。取值 'shipping'/'inbound'/'loading'。
         self.image_model = image_model
         self._get_ocr_engine = ocr_engine_getter if ocr_engine_getter is not None else get_ocr_engine
+        self.record_source = record_source or 'shipping'
 
     # ── 核心方法 1:OCR + 背景色 ──────────────────────────────
     def extract_ocr(self, filepath, record=None, *, image_id=None, use_cached=True):
@@ -298,10 +361,11 @@ class RecordImageProcessor:
                 record.get('product_name', ''),
                 record.get('specification', ''),
             )
-            if deepseek_failed and status == 'green':
-                status = 'yellow'
-                reason = ((reason or '')
-                          + ' [AI 比对不可用,已降级本地模糊匹配,未获最终确认]')
+            if deepseek_failed:
+                # 2026-12-16 第 0 批: 封顶口径统一到模块级 cap_local_green,
+                # 与 4 个手动重跑端点(/fuzzy-match ×3、/re-ocr)同源 ——
+                # 否则那 4 条路径会绕过封顶, 把降级黄牌一键改写成绿牌。
+                status, reason = cap_local_green(status, reason, force_cap=True)
             return {
                 'status': status or '', 'score': score, 'reason': reason or '',
                 'source': 'local_fuzzy', 'prompt_text': '', 'raw_response': '',
@@ -357,6 +421,7 @@ class RecordImageProcessor:
             OcrMatchEvent.create(
                 'record_ocr',
                 record_id=rid, order_id=order_id, image_id=image_id,
+                record_source=self.record_source,
                 ocr_text=ocr_text, ocr_engine='paddleocr',
                 ai_engine=source_label or 'local_fuzzy',
                 ai_match_status=status or None,
@@ -373,6 +438,7 @@ class RecordImageProcessor:
                 OcrMatchEvent.create(
                     'ai_match',
                     record_id=rid, order_id=order_id, image_id=image_id,
+                    record_source=self.record_source,
                     ocr_text=ocr_text, ocr_engine='paddleocr',
                     prompt_payload=result['prompt_text'],
                     ai_engine='deepseek',

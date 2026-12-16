@@ -405,7 +405,16 @@
     {% endif %}
     {% endwith %}
 
-    {% block content %}{% endblock %}
+    {# 2026-12-16 A 档补漏:移动端页面是免登录可看的,但**写操作**(拍照/确认/点数)
+   需要身份 —— 否则匿名点下去只会拿到 401「未登录」,现场根本没法作业。
+   → 未登录时在所有 /m/* 页面顶部给一个「选我」入口(带 next,登录后回到本页)。 #}
+{% if not current_operator and request.path.startswith('/m/') %}
+<div class="m-op-hint">
+    <a href="{{ url_for('auth.login', next=request.full_path) }}">👤 选我 —— 拍照 / 确认 / 点数需要记录操作人</a>
+</div>
+{% endif %}
+
+{% block content %}{% endblock %}
 
 <!-- ========== 公共图片预览弹框 ========== -->
 <div class="img-preview-modal" id="imgPreviewModal" style="display:none;position:fixed;top:0;left:0;width:100%;height:100%;background:rgba(0,0,0,0.85);z-index:99999;align-items:center;justify-content:center;cursor:pointer;">

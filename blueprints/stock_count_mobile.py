@@ -28,15 +28,19 @@
 """
 import io
 import re
+import threading
+import time
 from datetime import datetime as _datetime
 
 from flask import (Blueprint, abort, current_app, jsonify, render_template,
                    request, session)
 
 from models import StockCount, StockCountItem, Warehouse
+from models.audit import AuditLog
 from models.products import ProductCategory
 from models.tasks_flow import StaffDB
 
+from blueprints._perm import Action, can
 from blueprints.ocr_log import set_log_context
 from blueprints.stock import _resolve_warehouse
 # 复用阶段 5 的 payload 构造 + 仓库名映射(同一套形状,PC / 手机长得一样)
@@ -46,6 +50,53 @@ bp = Blueprint('stock_count_mobile', __name__)
 
 # 状态 → 中文标签(与 blueprints/stock_count.py 的 STATUS_LABELS 一致)
 STATUS_LABELS = {'open': '进行中', 'closed': '已提交'}
+
+# ── 身份收敛(A 档 2026-12-16)──────────────────────────────────────
+# 此前:POST /m/stock-count/identity {"staff_id": N} → 直接写 session['operator_id']
+#   → 任何人都能**铸造**任意身份(包括文员)→ 拿到全套权限
+#     (改订单 / 导出审计 / 过账 / 提交盘点)。
+#   实测:免登录页把在册员工的 id+姓名+角色**全部渲染进 HTML**,批量尝试毫无阻力。
+#
+# 现在收敛成三条:
+#   ① 角色门 —— 只有「能盘点」的人(文员/仓管,见 can(COUNT))能领这个身份;
+#   ② 作用域 —— 发的是**盘点专用** session:只能调 /api/v1/stock/counts/*,
+#      改订单 / 导出审计 / 过账一律 403(app.py 的 _scope_denied 统一拦);
+#   ③ 限流 —— 同会话 60 秒 3 次、同 IP 10 分钟 20 次。
+#
+# ⚠️ 「选人即登录」是本产品的既定模型(见 blueprints/auth.py),/login 同样不校验密码。
+#    这里**不改**那个模型(那是另一批的活,需要产品决策),只把**免登录页面能顺手
+#    拿到的**这个入口的权限半径收到「盘点」这一件事上。
+SCOPE_NAME = 'stock_count'
+SCOPE_TTL = 12 * 3600          # 作用域身份有效期(秒)
+_RATE_SESSION_WINDOW = 60      # 同会话限流窗口(秒)
+_RATE_SESSION_MAX = 3          # 同会话窗口内最多领几次
+_RATE_IP_WINDOW = 600          # 同 IP 限流窗口(秒)
+_RATE_IP_MAX = 20              # 同 IP 窗口内最多领几次
+_ip_hits = {}                   # ip → [时间戳, ...]
+_rate_lock = threading.Lock()
+
+
+def _rate_ok_ip(ip):
+    """同 IP 限流。返回 False = 该 IP 现在不该再领身份。
+
+    ⚠️ 计数在**进程内存**里 —— 单进程部署下有效;将来多进程/多实例部署
+    要换成 Redis 之类的共享计数(否则每个进程各算各的,上限会翻倍)。
+    """
+    now = time.time()
+    with _rate_lock:
+        hits = [t for t in _ip_hits.get(ip, [])
+                if now - t < _RATE_IP_WINDOW]
+        if len(hits) >= _RATE_IP_MAX:
+            _ip_hits[ip] = hits
+            return False
+        hits.append(now)
+        _ip_hits[ip] = hits
+        # 顺手把过期的 IP 摘掉(防内存无限长)
+        if len(_ip_hits) > 512:
+            for k in list(_ip_hits):
+                if not [t for t in _ip_hits[k] if now - t < _RATE_IP_WINDOW]:
+                    _ip_hits.pop(k, None)
+    return True
 
 
 # ── 小工具 ──────────────────────────────────────────────────────────
@@ -163,9 +214,11 @@ def mobile_stock_count_list():
         categories=_flat_categories(),
         operator=_current_operator(),
         now_label=_datetime.now().strftime('%m-%d'),
+        # 2026-12-16 A 档:只列**能盘点**的人(文员/仓管)——
+        #   名单本身也是信息面(全公司 id+姓名+角色),不该整份渲染给免登录页面。
         staff_list=[{'id': int(s['id']), 'name': s.get('name') or '',
                      'role': s.get('role') or ''}
-                    for s in StaffDB.get_active()],
+                    for s in StaffDB.get_active() if can(s, Action.COUNT)],
     )
 
 
@@ -203,12 +256,18 @@ def mobile_stock_count_detail(count_id: int):
 # ── 端点 · 选身份(A7)────────────────────────────────────────────────
 @bp.route('/m/stock-count/identity', methods=['POST'])
 def mobile_identity():
-    """选身份(写 session.operator_id)。
+    """选身份 —— 发一个**盘点专用**的受限身份(不是完整登录态)。
 
     为什么移动端要这一步:`/m/*` 免登录是「页面能直接打开」的意思,
     但盘点是**改账** —— A7 要求 audit_log 能回答「谁改的」。
-    这里复用现成的「选人即登录」模型(和 `/login` 一个口径),
-    选完之后所有 `/api/v1/stock/counts/*` 调用都自带操作员。
+
+    ⚠️ 2026-12-16 A 档(收敛):此前这个端点直接把 staff_id 写进 session['operator_id'],
+    等于「任何人都能变注文员」→ 改订单/导出审计/过账全开(实测)。
+    现在:① 只有能盘点的人能领(角色门);② 领到的是**作用域**身份,只能盘点;
+         ③ 有频次限制;④ 写审计日志。详见文件头的「身份收敛」注释块。
+
+    已经是完整登录态的人(在 PC 上登录过)再点「选我」→ **保持完整登录语义**
+    (等同 /login 切换身份),不降级成作用域身份,否则文员会被莫名降权。
     """
     data = request.get_json(silent=True) or {}
     # ⚠️ JSON 里的 staff_id 可能是 int → 统一转 str 再 strip
@@ -224,12 +283,50 @@ def mobile_identity():
     if not staff or staff.get('is_active') != 1:
         return jsonify({'success': False, 'error': '该人员不存在或已停用'}), 400
 
+    now = time.time()
+    # 已经是完整登录态(不是作用域身份)?→ 走 /login 的老语义(换人,不降权)
+    _full_session = (session.get('operator_id') is not None
+                     and not session.get('op_scope'))
+    if not _full_session:
+        # ① 角色门:只有「能盘点」的人(文员/仓管)能领这个受限身份
+        if not can(staff, Action.COUNT):
+            return jsonify({'success': False,
+                            'error': '该角色没有盘点权限,请换一位文员或仓管'}), 403
+        # ③ 限流:同 IP + 同会话
+        if not _rate_ok_ip(request.remote_addr or '-'):
+            return jsonify({'success': False,
+                            'error': '操作过于频繁,请稍后再试'}), 429
+        picks = [t for t in (session.get('identity_picks') or [])
+                 if now - t < _RATE_SESSION_WINDOW]
+        if len(picks) >= _RATE_SESSION_MAX:
+            return jsonify({'success': False,
+                            'error': '操作过于频繁,请稍后再试'}), 429
+        picks.append(now)
+        session['identity_picks'] = picks
+
     session['operator_id'] = int(staff['id'])
-    session.permanent = True
+    if _full_session:
+        session.permanent = True
+        session.pop('op_scope', None)
+        session.pop('op_scope_exp', None)
+    else:
+        # ② 发**作用域**身份:只能盘点(其余写口由 app.py 的 _scope_denied 拦)
+        session['op_scope'] = SCOPE_NAME
+        session['op_scope_exp'] = int(now) + SCOPE_TTL
+        session.permanent = False      # 受限身份不该是 31 天长命 cookie
+    try:
+        AuditLog.log('mobile_identity', 'staff', int(staff['id']),
+                     detail={'scope': (None if _full_session else SCOPE_NAME),
+                             'ttl': SCOPE_TTL,
+                             'ip': request.remote_addr or '-'})
+    except Exception:
+        current_app.logger.exception('移动端选身份:审计写入失败')
     return jsonify({'success': True,
                     'operator': {'id': int(staff['id']),
                                  'name': staff.get('name') or '',
-                                 'role': staff.get('role') or ''}})
+                                 'role': staff.get('role') or ''},
+                    'scope': (None if _full_session else SCOPE_NAME),
+                    'expires_in': SCOPE_TTL})
 
 
 # ── 端点 · 拍照辅助(OCR 预填)────────────────────────────────────────

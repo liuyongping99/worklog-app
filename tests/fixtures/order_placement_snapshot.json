@@ -189,6 +189,47 @@
     },
     "status": 200
   },
+  "inbound::upload_404": {
+    "body": {
+      "error": "record not found",
+      "success": false
+    },
+    "status": 404
+  },
+  "inbound::upload_base64_unsupported": {
+    "body": {
+      "error": "no image provided",
+      "success": false
+    },
+    "status": 400
+  },
+  "inbound::upload_locked": {
+    "body": {
+      "error": "order locked",
+      "success": false
+    },
+    "status": 403
+  },
+  "inbound::upload_no_image": {
+    "body": {
+      "error": "no image provided",
+      "success": false
+    },
+    "status": 400
+  },
+  "inbound::upload_ok": {
+    "body": {
+      "count": 1,
+      "images": [
+        {
+          "circles": [],
+          "image": "<path>"
+        }
+      ],
+      "success": true
+    },
+    "status": 201
+  },
   "loading::delete_404": {
     "body": {
       "error": "摆放图不存在",
@@ -379,6 +420,53 @@
     },
     "status": 200
   },
+  "loading::upload_404": {
+    "body": {
+      "error": "记录不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "loading::upload_base64_ok": {
+    "body": {
+      "count": 1,
+      "images": [
+        {
+          "circles": [],
+          "image": "<path>"
+        }
+      ],
+      "success": true
+    },
+    "status": 201
+  },
+  "loading::upload_locked": {
+    "body": {
+      "error": "该订单已锁定，无法上传摆放图",
+      "success": false
+    },
+    "status": 403
+  },
+  "loading::upload_no_image": {
+    "body": {
+      "error": "未提供图片",
+      "success": false
+    },
+    "status": 400
+  },
+  "loading::upload_ok": {
+    "body": {
+      "count": 1,
+      "images": [
+        {
+          "circles": [],
+          "image": "<path>"
+        }
+      ],
+      "success": true
+    },
+    "status": 201
+  },
   "shipping::delete_404": {
     "body": {
       "error": "摆放图不存在",
@@ -568,5 +656,52 @@
       "success": true
     },
     "status": 200
+  },
+  "shipping::upload_404": {
+    "body": {
+      "error": "记录不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "shipping::upload_base64_ok": {
+    "body": {
+      "count": 1,
+      "images": [
+        {
+          "circles": [],
+          "image": "<path>"
+        }
+      ],
+      "success": true
+    },
+    "status": 201
+  },
+  "shipping::upload_locked": {
+    "body": {
+      "error": "该订单已锁定，无法上传摆放图",
+      "success": false
+    },
+    "status": 403
+  },
+  "shipping::upload_no_image": {
+    "body": {
+      "error": "未提供图片",
+      "success": false
+    },
+    "status": 400
+  },
+  "shipping::upload_ok": {
+    "body": {
+      "count": 1,
+      "images": [
+        {
+          "circles": [],
+          "image": "<path>"
+        }
+      ],
+      "success": true
+    },
+    "status": 201
   }
 }

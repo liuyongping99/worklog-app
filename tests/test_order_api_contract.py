@@ -246,6 +246,13 @@ class OrderApiContractTests(unittest.TestCase):
                         '%s/images/%d/manual-verify' % (pre, iid), {})
             self._check('manual_verify_off', kind, 'POST',
                         '%s/images/%d/manual-verify' % (pre, iid), {'verified': False})
+            # ⚠️ 2026-12-16 第 0 档:字符串假值用例 ——
+            #   快照里原来只有**真布尔**(True/False),对 as_bool 的强弱没有鉴别力:
+            #   弱版 bool('false') → True(取消核查变成确认核查)照样能过快照。
+            #   加这一条才真正锁住「字符串假值 = 假」。
+            self._check('manual_verify_str_false', kind, 'POST',
+                        '%s/images/%d/manual-verify' % (pre, iid),
+                        {'verified': 'false'})
 
             # 5. POST verify-warning
             self._check('verify_warning_404', kind, 'POST',
