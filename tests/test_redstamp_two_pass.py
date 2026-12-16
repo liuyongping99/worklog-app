@@ -1,158 +1,107 @@
-"""PaddleOCREngine `redstamp` 预处理两遍 OCR 取优单测。
+"""KIND_REDSTAMP 单遍 R 通道 OCR 契约单测（2026-12-15 收敛）。
 
-背景(2026-08-28 订单 TD-2026-08-28-001):
-纯胶 / 0.6白软纯胶 行级图(image 3621)实际标注「软」字,但走 redstamp 预处理后
-被 _suppress_red_stamp 误擦成白色 → OCR 漏字。
+背景:
+  2026-12-15 实测 49 张白名单样本:四遍取优(原图/擦除/锐化/灰度) 43/49,
+  纯 R 通道单遍 47/49,且 0 例「四遍对、R 错」。四遍取优的 _pick_best_of_n
+  首键 \\d+\\.\\d+ 不查边界,把 10.8/6.6 当合法厚度,字符更长反而胜出
+  → 事件 #5778(图 10894)漏判。故收敛为 R 通道单遍 + 缺厚度时锐化窄兜底。
 
-15 张同类样本验证:60% 在 redstamp 擦除后反而比原图 OCR 漏字更多。
-原图 OCR 通常保留更多字段(只是红章盖住的字会被错读),擦除后偶尔能修对
-红章盖住的字(2841 案例)但代价是普遍漏字。
-
-修复方向:extract_text / extract_text_with_conf 在 KIND_REDSTAMP 分支里
-OCR 两次(原图 + 擦除图),按字段数 / 字符总数 / 已知字段前缀数综合择优。
-
-测试要点:
-- mock PaddleOCR 实例,精确控制两次 OCR 的返回
-- 验证函数返回的是「字段更多」的一次结果,不是擦除图(漏字)
-- 验证擦除图明明字段更多时,优先选擦除图(2841 场景)
+    1. redstamp 主路径只跑 1 遍 OCR,输入为 R 通道图
+    2. R 通道无「数字.数字」厚度 → 补跑锐化兜底,锐化有厚度才替换
+    3. R 通道已有厚度 → 不补跑锐化(零额外开销)
+    4. 非 redstamp 路径只调一次 OCR
 """
 import unittest
 from unittest.mock import MagicMock, patch
+
+import numpy as np
 
 from blueprints.ocr_engine import PaddleOCREngine
 
 
 def _ocr_return(*texts):
     """构造 PaddleOCR `ocr()` 返回值, 每个 text 是 (text, confidence) 元组。"""
-    res = [[[[0, 0], [t, 0.95]] for t in texts]]
-    return res
+    return [[[[0, 0], [t, 0.95]] for t in texts]]
 
 
-def _patch_pipeline(engine, np_return=None):
-    """组合 patch 让 bytes → numpy 解码成功(参考 test_paddleocr_wrinkle_param)。"""
-    fake_img = MagicMock(name='PIL_Image')
-    fake_img.convert.return_value = fake_img
-    np_mock = np_return if np_return is not None else MagicMock(name='np_array')
-    return [
-        patch('blueprints.ocr_engine.Image.open', return_value=fake_img),
-        patch('blueprints.ocr_engine.np.array', return_value=np_mock),
-    ]
+class RedstampSinglePassTests(unittest.TestCase):
+    """redstamp 单遍 R 通道契约 — 4 项覆盖。"""
 
-
-class RedstampTwoPassTests(unittest.TestCase):
-    """redstamp 路径两遍 OCR 取优 — 3 项核心覆盖。"""
-
-    def _make_engine(self):
-        engine = PaddleOCREngine.__new__(PaddleOCREngine)
+    def _make_engine(self, side_effect):
+        engine = PaddleOCREngine()
+        engine._ensure_model = MagicMock()
+        engine._resize_if_needed = MagicMock(
+            return_value=np.zeros((100, 100, 3), dtype=np.uint8))
         engine._ocr = MagicMock(name='_ocr')
-        engine._wrinkle_ocr = MagicMock(name='_wrinkle_ocr')
+        engine._ocr.ocr = MagicMock(side_effect=side_effect)
         return engine
 
-    def test_redstamp_picks_more_lines_when_stamping_removes_field(self):
-        """场景 1:擦除图漏字段(0.6白色软性 → 0.6白色),应保留原图(0.6白色软性)。
+    def test_redstamp_single_pass_uses_r_channel(self):
+        """场景 1:redstamp 主路径只跑 1 遍 OCR,且输入走 R 通道。"""
+        eng = self._make_engine([_ocr_return('品名：纯胶', '规格：0.6黑色')])
+        with patch('blueprints.ocr_engine.detect_red_stamp_ratio',
+                   return_value=(0.08, True)), \
+                patch('blueprints.ocr_engine._r_channel_for_redstamp',
+                      side_effect=lambda img: img) as mock_r:
+            text, _conf = eng.extract_text_with_conf(
+                b'fake', preprocess_kind='redstamp', product_name='纯胶')
+        self.assertIn('0.6黑色', text)
+        self.assertEqual(eng._ocr.ocr.call_count, 1,
+                         'redstamp 已收敛为单遍,不应再跑多遍取优')
+        self.assertEqual(mock_r.call_count, 1, '单遍输入必须来自 R 通道')
 
-        模拟:
-        - ocr.ocr(img_np, cls=True) → ['品名：高弹纯胶', '规格：0.6白色软性']  (原图完整)
-        - ocr.ocr(擦除图, cls=True) → ['品名：高弹纯胶', '规格：0.6白色']    (  (漏「软性」)
+    def test_redstamp_missing_thickness_falls_back_to_sharp(self):
+        """场景 2:R 无厚度 → 补跑锐化,锐化有厚度时替换。"""
+        eng = self._make_engine([
+            _ocr_return('品名：纯胶', '规格：黑色'),        # R 通道丢厚度
+            _ocr_return('品名：纯胶', '规格：0.6黑色'),     # 锐化兜底
+        ])
+        with patch('blueprints.ocr_engine.detect_red_stamp_ratio',
+                   return_value=(0.08, True)):
+            text, _conf = eng.extract_text_with_conf(
+                b'fake', preprocess_kind='redstamp', product_name='纯胶')
+        self.assertIn('0.6黑色', text,
+                      '锐化兜底读出厚度,应替换 R 通道无厚度结果')
+        self.assertEqual(eng._ocr.ocr.call_count, 2,
+                         'R 单遍 + 缺厚度时锐化兜底各 1 遍')
 
-        期望 extract_text_with_conf 返回「0.6白色软性」(原图版本)。
-        """
-        engine = self._make_engine()
-        # 第一次调用 ocr() 返回原图结果,第二次返回擦除图结果
-        engine._ocr.ocr.side_effect = [
-            _ocr_return('品名：高弹纯胶', '规格：0.6白色软性'),
-            _ocr_return('品名：高弹纯胶', '规格：0.6白色'),
-        ]
-        np_mock = MagicMock(name='np_array_orig')
-        np_mock.__eq__ = lambda self, other: True  # 让 np.all(pre==img) 之类比较失败
-        # 让 _suppress_red_stamp 返回值 ≠ 输入(否则擦除没效果)
-        # _suppress_red_stamp 会真跑,这里让它返回原图(因为 mock 了 cv2)
-        # 实际测试里我们要的是「两次 ocr 返回不同结果」
+    def test_extract_text_missing_thickness_falls_back_to_sharp(self):
+        """场景 2b:extract_text 出口同样走锐化兜底(两出口同构)。"""
+        eng = self._make_engine([
+            _ocr_return('品名：纯胶', '规格：黑色'),
+            _ocr_return('品名：纯胶', '规格：0.6黑色'),
+        ])
+        with patch('blueprints.ocr_engine.detect_red_stamp_ratio',
+                   return_value=(0.08, True)):
+            text = eng.extract_text(
+                b'fake', preprocess_kind='redstamp', product_name='纯胶')
+        self.assertIn('0.6黑色', text)
+        self.assertEqual(eng._ocr.ocr.call_count, 2)
 
-        patches = _patch_pipeline(engine, np_mock)
-        with patch.object(engine, '_ensure_model'), \
-             patch.object(engine, '_resize_if_needed', return_value=b'data'), \
-             patches[0], patches[1]:
-            # _suppress_red_stamp 是真实函数,会基于 numpy 返回新图。
-            # 它对 magic mock 数组做 cv2 操作会抛异常,被 except 返回原图
-            # → 两次 ocr 都会得到 side_effect[0]
-            # 这里我们改用 patch _suppress_red_stamp
-            pass
-
-        # 重新设计: 直接 patch _suppress_red_stamp 返回不同 numpy mock
-        np_orig = MagicMock(name='np_orig')
-        np_pre = MagicMock(name='np_pre')
-        with patch.object(engine, '_ensure_model'), \
-             patch.object(engine, '_resize_if_needed', return_value=b'data'), \
-             patch('blueprints.ocr_engine.Image.open') as mock_open, \
-             patch('blueprints.ocr_engine.np.array', side_effect=[np_orig, np_pre]), \
-             patch('blueprints.ocr_engine._suppress_red_stamp',
-                   side_effect=lambda *a, **kw: np_pre):
-            # 【2026-09-02】升 3-pass: 原图 + 擦除图 + 锐化图(同构于 extract_text)
-            # 锐化版 mock 等同 orig 版本 — 本测试焦点在 2-pass 取优保留原图逻辑。
-            engine._ocr.ocr.side_effect = [
-                _ocr_return('品名：高弹纯胶', '规格：0.6白色软性'),  # orig
-                _ocr_return('品名：高弹纯胶', '规格：0.6白色'),      # pre(擦除)
-                _ocr_return('品名：高弹纯胶', '规格：0.6白色软性'),  # sharp(等同 orig)
-                _ocr_return('品名：高弹纯胶', '规格：0.6白色软性'),  # gray(等同 orig, 2026-10-07 加)
-            ]
-            text, conf = engine.extract_text_with_conf(b'fake', preprocess_kind='redstamp')
-
-        self.assertIn('软性', text,
-            '原图 OCR 含「软性」,擦除图漏字段,合并应保留原图结果')
-        self.assertEqual(text.count('\n') + 1, 2)
-
-    def test_redstamp_picks_pre_when_pre_has_more_lines(self):
-        """场景 2:擦除图字段更多(2841 案例,1.2白色从无到有),应选擦除图。
-
-        模拟:
-        - ocr.ocr(原图) → ['品名：环保杂胶', '规格：', '白色', '手感', '中性']  (4 行)
-        - ocr.ocr(擦除图) → ['品名：环保杂胶', '规格：', '1.2白色', '手感', '中性'] (4 行,但 '1.2白色' 字段更全)
-
-        期望保留 '1.2白色'。
-        """
-        engine = self._make_engine()
-        np_orig = MagicMock(name='np_orig')
-        np_pre = MagicMock(name='np_pre')
-        with patch.object(engine, '_ensure_model'), \
-             patch.object(engine, '_resize_if_needed', return_value=b'data'), \
-             patch('blueprints.ocr_engine.Image.open'), \
-             patch('blueprints.ocr_engine.np.array', side_effect=[np_orig, np_pre]), \
-             patch('blueprints.ocr_engine._suppress_red_stamp',
-                   side_effect=lambda *a, **kw: np_pre):
-            # 【2026-09-02】升 3-pass: 原图 + 擦除图 + 锐化图
-            # 锐化版 mock 等同擦除版本(保留 1.2 字段)—— 本测试焦点是
-            # "擦除图多字段时应选擦除"的择优逻辑。
-            engine._ocr.ocr.side_effect = [
-                _ocr_return('品名：环保杂胶', '规格：', '白色', '手感', '中性'),  # orig(漏 1.2)
-                _ocr_return('品名：环保杂胶', '规格：', '1.2白色', '手感', '中性'),  # pre(有 1.2)
-                _ocr_return('品名：环保杂胶', '规格：', '1.2白色', '手感', '中性'),  # sharp(等同 pre)
-                _ocr_return('品名：环保杂胶', '规格：', '白色', '手感', '中性'),    # gray(等同 orig, 2026-10-07 加)
-            ]
-            text, conf = engine.extract_text_with_conf(b'fake', preprocess_kind='redstamp')
-
-        self.assertIn('1.2白色', text,
-            '擦除图 OCR 多出 1.2 厚度字段,合并应保留擦除图结果')
+    def test_redstamp_with_thickness_no_extra_sharp(self):
+        """场景 3:R 已有厚度 → 不补跑锐化(零额外开销)。"""
+        eng = self._make_engine([_ocr_return('品名：纯胶', '规格：0.6黑色')])
+        with patch('blueprints.ocr_engine.detect_red_stamp_ratio',
+                   return_value=(0.08, True)):
+            text, _conf = eng.extract_text_with_conf(
+                b'fake', preprocess_kind='redstamp', product_name='纯胶')
+        self.assertIn('0.6黑色', text)
+        self.assertEqual(eng._ocr.ocr.call_count, 1,
+                         'R 通道已读出厚度,不应再补跑锐化')
 
     def test_non_redstamp_path_does_not_call_twice(self):
-        """场景 3:非 redstamp 路径不调两次 OCR(避免性能回归)。
-
-        验证 KIND_GLARE / preprocess_kind=None 路径只调一次 _ocr.ocr()。
-        KIND_FORM_NOLINES 内部按 4-row + 6-row 多带切分,会调多次 ocr — 不在
-        本测试范围(性能约束已在 form_nolines 自带测试覆盖)。
-        """
-        engine = self._make_engine()
+        """场景 4:非 redstamp 路径(None / glare)只调一次 OCR。"""
+        engine = self._make_engine([_ocr_return('hello')])
         for kind in (None, 'glare'):
-            engine._ocr.ocr.reset_mock()
-            engine._ocr.ocr.return_value = _ocr_return('hello')
-            np_mock = MagicMock(name='np_array')
-            with patch.object(engine, '_ensure_model'), \
-                 patch.object(engine, '_resize_if_needed', return_value=b'data'), \
-                 patch('blueprints.ocr_engine.Image.open'), \
-                 patch('blueprints.ocr_engine.np.array', return_value=np_mock):
-                engine.extract_text_with_conf(b'fake', preprocess_kind=kind)
-            self.assertEqual(engine._ocr.ocr.call_count, 1,
-                f'preprocess_kind={kind!r} 应只调一次 ocr, 实际 {engine._ocr.ocr.call_count} 次')
+            with self.subTest(kind=kind):
+                engine._ocr.ocr.reset_mock()
+                engine._ocr.ocr.side_effect = [_ocr_return('hello')]
+                with patch('blueprints.ocr_engine.detect_red_stamp_ratio',
+                           return_value=(0.0002, False)):
+                    engine.extract_text_with_conf(b'fake', preprocess_kind=kind)
+                self.assertEqual(engine._ocr.ocr.call_count, 1,
+                    f'preprocess_kind={kind!r} 应只调一次 ocr, '
+                    f'实际 {engine._ocr.ocr.call_count} 次')
 
 
 if __name__ == '__main__':

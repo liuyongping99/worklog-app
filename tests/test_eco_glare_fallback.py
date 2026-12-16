@@ -92,7 +92,7 @@ class EcoGlareFallbackHelperTests(unittest.TestCase):
 
 
 class EcoGlareFallbackOutletTests(unittest.TestCase):
-    """两出口同构：redstamp 四遍无厚度 → 第 5 遍 glare 补厚度。"""
+    """两出口同构：redstamp R 单遍无厚度 → glare 补厚度。"""
 
     @staticmethod
     def _engine(side_effect):
@@ -107,10 +107,13 @@ class EcoGlareFallbackOutletTests(unittest.TestCase):
     def _run(self, outlet):
         # glare pass 输出与线上 3350 实测同构的四行（品名/型号/规格/1.4黑色）
         glare = _fake_lines(['品名：', '18P三文治中硬', '规格：', '1.4黑色'])
-        passes = [_fake('规格：4黑色')] * 4 + [glare]
+        # R 单遍无厚度 + glare 兜底(隔离锐化兜底,聚焦 eco glare 行为)
+        passes = [_fake('规格：4黑色'), glare]
         eng = self._engine(passes)
         with mock.patch('blueprints.ocr_engine.detect_red_stamp_ratio',
                         return_value=(0.004, True)), \
+                mock.patch.object(PaddleOCREngine, '_redstamp_sharp_fallback',
+                                  side_effect=lambda lines, confs, img, ocr: (lines, confs)), \
                 mock.patch('blueprints.ocr_engine._preprocess_for_kind',
                            side_effect=lambda img, k: img), \
                 mock.patch('blueprints.ocr_engine._sharpen_for_ocr',
@@ -125,7 +128,7 @@ class EcoGlareFallbackOutletTests(unittest.TestCase):
                     b'x', preprocess_kind=KIND_REDSTAMP,
                     product_name='环保三文治')
         self.assertIn('1.4', text)
-        self.assertEqual(eng._ocr.ocr.call_count, 5)
+        self.assertEqual(eng._ocr.ocr.call_count, 2)
 
     def test_extract_text_uses_glare_fallback(self):
         self._run('text')

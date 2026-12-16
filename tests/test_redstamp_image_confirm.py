@@ -193,15 +193,15 @@ class EndToEndRoutingTests(unittest.TestCase):
         self.assertEqual(eng._ocr.ocr.call_count, 1,
                          '无红章降级后应只跑 1 遍 default')
 
-    def test_with_stamp_runs_multi_pass(self):
-        """有红章 → 仍走 redstamp 多遍取优(>1 遍)。"""
+    def test_with_stamp_runs_single_pass(self):
+        """有红章 → redstamp 单遍 R 通道(2026-12-15 收敛,不再多遍取优)。"""
         eng = self._engine('品名：纯胶\n规格：1.2黑软纯胶')
         with mock.patch('blueprints.ocr_engine.detect_red_stamp_ratio',
                         return_value=(0.08, True)):
             eng.extract_text(b'x', preprocess_kind=KIND_REDSTAMP,
                              product_name='纯胶')
-        self.assertGreater(eng._ocr.ocr.call_count, 1,
-                           '有红章应走 redstamp 多遍')
+        self.assertEqual(eng._ocr.ocr.call_count, 1,
+                           '有红章应走 redstamp 单遍 R 通道')
 
     def test_with_conf_also_downgrades(self):
         """extract_text_with_conf 与 extract_text 同构:无红章同样降级。"""

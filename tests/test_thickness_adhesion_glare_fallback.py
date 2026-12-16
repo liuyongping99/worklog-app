@@ -103,7 +103,7 @@ class AdhesionGlareFallbackTests(unittest.TestCase):
 
 
 class AdhesionOutletTests(unittest.TestCase):
-    """两出口同构:redstamp 四遍输出粘连 → 第 5 遍 glare 补回干净厚度。"""
+    """两出口同构:redstamp R 单遍输出粘连 → glare 补回干净厚度。"""
 
     @staticmethod
     def _engine(side_effect):
@@ -119,8 +119,8 @@ class AdhesionOutletTests(unittest.TestCase):
         return eng
 
     def _run(self, outlet):
-        # 前 4 遍 redstamp 输出粘连,第 5 遍 glare 输出干净
-        passes = [_fake_lines(ADHERED)] * 4 + [_fake_lines(GLARE_OK)]
+        # R 单遍输出粘连 + glare 输出干净
+        passes = [_fake_lines(ADHERED), _fake_lines(GLARE_OK)]
         eng = self._engine(passes)
         with mock.patch('blueprints.ocr_engine._preprocess_for_kind',
                         side_effect=lambda img, k: img), \
@@ -137,7 +137,7 @@ class AdhesionOutletTests(unittest.TestCase):
                     product_name='环保HA猪皮纹')
         self.assertIn('0.6-014', text)
         self.assertNotIn('0.64014', text)
-        self.assertEqual(eng._ocr.ocr.call_count, 5)
+        self.assertEqual(eng._ocr.ocr.call_count, 2)
 
     def test_extract_text_uses_adhesion_fallback(self):
         self._run('text')

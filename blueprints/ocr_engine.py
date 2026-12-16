@@ -927,6 +927,38 @@ class PaddleOCREngine(BaseOCREngine):
                 r'(?<![\d.])1(' + alt + r')(?=[\u4e00-\u9fff]|mm)')
         return cls._TABLE_LINE_LEADING_ONE_RE.sub(r'\1', text)
 
+    def _redstamp_sharp_fallback(self, lines, confs, img_np, ocr):
+        """redstamp R 通道单遍缺厚度 → 补跑锐化版取优（2026-12-15）。
+
+        单遍收敛后实测发现纯 R 通道会丢掉「印刷体+手写厚度」样本的手写数字
+        （fixture 50e06c26：原图『小色』、锐化『小4色』、R 通道『色』完全无数字）。
+        锐化版是历史三遍里对手写数字唯一有效的 pass。故窄触发兜底：
+        仅当 R 通道输出没有任何「数字.数字」厚度时，补跑一遍锐化取优
+        （锐化有厚度模式，或当前完全无数字而锐化有数字时才替换）。
+        正常 R 通道已有厚度 → 零额外开销。两出口必须同构调用。
+        """
+        try:
+            import re as _re_sf
+            if lines and any(_re_sf.search(r'\d+\.\d+', _l or '') for _l in lines):
+                return lines, confs
+            sharp_lines, sharp_confs = self._collect(
+                ocr.ocr(_sharpen_for_ocr(img_np), cls=True))
+            if not sharp_lines:
+                return lines, confs
+            sharp_has_thickness = any(
+                _re_sf.search(r'\d+\.\d+', _l or '') for _l in sharp_lines)
+            cur_has_digit = any(_re_sf.search(r'\d', _l or '') for _l in (lines or []))
+            sharp_has_digit = any(
+                _re_sf.search(r'\d', _l or '') for _l in sharp_lines)
+            if sharp_has_thickness or (sharp_has_digit and not cur_has_digit):
+                return self._pick_best_of_n([
+                    (lines, confs),
+                    (sharp_lines, sharp_confs),
+                ])
+        except Exception as e:
+            logger.debug('redstamp 锐化兜底失败,沿用原结果: %s', e)
+        return lines, confs
+
     def _eco_glare_fallback(self, lines, confs, img_np, ocr, product_name=None):
         """环保族反光兜底（2026-12-15）：redstamp 取优后仍读不出「数字.数字」时，
         补跑一遍 glare（反光抑制）整图 OCR 与原结果取优。
@@ -1217,40 +1249,23 @@ class PaddleOCREngine(BaseOCREngine):
                     img_np = resized
                 ocr = self._ocr
                 if kind == KIND_REDSTAMP:
-                    # 【2026-08-28】红章擦除 60% 样本漏字(误擦「软性」等标签文字)。
-                    # OCR 两次取优: 原图通常保留更多字段, 擦除图偶尔修对红章盖住的字。
-                    # 【2026-09-02】加第 3 遍 OCR = 锐化版,捕捉「环保杂胶/杂胶/纯胶」
-                    # 等橡胶类商品常见的「印刷体+手写体」混排 — 工人手填厚度数字时
-                    # PaddleOCR 弱,不同锐化参数能抓不同字符(r2p200 → 「4」,r4p300 → 「1」)。
-                    # 三遍 OCR 整体取优:按 (line_count, total_chars, prefix_bonus)
-                    # 打分,同分时原图胜(更保守)。
-                    # 详见 memory: ocr-handwritten-paddleocr-fallback-2026-09-02
-                    # 【2026-09-14】打分首键加 thickness_pattern(数字.数字),让擦除图
-                    # 修对的 0.8 厚度压过原图 928 错读;附行级修补把 orig 品名行拼回去
-                    # (擦除图常把品名前缀 LB 一并擦掉,见 test_redstamp_thickness_pattern_pick
-                    # + extract_text_with_conf 同款分支)。
-                    orig_lines, orig_confs = self._collect(ocr.ocr(img_np, cls=True))
-                    pre = _preprocess_for_kind(img_np, kind)
-                    pre_lines, pre_confs = self._collect(ocr.ocr(pre, cls=True))
-                    sharp = _sharpen_for_ocr(img_np)
-                    sharp_lines, sharp_confs = self._collect(ocr.ocr(sharp, cls=True))
-                    # 【2026-10-07】灰度 pass:直接对原图 RGB 转灰度去掉红色
-                    # 通道污染,实测 order 1001 record 6029「0.舌」→ 「0.6」
-                    # 直接修复。**不要用红章擦除版做灰度**(红章擦除把小数点
-                    # 一起擦掉变成 06,见 record 5952 实测)。
-                    # 【2026-12-15】升级为纯 R 通道 pass(替换灰度,净开销≈0):
-                    # 灰度三通道加权(R 仅 0.299)红章仍留灰影;纯 R 通道让红章
-                    # 淡出、保住章下黑字。实测 59 张零退化 + 多修 4 张,
-                    # golden set 5491/5714/5614 三条 pending 全救回。
-                    # R 通道单遍 1.72s < 灰度 1.75s < 原图 2.37s,不增加耗时。
-                    gray_lines, gray_confs = self._collect(
+                    # 【2026-12-15】redstamp 收敛为「纯 R 通道单遍」:四遍取优
+                    # (原图/擦除/锐化/灰度)实测反不如 R 通道单遍:
+                    #   - 49 张白名单批量:R-only 47/49 vs 四遍取优 43/49,
+                    #     且 0 例「四遍对、R 错」;
+                    #   - 四遍取优的 _pick_best_of_n 首键 \d+\.\d+ 不查边界,
+                    #     `10.8`/`6.6` 与 `0.8`/`0.6` 同分后靠字符数胜出,
+                    #     `6.6` 不在表格线纠正域 → 真漏判(事件 #5778/图 10894);
+                    #   - 原图/擦除/锐化三遍均无独立价值:擦除会连章下黑字一起
+                    #     抹掉,锐化只在无章降级样本命中。
+                    # 红章墨在 R 通道接近白底、黑字保留,单遍 1.72s < 灰度 1.75s
+                    # < 原图 2.37s,省约 75% 耗时。
+                    # 防回归:tests/test_redstamp_two_pass.py / test_rchannel_redstamp_restore.py
+                    lines, confs = self._collect(
                         ocr.ocr(_r_channel_for_redstamp(img_np), cls=True))
-                    lines, confs = self._pick_best_of_n([
-                        (orig_lines, orig_confs),
-                        (pre_lines, pre_confs),
-                        (sharp_lines, sharp_confs),
-                        (gray_lines, gray_confs),
-                    ])
+                    # 【2026-12-15】缺厚度时锐化兜底(保手写数字能力,窄触发)
+                    lines, confs = self._redstamp_sharp_fallback(
+                        lines, confs, img_np, ocr)
                     # 【2026-12-15】环保族塑料膜反光兜底（缺厚度小数才补跑 glare）
                     lines, confs = self._eco_glare_fallback(
                         lines, confs, img_np, ocr, product_name)
@@ -1258,26 +1273,6 @@ class PaddleOCREngine(BaseOCREngine):
                     # 与 extract_text_with_conf 严格同构。
                     lines, confs = self._thickness_adhesion_glare_fallback(
                         lines, confs, img_np, ocr)
-                    # 行级修补:winner 含厚度但首行短于 orig → 从 orig 借首行
-                    # 必须与 extract_text_with_conf 的 KIND_REDSTAMP 分支严格同构。
-                    # 判定:winner 首行不是 orig 首行的子串(说明品名前缀 LB 等被擦除)。
-                    if lines and orig_lines and lines is not orig_lines:
-                        import re as _re_fix
-                        winner_has_thickness = any(
-                            _re_fix.search(r'\d+\.\d+', _l) for _l in lines)
-                        orig_first = orig_lines[0]
-                        winner_first = lines[0] if lines else ''
-                        # winner 首行不是 orig 首行的子串 → 修补(借 orig 首行)
-                        if (winner_has_thickness
-                                and winner_first
-                                and orig_first not in winner_first
-                                and orig_first != winner_first):
-                            # 2026-12-14 修重复行:orig 首行(品名)本就在 winner 里时
-                            # 不再借用——原先无条件 prepend,环保磅布三文治 2×2 表格
-                            # 会输出两遍品名行(img 5495: '18P环保磅布三文治' ×2)。
-                            if orig_first not in lines:
-                                lines = [orig_first] + [
-                                    _l for _l in lines if _l != winner_first]
                 else:
                     # KIND_GLARE:环保族走「原图+glare 双遍取优」,非环保族单遍
                     dual = self._eco_glare_dual_pass(img_np, ocr, product_name)
@@ -1371,66 +1366,19 @@ class PaddleOCREngine(BaseOCREngine):
                     img_np = resized
                 ocr = self._ocr
                 if kind == KIND_REDSTAMP:
-                    # 【2026-08-28】与 extract_text 一致:红章擦除 60% 漏字,
-                    # OCR 两次取优(原图+擦除图)。
-                    # 【2026-09-02】三遍 OCR(原图+擦除+锐化),与 extract_text 严格同构,
-                    # 见 extract_text 的 KIND_REDSTAMP 注释 + memory
-                    # ocr-handwritten-paddleocr-fallback-2026-09-02。
-                    orig_lines, orig_confs = self._collect(ocr.ocr(img_np, cls=True))
-                    pre = _preprocess_for_kind(img_np, kind)
-                    pre_lines, pre_confs = self._collect(ocr.ocr(pre, cls=True))
-                    sharp = _sharpen_for_ocr(img_np)
-                    sharp_lines, sharp_confs = self._collect(ocr.ocr(sharp, cls=True))
-                    # 【2026-10-07】灰度 pass:直接对原图 RGB 转灰度去掉红色
-                    # 通道污染,实测 order 1001 record 6029「0.舌」→ 「0.6」
-                    # 直接修复。**不要用红章擦除版做灰度**(红章擦除把小数点
-                    # 一起擦掉变成 06,见 record 5952 实测)。
-                    # 【2026-12-15】升级为纯 R 通道 pass(替换灰度,净开销≈0):
-                    # 灰度三通道加权(R 仅 0.299)红章仍留灰影;纯 R 通道让红章
-                    # 淡出、保住章下黑字。实测 59 张零退化 + 多修 4 张,
-                    # golden set 5491/5714/5614 三条 pending 全救回。
-                    # R 通道单遍 1.72s < 灰度 1.75s < 原图 2.37s,不增加耗时。
-                    gray_lines, gray_confs = self._collect(
+                    # 【2026-12-15】与 extract_text 严格同构:redstamp 收敛为
+                    # 纯 R 通道单遍(四遍取优选错、耗时多,详见 extract_text 同款注释)。
+                    lines, confs = self._collect(
                         ocr.ocr(_r_channel_for_redstamp(img_np), cls=True))
-                    lines, confs = self._pick_best_of_n([
-                        (orig_lines, orig_confs),
-                        (pre_lines, pre_confs),
-                        (sharp_lines, sharp_confs),
-                        (gray_lines, gray_confs),
-                    ])
+                    # 【2026-12-15】缺厚度时锐化兜底(与 extract_text 同构)
+                    lines, confs = self._redstamp_sharp_fallback(
+                        lines, confs, img_np, ocr)
                     # 【2026-12-15】环保族塑料膜反光兜底（与 extract_text 同构）
                     lines, confs = self._eco_glare_fallback(
                         lines, confs, img_np, ocr, product_name)
                     # 【2026-12-15】厚度吞色号粘连兜底（与 extract_text 严格同构）
                     lines, confs = self._thickness_adhesion_glare_fallback(
                         lines, confs, img_np, ocr)
-                    # 【2026-09-14】行级修补:擦除/锐化图常把品名前缀(LB 等)一并擦掉,
-                    # 而原图保留了完整品名行;打分函数只择一 → winner 含厚度但缺品名。
-                    # 修补规则:winner 含 数字.数字 厚度行 + 首行短于 orig 最长行 ≥3 字符
-                    # → 用 orig 最长行(通常是品名)替换 winner 首行。
-                    # 与 extract_text 的 KIND_REDSTAMP 分支严格同构(见对应注释)。
-                    if lines and orig_lines and lines is not orig_lines:
-                        import re as _re_fix
-                        winner_has_thickness = any(
-                            _re_fix.search(r'\d+\.\d+', _l) for _l in lines)
-                        orig_first = orig_lines[0]
-                        winner_first = lines[0] if lines else ''
-                        # winner 首行不是 orig 首行子串 → 修补(借 orig 首行)
-                        if (winner_has_thickness
-                                and winner_first
-                                and orig_first not in winner_first
-                                and orig_first != winner_first):
-                            # 原位替换(2026-12-14 修重复行,与 extract_text 同构)
-                            if orig_first not in lines:
-                                lines = [orig_first] + [
-                                    _l for _l in lines if _l != winner_first]
-                                # confs 同步:借用 orig 首行置信度,其余用 winner 原置信度
-                                orig_first_conf = (orig_confs[0]
-                                                   if orig_confs else 0.95)
-                                tail_confs = confs[1:] if len(confs) > 1 else []
-                                confs = [orig_first_conf] + tail_confs
-                                if len(confs) != len(lines):
-                                    confs = [0.95] * len(lines)
                 else:
                     # KIND_GLARE:与 extract_text 同构,环保族双遍取优
                     dual = self._eco_glare_dual_pass(img_np, ocr, product_name)
