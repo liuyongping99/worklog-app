@@ -262,8 +262,8 @@
         <button type="button" class="modal-close" onclick="closeStockReverseModal()">&times;</button>
         <div class="modal-title">↩ 红字冲销</div>
         <div class="sp-body" id="stockReverseBody"></div>
-        <div class="sp-modal-actions">
-            <button type="button" class="btn sp-btn-cancel" onclick="closeStockReverseModal()">取消</button>
+        <div class="sp-modal-actions" id="stockReverseActions">
+            <button type="button" class="btn sp-btn-cancel" id="stockReverseCancelBtn" onclick="closeStockReverseModal()">取消</button>
             <button type="button" class="btn sp-btn-danger" id="stockReverseConfirmBtn" onclick="confirmStockReverse()">确认冲销</button>
         </div>
     </div>
@@ -675,21 +675,44 @@ function openStockReverseModal(orderId) {
         .then(function(r) { return r.json(); })
         .then(function(d) {
             if (!d.success) { _spToast(d.error || '查询过账状态失败', true); return; }
-            var rows = 0, qty = 0;
+            // ⭐ 2026-12-16:逐行区分「已冲销 / 未冲销」。
+            //   冲销是追加 :rev 流水、正向流水仍在 → state='posted' 的行里含已冲销行。
+            //   后端 item.is_reversed 与之同口径;不区分会把 5 冲 1 未冲显示成「已扣减 6 行」,
+            //   诱导用户点必然 409 的确认按钮。
+            var rows = 0, revRows = 0, qty = 0, revQty = 0;
             (d.items || []).forEach(function(it) {
-                // ⚠️ 取**绝对值**:阶段 9 之后出货/装柜的 posted_quantity 是负数
-                //   (扣减),直接显示会变成「已扣减 1 行 / -1212.5」—— 读着别扭。
-                //   入库的正数取绝对值后不变 → 入库路径显示与阶段 3 逐字一致。
-                if (it.state === 'posted') { rows++; qty += Math.abs(Number(it.posted_quantity || 0)); }
+                if (it.state !== 'posted') return;
+                rows++;
+                // ⚠️ 取绝对值:出货/装柜 posted_quantity 是负数(扣减),正数取绝对值不变。
+                var absq = Math.abs(Number(it.posted_quantity || 0));
+                if (it.is_reversed) { revRows++; revQty += absq; }
+                else { qty += absq; }
             });
-            if (!rows) { _spToast('本单没有可冲销的入账流水', true); return; }
+            var liveRows = rows - revRows;
+            if (!liveRows) { _spToast('本单已全部冲销,没有可冲销的行', true); return; }
+
+            // ⭐ 2026-12-16:部分冲销只冲「剩余未冲」的行,已冲销行一动不动。
+            //   后端 reverse_order 按 uniq_key:rev 逐行过滤,与本口径一致。
             _stockReverseCtx.orderId = orderId;
-            var html = '<div class="sp-reverse-warn">'
-                + '本单已' + STOCK_BIZ.verb + ' <b>' + rows + '</b> 行 / <b>' + _spFmtQty(qty) + '</b>（折算后）。<br>'
-                + '冲销后：这 ' + rows + ' 行会写入<b>反向流水</b>，库存余额回到<b>' + STOCK_BIZ.verb + '前</b>。<br>'
-                + '⚠ 原记录永久保留（红字冲销，不删不改）；冲销过的行不能再重新' + STOCK_BIZ.verb + ' —— 要改单据请改源头重新建单。'
-                + '</div>';
+            var partial = revRows > 0;
+            var html = '<div class="sp-reverse-warn">';
+            if (partial) {
+                html += '本单已' + STOCK_BIZ.verb + ' <b>' + rows + '</b> 行，其中 <b>' + revRows
+                     + '</b> 行已冲销、<b>' + liveRows + '</b> 行未冲销。<br>'
+                     + '本次<b>仅冲销剩余 ' + liveRows + ' 行</b> / <b>' + _spFmtQty(qty)
+                     + '</b>（折算后）；已冲销的 ' + _spFmtQty(revQty) + ' 一动不动。<br>'
+                     + '全部冲平后本单才标记「已冲销」。';
+            } else {
+                html += '本单已' + STOCK_BIZ.verb + ' <b>' + rows + '</b> 行 / <b>' + _spFmtQty(qty) + '</b>（折算后）。<br>'
+                     + '冲销后：这 ' + rows + ' 行会写入<b>反向流水</b>，库存余额回到<b>' + STOCK_BIZ.verb + '前</b>。';
+            }
+            html += '<br>⚠ 原记录永久保留（红字冲销，不删不改）；冲销过的行不能再重新' + STOCK_BIZ.verb
+                 + ' —— 要改单据请改源头重新建单。';
+            html += '</div>';
             document.getElementById('stockReverseBody').innerHTML = html;
+            // 有未冲行就允许确认(逐次冲到全平);确认按钮始终显示。
+            document.getElementById('stockReverseConfirmBtn').style.display = '';
+            document.getElementById('stockReverseCancelBtn').textContent = '取消';
             document.getElementById('stockReverseModal').classList.add('show');
         })
         .catch(function(e) { _spToast('查询失败:' + e.message, true); });

@@ -572,7 +572,8 @@ def _posting_note(spec, posted_n, skipped_n, already_n):
 
 
 # ── 红字冲销 ──────────────────────────────────────────────────────
-def reverse_order(spec, order_id, operator_id=None, operator_name=''):
+def reverse_order(spec, order_id, operator_id=None, operator_name='',
+                  only_records=None):
     """红字冲销一次过账(入库 / 出货扣减 / 装柜扣减 —— 三者同构)。
 
     ⚠️ **红字冲销,不删不改**:原流水一行不动,新写一条 quantity 取负的流水,
@@ -584,6 +585,14 @@ def reverse_order(spec, order_id, operator_id=None, operator_name=''):
        入库原流水是正数 → 冲销是负数(库存退回来);
        出货/装柜原流水是负数 → 冲销是正数(库存也退回来)。
        同一段代码天然正确,**不需要按 sign 分支**。
+
+    ⭐ 2026-12-16 **部分冲销**:默认只冲「当前还没被冲销」的正向流水
+       (按 `uniq_key:rev` 是否存在的逐行判据,与 has_live/A6 守卫同口径)。
+       - 6 行里 5 行已冲 → 本次只冲剩余 1 行,已冲的 5 行一动不动。
+       - 全部冲平后按钮消失、再点 409(没有可冲行)。
+       - 批次状态:本单**全部冲平**才标 reversed;仍有未冲行则保持 posted。
+     已冲行天然被 `:rev` UNIQUE 键挡住,即使调用方误传也不会重复冲。
+     `only_records` 保留给将来「指定行冲销」,当前所有调用方不传。
     """
     order_id = int(order_id)
     conn = _tx_conn()
@@ -604,19 +613,27 @@ def reverse_order(spec, order_id, operator_id=None, operator_name=''):
         if not originals:
             raise PostingError(f'该{spec.label}没有可冲销的过账流水', 409)
 
-        already_revs = conn.execute(
-            "SELECT COUNT(*) n FROM stock_ledger WHERE biz_type = ? AND order_pk = ? "
-            'AND is_reversal = 1',
-            (spec.biz_type, order_id)).fetchone()['n']
-        if already_revs:
-            raise PostingError(f'该{spec.label}已冲销,不能重复冲销', 409)
+        # ⭐ 2026-12-16 部分冲销:只挑「当前还没被冲销」的正向流水。
+        #   判据 = 正向 uniq_key 的 :rev 是否已存在(与 has_live/item.is_reversed 同口径)。
+        #   已冲行即使被误传进 only_records 也会被这里滤掉 → 天然防重复冲销。
+        existing_rev_keys = {r[0] for r in conn.execute(
+            "SELECT uniq_key FROM stock_ledger WHERE biz_type = ? AND order_pk = ? "
+            'AND is_reversal = 1', (spec.biz_type, order_id)).fetchall()}
+        to_reverse = [o for o in originals
+                      if f"{o['uniq_key']}:rev" not in existing_rev_keys]
+        if only_records is not None:
+            wanted = {int(x) for x in only_records}
+            to_reverse = [o for o in to_reverse if int(o['record_id']) in wanted]
+        if not to_reverse:
+            raise PostingError(f'该{spec.label}没有可冲销的流水'
+                               '(已全部冲销或所选行均已冲销)', 409)
 
         occurred_at = (order.get('date') or '').strip()
         reversed_rows = []
         reversed_qty = 0.0
         not_tracking = []
 
-        for orig in originals:
+        for orig in to_reverse:
             rev_key = f"{orig['uniq_key']}:rev"
             qty = -float(orig['quantity'])
             pid = int(orig['product_id'])
@@ -659,16 +676,25 @@ def reverse_order(spec, order_id, operator_id=None, operator_name=''):
                     'internal_total': float(row['quantity']),
                 })
 
-        # 批次状态:该单的批次全部标「已冲销」(批次本身不删)
-        # ⚠️ 标**全部** 'posted' 批次,不只是挂了流水的那些 ——
-        #   「补过账」会留下多个批次,漏标会让 A6 解锁守卫继续拦着。
+        # ⭐ 2026-12-16 批次状态:本单**全部冲平**才标 reversed。
+        #   部分冲销(仍有未冲行)时保持 posted —— 否则会出现「徽章已冲销、
+        #   却还有可冲行」的矛盾,也与 can_reverse/has_live 口径打架。
+        #   判据:本次冲完后,是否每条正向流水都有 :rev(含本次刚写的)。
+        now_rev_keys = {r[0] for r in conn.execute(
+            "SELECT uniq_key FROM stock_ledger WHERE biz_type = ? AND order_pk = ? "
+            'AND is_reversal = 1', (spec.biz_type, order_id)).fetchall()}
+        all_flat = all(f"{o['uniq_key']}:rev" in now_rev_keys for o in originals)
+
         posting_ids = []
-        for p in conn.execute(
-                "SELECT id FROM stock_postings WHERE biz_type = ? AND order_pk = ? "
-                "AND status = 'posted' ORDER BY id ASC",
-                (spec.biz_type, order_id)).fetchall():
-            posting_ids.append(int(p['id']))
-            StockPosting.mark_reversed(int(p['id']), conn=conn)
+        if all_flat:
+            # 标**全部** 'posted' 批次,不只是挂了流水的那些 ——
+            # 「补过账」会留下多个批次,漏标会让 A6 解锁守卫继续拦着。
+            for p in conn.execute(
+                    "SELECT id FROM stock_postings WHERE biz_type = ? AND order_pk = ? "
+                    "AND status = 'posted' ORDER BY id ASC",
+                    (spec.biz_type, order_id)).fetchall():
+                posting_ids.append(int(p['id']))
+                StockPosting.mark_reversed(int(p['id']), conn=conn)
 
         conn.execute('COMMIT')
     except Exception:
@@ -688,6 +714,8 @@ def reverse_order(spec, order_id, operator_id=None, operator_name=''):
         'reversed': reversed_rows,
         'not_tracking': not_tracking,
         'posting_ids': posting_ids,
+        # 2026-12-16:本次是否已把整单冲平(全部正向流水都有 :rev)。
+        'all_flat': bool(all_flat),
     }
 
 
@@ -905,6 +933,14 @@ def get_stock_status(order_id, spec=None):
             posted_keys[int(r['record_id'])] = dict(r)
             posted_rows.append(dict(r))
 
+        # ⭐ 2026-12-16:每行是否已冲销 —— 冲销是「追加 :rev 流水、正向流水仍在」,
+        #   仅凭 state='posted' 会把已冲销行也算成「可冲销」。弹框必须逐行区分,
+        #   否则部分冲销的单会显示「已扣减 6 行」(实际 5 行已冲),误导用户点必然 409 的确认。
+        #   判据与下方 has_live / A6 守卫同口径:正向 uniq_key 有对应 :rev → 已冲销。
+        rev_keys = {r[0] for r in conn.execute(
+            'SELECT uniq_key FROM stock_ledger WHERE biz_type = ? AND order_pk = ? '
+            'AND is_reversal = 1', (spec.biz_type, order_id)).fetchall()}
+
         skip_by_record = {}
         for s in skips:
             if not s.get('resolved'):
@@ -993,6 +1029,9 @@ def get_stock_status(order_id, spec=None):
                 'raw_quantity': rec.get('quantity'),
                 'raw_unit': rec.get('unit') or '',
                 'state': state,
+                # ⭐ 2026-12-16:该明细行是否已红字冲销(正向流水有对应 :rev)。
+                #   仅 posted 行可能有值;pending/skipped 恒 False。
+                'is_reversed': bool(led and f"{led['uniq_key']}:rev" in rev_keys),
                 'posted_quantity': float(led['quantity']) if led else None,
                 'posted_unit': led['unit'] if led else None,
                 'reason_code': sk.get('reason_code') if sk else None,
@@ -1036,9 +1075,7 @@ def get_stock_status(order_id, spec=None):
         reversed_batches = [p for p in postings if p.get('status') == 'reversed']
 
         # 「还欠一笔没冲销的」—— 跟 A6 守卫同一口径(流水为准,不看批次状态)
-        rev_keys = {r[0] for r in conn.execute(
-            'SELECT uniq_key FROM stock_ledger WHERE biz_type = ? AND order_pk = ? '
-            'AND is_reversal = 1', (spec.biz_type, order_id)).fetchall()}
+        # rev_keys 已在 items 循环前算好,这里复用(2026-12-16)。
         has_live = any(f'{r["uniq_key"]}:rev' not in rev_keys
                        for r in posted_rows)
 

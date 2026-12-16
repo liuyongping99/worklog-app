@@ -436,6 +436,135 @@ def test_group4_reverse_twice_rejected():
     assert len(_ledger(BIZ_OUT, oid)) == 2
 
 
+def test_partial_reverse_items_carry_is_reversed():
+    """部分冲销(5 冲 1 未冲)→ stock-status 的 items 逐行带 is_reversed。
+
+    2026-12-16:弹框原本把「已冲销行」也算进「已扣减 N 行」,
+    诱导用户点必然 409 的确认。根因是 item 没带 is_reversed,前端无法区分。
+    此测试锁住新字段:已冲行 True、未冲行 False,且 can_reverse 仍 True。
+    """
+    from datetime import date as _date
+    from blueprints.stock_posting import post_order, get_stock_status, SPEC_OUTBOUND
+    from models.inventory import ProductStock, StockLedger
+
+    name_a, name_b = '部分冲销甲', '部分冲销乙'
+    pid_a = _make_product(name_a, 'P1')
+    pid_b = _make_product(name_b, 'P2')
+    _enable_tracking(pid_a, 500.0)
+    _enable_tracking(pid_b, 500.0)
+    today = _date.today().isoformat()
+    oid, rids = _make_shipping_order(
+        today, '部分冲销客户',
+        [(name_a, 'P1', '10', '码'), (name_b, 'P2', '20', '码')])
+    post_order(SPEC_OUTBOUND, oid, operator_id=1, operator_name='测试')
+
+    # 只冲销第 1 行(模拟「整单冲销后又补过账 1 行」的部分状态)。
+    # 用正规 create + add_quantity,保持余额与流水一致(A1 全库断言)。
+    orig = [r for r in _ledger(BIZ_OUT, oid)
+            if not r['is_reversal'] and int(r['record_id']) == rids[0]][0]
+    conn = _conn()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        qty = -float(orig['quantity'])
+        cur = ProductStock.get(1, int(orig['product_id']), conn=conn)
+        bal = float(cur['quantity']) + qty
+        StockLedger.create(
+            1, BIZ_OUT, orig['uniq_key'] + ':rev', int(orig['product_id']),
+            qty, orig['unit'], order_pk=oid, record_id=int(orig['record_id']),
+            raw_quantity=-float(orig['raw_quantity'] or 0),
+            raw_unit=orig['raw_unit'] or '', factor=float(orig['factor'] or 1),
+            is_reversal=1, posting_id=orig['posting_id'], operator_id=1,
+            memo='test partial reverse', occurred_at=today,
+            balance_after=bal, conn=conn)
+        ProductStock.add_quantity(1, int(orig['product_id']), qty, conn=conn)
+        conn.execute('COMMIT')
+    finally:
+        conn.close()
+
+    st = get_stock_status(oid, spec=SPEC_OUTBOUND)
+    by_rid = {int(it['record_id']): it for it in st['items']}
+    assert by_rid[rids[0]]['is_reversed'] is True, '已冲行应 is_reversed=True'
+    assert by_rid[rids[1]]['is_reversed'] is False, '未冲行应 is_reversed=False'
+    assert st['can_reverse'] is True, '还有 1 行未冲 → can_reverse 仍 True'
+
+
+def test_partial_reverse_only_reverses_remaining_lines():
+    """部分冲销后再点冲销 → 只冲剩余行,已冲行不动;全冲平才标批次。
+
+    2026-12-16 用户拍板:6 行里 5 已冲、1 未冲时点「冲销」,
+    应只冲那 1 行(逐次冲到全平),而不是重复冲 5 行、也不是整单拒绝。
+    """
+    from datetime import date as _date
+    from blueprints.stock_posting import (
+        post_order, reverse_order, get_stock_status, SPEC_OUTBOUND,
+    )
+    from models.inventory import ProductStock, StockLedger
+
+    name_a, name_b = '逐次冲销甲', '逐次冲销乙'
+    pid_a = _make_product(name_a, 'Q1')
+    pid_b = _make_product(name_b, 'Q2')
+    _enable_tracking(pid_a, 500.0)
+    _enable_tracking(pid_b, 500.0)
+    today = _date.today().isoformat()
+    oid, rids = _make_shipping_order(
+        today, '逐次冲销客户',
+        [(name_a, 'Q1', '10', '码'), (name_b, 'Q2', '20', '码')])
+    post_order(SPEC_OUTBOUND, oid, operator_id=1, operator_name='测试')
+
+    # 第 1 步:手工只冲销第 1 行 → 造出 1 冲 1 未冲的部分状态
+    orig = [r for r in _ledger(BIZ_OUT, oid)
+            if not r['is_reversal'] and int(r['record_id']) == rids[0]][0]
+    conn = _conn()
+    try:
+        conn.execute('BEGIN IMMEDIATE')
+        qty = -float(orig['quantity'])
+        cur = ProductStock.get(1, int(orig['product_id']), conn=conn)
+        bal = float(cur['quantity']) + qty
+        StockLedger.create(
+            1, BIZ_OUT, orig['uniq_key'] + ':rev', int(orig['product_id']),
+            qty, orig['unit'], order_pk=oid, record_id=int(orig['record_id']),
+            raw_quantity=-float(orig['raw_quantity'] or 0),
+            raw_unit=orig['raw_unit'] or '', factor=float(orig['factor'] or 1),
+            is_reversal=1, posting_id=orig['posting_id'], operator_id=1,
+            memo='test step1 partial', occurred_at=today,
+            balance_after=bal, conn=conn)
+        ProductStock.add_quantity(1, int(orig['product_id']), qty, conn=conn)
+        conn.execute('COMMIT')
+    finally:
+        conn.close()
+
+    rev_count_before = sum(1 for r in _ledger(BIZ_OUT, oid) if r['is_reversal'])
+    assert rev_count_before == 1
+
+    # 第 2 步:再点冲销 → 应只冲剩余第 2 行
+    result = reverse_order(SPEC_OUTBOUND, oid, operator_id=1, operator_name='测试')
+    assert result['reversed_count'] == 1, '只冲剩余 1 行'
+    assert result['all_flat'] is True, '冲完本单 2 行全平'
+    led = _ledger(BIZ_OUT, oid)
+    rev_keys = [r['uniq_key'] for r in led if r['is_reversal']]
+    assert len(rev_keys) == 2
+    assert len(set(rev_keys)) == 2, '没有重复冲销第 1 行'
+    # 已冲的第 1 行 :rev 还是最初那条,数量/余额未被二次改写
+    first_rev = [r for r in led if r['uniq_key'] == orig['uniq_key'] + ':rev'][0]
+    assert abs(float(first_rev['quantity']) - qty) < TOL
+
+    # 余额:两行都冲回起始值
+    qty_a, _ = _stock_qty(pid_a)
+    qty_b, _ = _stock_qty(pid_b)
+    assert abs(qty_a - 500.0) < TOL
+    assert abs(qty_b - 500.0) < TOL
+
+    # 全冲平 → can_reverse 关闭、批次标 reversed
+    st = get_stock_status(oid, spec=SPEC_OUTBOUND)
+    assert st['can_reverse'] is False
+    assert st['is_reversed'] is True
+
+    # 第 3 步:全冲平后再点 → 409(没有可冲行)
+    with pytest.raises(Exception) as e:
+        reverse_order(SPEC_OUTBOUND, oid, operator_id=1, operator_name='测试')
+    assert getattr(e.value, 'status', None) == 409
+
+
 def test_group4_repost_after_reverse_is_blocked():
     """冲销过的行不能再正向扣减(正向 uniq_key 仍被占着)。"""
     from blueprints.stock_posting import post_order, reverse_order, SPEC_OUTBOUND
