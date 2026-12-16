@@ -391,6 +391,7 @@ worklog-app/
 - **无表格线（form_nolines）**：磅布两族分流（eco 环保族→redstamp/glare，plain 普通族→form_nolines）；仅此分支启用**倾斜自动回正**（`|角|≥1.5°` 才转，11–16ms/张）；**厚度行两段修补** `_extract_form_lines`——第一段 `_upscale_for_form_ocr`（裁剪 → bicubic 放大 2× → 轻量锐化，三段缺一不可，#4768）、第二段 `_sharpen_for_ocr` 锐化兜底（褶皱截断 `厚度：1`），只回填厚度行。
 - **窄触发兜底**：环保族 glare 双遍/缺厚度补 glare（#3350）、厚度吞色号粘连补 glare（#4810，`0.64014色`→`0.6-014色`）、None 分支小数点丢失补灰度（#5614，`80`→`0.8`）——正常样本零额外开销。
 - **2026-12-16 补强（#5337）**：深色背景照片先定位**白标签纸面/纸面内暗字 ROI**（旧 `gray<80` 会把深色塑料膜当文字导致 ROI 全图），倾角估计改用纸面内文字掩膜（避免高光把 3.1° 估成 1.5°）；合并评分厚度必须有小数（`2m` 不再顶掉 `1.2mm`）且品名命中产品词典加分；回正后仍缺小数厚度时退回未回正原图重跑窄兜底。
+- **2026-12-16 glare 兜底窄触发**：`form_nolines` 原先每张图都无条件补跑 glare 分行（11 次 OCR，多花 ~10–12s/张），14 条样本实测仅 3 条受益。现仅当主结果残缺（行数 <4 / 有空行 / 无小数厚度 / 品名缺失或未命中产品词典）才补跑 glare，完整样本跳过；两出口共用 `_form_nolines_glare_fallback`。14 条回归结果与基线 14/14 一致、8 条跳过 glare（~17s→~7.5s）。收尾：文本出口把厚度单位单个 `m` 补成 `mm`（`厚度：1.2m` → `1.2mm`）；清掉 form_nolines 链路 `bg_color` 死参数。
 - **回归门禁**：golden set 20 条全 `gate`（`tests/ocr_golden_set.json`，只锁结果不锁路径），改 OCR 路由/预处理后跑 `python -X utf8 scratchtools/_run_ocr_gate.py`。
 
 ⚠️ **紧凑表格单据不要走 `KIND_FORM_NOLINES`**——那是给无表格线磅布标签用的；装车单行距 8–12px，`_adaptive_y_threshold` clamp 已收紧到 `[5, 20]`。

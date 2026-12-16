@@ -105,5 +105,41 @@ class TableLineThicknessPrefixTests(unittest.TestCase):
         self.assertEqual(a, b)
 
 
+class ThicknessUnitMFixTests(unittest.TestCase):
+    """2026-12-16: glare/修补 pass 把厚度单位读成单个 m(#926 输出「厚度：1.2m」),
+    文本出口统一补成 mm;已带 mm 或非厚度行不动。"""
+
+    FIX_RE = PaddleOCREngine._THICK_UNIT_FIX_RE
+
+    @classmethod
+    def _fix(cls, src):
+        return cls.FIX_RE.sub(r'\1mm', src)
+
+    def test_single_m_becomes_mm(self):
+        cases = [
+            ('品名：磅布三文治\n厚度：1.2m\n手感：加硬',
+             '品名：磅布三文治\n厚度：1.2mm\n手感：加硬'),
+            ('厚度: 0.8m ', '厚度: 0.8mm '),
+            ('厚度：1.2 m', '厚度：1.2mm'),
+        ]
+        for src, want in cases:
+            with self.subTest(src=src):
+                self.assertEqual(self._fix(src), want)
+
+    def test_mm_and_other_lines_untouched(self):
+        for src in ('厚度：1.2mm', '厚度：1.2', '厚度：1.2cm',
+                    '规格：1.2m', '克重 9g/m²', '厚度：0.8mm\n手感：中性'):
+            with self.subTest(src=src):
+                self.assertEqual(self._fix(src), src)
+
+    def test_both_outlets_apply_fix(self):
+        eng_a = TableLineThicknessPrefixTests._fake_engine('厚度：1.2m')
+        text = eng_a.extract_text(b'x')
+        self.assertIn('厚度：1.2mm', text)
+        eng_b = TableLineThicknessPrefixTests._fake_engine('厚度：1.2m')
+        text_b, _conf = eng_b.extract_text_with_conf(b'x')
+        self.assertEqual(text, text_b)
+
+
 if __name__ == '__main__':
     unittest.main()

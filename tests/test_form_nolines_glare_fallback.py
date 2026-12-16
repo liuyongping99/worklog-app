@@ -88,12 +88,10 @@ class FormNolinesGlareFallbackTests(unittest.TestCase):
     # ── 防御反向 ─────────────────────────────────────────
 
     def test_orig_complete_glare_worse_keeps_orig(self):
-        """场景 2: 原图完整,glare 图反而漏字段 → 保留原图(更保守)。
+        """场景 2: 原图完整 → 窄触发跳过 glare,直接保留原图(零额外开销)。
 
-        - 原图 → [品名, 厚度, 手感, 底布]
-        - glare → [品名, (空), 手感, 底布]
-
-        期望结果里仍有「厚度:1.0mm」。
+        2026-12-16 起 glare 改为窄触发:4 行齐全 + 小数厚度 + 词典内品名
+        视为完整,不再补跑 glare。
         """
         engine = self._make_engine()
         np_orig = MagicMock(name='np_orig')
@@ -110,16 +108,22 @@ class FormNolinesGlareFallbackTests(unittest.TestCase):
              patch.object(engine, '_resize_if_needed', return_value=b'data'), \
              patch('blueprints.ocr_engine.Image.open'), \
              patch('blueprints.ocr_engine.np.array', return_value=np_orig), \
+             patch('blueprints.ocr_engine._load_product_names',
+                   return_value=['黑磅布三文治', '白磅布三文治']), \
              patch('blueprints.ocr_engine._suppress_glare',
-                   side_effect=lambda *a, **kw: np_glare), \
+                   side_effect=lambda *a, **kw: np_glare) as mock_glare, \
              patch('blueprints.ocr_engine._detect_bg_color_from_np',
                    return_value='black'):
             text = engine.extract_text(b'fake', preprocess_kind='form_nolines')
 
+        self.assertEqual(mock_glare.call_count, 0,
+            f'完整结果不应补跑 glare,实际 {mock_glare.call_count} 次')
+        self.assertEqual(engine._extract_form_lines.call_count, 1,
+            '完整结果只应跑一次主分行 OCR')
         self.assertIn('厚度', text,
-            f'原图完整 → glare 漏字段也应保留「厚度」,实际:\n{text!r}')
+            f'原图完整 → 应保留「厚度」,实际:\n{text!r}')
         self.assertIn('1.0', text,
-            f'原图完整 → glare 漏字段也应保留「1.0」,实际:\n{text!r}')
+            f'原图完整 → 应保留「1.0」,实际:\n{text!r}')
 
     # ── glare 异常路径不破坏主流程 ──────────────────────
 
@@ -128,8 +132,9 @@ class FormNolinesGlareFallbackTests(unittest.TestCase):
         engine = self._make_engine()
         np_orig = MagicMock(name='np_orig')
 
+        # 原图残缺(缺厚度)才会进入 glare 兜底,从而真正覆盖异常分支
         engine._extract_form_lines = MagicMock(return_value=(
-            ['品名:磅布三文治', '厚度:1.0mm', '手感:中性', '底布:磅布'],
+            ['品名:磅布三文治', '', '手感:中性', '底布:磅布'],
             [0.99, 0.99, 0.99, 0.99],
         ))
 
@@ -138,14 +143,15 @@ class FormNolinesGlareFallbackTests(unittest.TestCase):
              patch('blueprints.ocr_engine.Image.open'), \
              patch('blueprints.ocr_engine.np.array', return_value=np_orig), \
              patch('blueprints.ocr_engine._suppress_glare',
-                   side_effect=RuntimeError('glare fail')), \
+                   side_effect=RuntimeError('glare fail')) as mock_glare, \
              patch('blueprints.ocr_engine._detect_bg_color_from_np',
                    return_value='black'):
             text = engine.extract_text(b'fake', preprocess_kind='form_nolines')
 
+        self.assertEqual(mock_glare.call_count, 1, '残缺结果应尝试 glare 兜底一次')
         # 原图结果应保留 (不被 glare 异常吃掉)
-        self.assertIn('厚度', text)
-        self.assertIn('1.0', text)
+        self.assertIn('品名', text)
+        self.assertIn('底布', text)
 
     # ── 非 form_nolines 路径不触发 ────────────────────────
 
@@ -175,18 +181,20 @@ class FormNolinesGlareFallbackTests(unittest.TestCase):
                 f'实际 {mock_glare.call_count} 次')
 
     def test_form_nolines_path_calls_suppress_glare_once(self):
-        """场景 5: form_nolines 路径调 _suppress_glare 恰好 1 次(兜底)。
+        """场景 5: 残缺结果下 form_nolines 路径调 _suppress_glare 恰好 1 次(兜底)。
 
-        确保兜底逻辑真实生效,而不是被 silent skip 掉。
+        确保兜底逻辑真实生效,而不是被 silent skip 掉;主结果缺厚度 → 触发。
         """
         engine = self._make_engine()
         np_orig = MagicMock(name='np_orig')
         np_glare = MagicMock(name='np_glare')
 
-        engine._extract_form_lines = MagicMock(return_value=(
-            ['品名:磅布三文治', '厚度:1.0mm', '手感:中性', '底布:磅布'],
-            [0.99, 0.99, 0.99, 0.99],
-        ))
+        engine._extract_form_lines = MagicMock(side_effect=[
+            (['品名:磅布三文治', '', '手感:中性', '底布:磅布'],
+             [0.99, 0.88, 0.97, 0.77]),
+            (['', '厚度:1.0mm', '手感:中性', '底布:磅布'],
+             [0.99, 0.99, 0.99, 0.99]),
+        ])
 
         with patch.object(engine, '_ensure_model'), \
              patch.object(engine, '_resize_if_needed', return_value=b'data'), \
@@ -242,6 +250,52 @@ class FormNolinesGlareFallbackTests(unittest.TestCase):
         # 平均置信度应被计算
         self.assertGreater(conf, 0.0)
         self.assertLessEqual(conf, 1.0)
+
+
+class FormNolinesGlareTriggerTests(unittest.TestCase):
+    """2026-12-16 窄触发判据 `_form_nolines_needs_glare` 单测。"""
+
+    COMPLETE = ['品名：磅布三文治', '厚度：1.2mm', '手感：中性', '底布：磅布']
+
+    def _needs(self, lines):
+        with patch('blueprints.ocr_engine._PRODUCT_NAME_FREQ', []), \
+             patch('blueprints.ocr_engine._load_product_names',
+                   return_value=['黑磅布三文治', '白磅布三文治', '纯胶']):
+            return PaddleOCREngine._form_nolines_needs_glare(lines)
+
+    def test_complete_result_skips_glare(self):
+        self.assertFalse(self._needs(self.COMPLETE))
+
+    def test_color_prefix_product_still_known(self):
+        lines = ['品名：黑磅布三文治', '厚度：0.8mm', '手感：加硬', '底布：磅布']
+        self.assertFalse(self._needs(lines))
+
+    def test_blank_line_triggers(self):
+        lines = ['品名：磅布三文治', '', '手感：中性', '底布：磅布']
+        self.assertTrue(self._needs(lines))
+
+    def test_fewer_than_four_lines_triggers(self):
+        self.assertTrue(self._needs(['品名：磅布三文治', '厚度：1.2mm', '手感：中性']))
+
+    def test_missing_decimal_thickness_triggers(self):
+        lines = ['品名：磅布三文治', '厚度：1', '手感：中性', '底布：磅布']
+        self.assertTrue(self._needs(lines))
+
+    def test_unknown_product_name_triggers(self):
+        lines = ['品名：崂州二文石磅布三文治', '厚度：0.8mm', '手感：中性', '底布：磅布']
+        self.assertTrue(self._needs(lines))
+
+    def test_truncated_product_name_triggers(self):
+        lines = ['品名：磅布三文', '厚度：1.2mm', '手感：中性', '底布：磅布']
+        self.assertTrue(self._needs(lines))
+
+    def test_missing_product_row_triggers(self):
+        lines = ['厚度：1.2mm', '手感：中性', '底布：磅布', '备注：无']
+        self.assertTrue(self._needs(lines))
+
+    def test_none_or_empty_triggers(self):
+        self.assertTrue(self._needs(None))
+        self.assertTrue(self._needs([]))
 
 
 if __name__ == '__main__':
