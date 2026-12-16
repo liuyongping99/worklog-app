@@ -71,7 +71,7 @@
   - **2026-09-18 装车单 OCR 行合并修复**:装车单/出货单等紧凑表格(典型行距 8-12px),PaddleOCR 默认 clamp `[10,35]` 会把相邻 2 行合并为 1 行 → DeepSeek 串行错配。`_adaptive_y_threshold` clamp 已收紧到 **`[5, 20]`**(`blueprints/ocr_engine.py:1220` 起)。装车单等有表格线单据**不要**走 `KIND_FORM_NOLINES`(那是给无表格线磅布标签用的,固定 4 行,反而会把多行压成 4 段)。调试经验见 `~/.claude/projects/D--worklog-app/memory/ocr-threshold-tuning.md`。
   - **红章退化算法优化（2026-12-15）**：`redstamp` 由「红章擦除 + 四遍 OCR 取优（原图/擦除/锐化/灰度）+ orig 首行修补」收敛为**纯 R 通道单遍**（`_r_channel_for_redstamp`：红章墨在 R 通道接近白底淡出、章下黑字保留；单遍 ~1.7s vs 旧四遍 ~7.5s，省约 75%）。原因：旧取优首键 `\d+\.\d+` 不查边界把 `10.8`/`6.6` 当有效厚度、字符更长反而胜出（事件 #5778 真值 0.6 被读成 6.6 漏判）；49 张白名单实测 R 单遍 47/49 vs 四遍取优 43/49、0 例「四遍对 R 错」。配套：**红章确认双条件**（红像素占比 ≥0.3% **且**深红核心占比 ≥0.00002，防塑膜反光/粉红底纸误判成章，#3350）；**缺厚度锐化窄兜底** `_redstamp_sharp_fallback`（仅 R 输出无 `数字.数字` 时补跑锐化取优，保住印刷+手写厚度）；**环保族 glare 双遍/兜底**（eco 走「原图+glare」取优；redstamp 缺厚度补跑 glare）；**厚度吞色号粘连兜底** `_thickness_adhesion_glare_fallback`（厚度后粘连 ≥3 位数字如 `0.64014色` → 补跑 glare 并直接采用非粘连结果，#4810）；**None 分支小数点丢失兜底** `_none_decimal_loss_fallback`（无章深色标签 `80` 疑似 `0.8` → 补跑灰度取优，#5614）。详见 `docs/guide/关键实现细节.md` §17。
   - **无表格线（form_nolines）退化算法优化（2026-12-15）**：① 磅布三文治两族分流 `pangbu_family`（eco 环保族→redstamp/glare，plain 普通族→form_nolines；eco 绝不落回 form_nolines）；② **倾斜自动回正**（`estimate_skew_angle`/`deskew_image`，仅 form_nolines 启用，`|角|≥1.5°` 才旋转，11–16ms/张）；③ **厚度行两段修补** `_extract_form_lines`（原实现改名 `_extract_form_lines_raw`）：仅当结果无「厚度+小数」时触发、命中即停——第一段 `_upscale_for_form_ocr` 文字区裁剪 → bicubic 放大 2× → 轻量锐化（三段缺一不可，救黑底小字小数点点错位，#4768），第二段 `_sharpen_for_ocr` 锐化兜底（救褶皱截断 `厚度：1`）；两段都**只回填厚度行**，其余行保留原结果。**2026-12-16 补强（事件 5337）**：深色塑料膜背景会让旧 `_text_roi`（`gray<80` 当文字）与旧倾角掩膜（暗像素占多数→反相成亮像素）同时失真——ROI 退化全图、倾角被高光带偏（5337 实倾 3.1° 只估出 1.5°，反转后带边界切掉 `1.2`）。现 `_detect_label_region` 先定位白标签纸面（高亮连通域+开运算去高光条+凸包填阴影缺口），`_label_text_mask` 在纸面内取暗字（Otsu 限幅 160/下限 med-70 + 连通域尺寸/环带亮度过滤）；`_text_roi` 优先返回纸面内暗字框，`estimate_skew_angle` 用该掩膜先阈值后缩放；`_merge_form_candidates` 把厚度加分收紧为必须有小数（`2m` 不再顶掉 `1.2mm`）并给命中产品词典的品名加分；`_reorder_by_value` 丢弃「名度感布」类竖向列粘连噪声；另加**回正回退** `_form_nolines_undeskew_fallback`（回正后厚度行仍无小数 → 退回未回正原图重跑，命中才替换）。**glare 兜底改窄触发（2026-12-16）**：原 `form_nolines` 无条件对每张图再跑一遍 glare 抑制 + 完整分行（11 次 OCR，多花 ~10–12s/张），实测 14 条样本仅 3 条受益（#10 补全品名、#1144 压品名噪声、#926 补厚度空行）。现抽共享方法 `_form_nolines_glare_fallback`（两出口共用，消除复制粘贴），仅当 `_form_nolines_needs_glare` 判主结果残缺——行数 <4 / 有空行 / 无「厚度+小数」/ 品名缺失或未命中产品词典（`_is_known_product_name` 提到模块级共用）——才补跑 glare 合并；完整样本跳过。14 条回归 14/14 结果与基线一致、8 条跳过 glare（均值 ~17s→~7.5s），golden set 20 条全过。**2026-12-16 收尾**：文本出口把厚度单位单 `m` 补成 `mm`（`_THICK_UNIT_FIX_RE`，#926 glare 输出 `厚度：1.2m` → `1.2mm`，`extract_text` / `extract_text_with_conf` 两出口同构）；清掉 form_nolines 链路 `bg_color` 死参数（D5 色字补全早已删，`_extract_form_lines` / `_extract_form_lines_raw` / `_form_nolines_glare_fallback` 签名不再收 bg_color，`_form_nolines_undeskew_fallback` 返回 `(lines, confs, raw_np)` 三元组，不再白算 `_detect_bg_color_from_np`）。**2026-12-16 再收尾（删重复调用/简化分支）**：① `_extract_form_lines_raw` 的 **6 带改按需补跑**——先跑 4 带（4 次）+ 整图（1 次），合并结果满足 `_form_lines_complete`（4 行齐全/无空行/小数厚度/品名命中词典）就跳过 6 带，残缺才补 6 带并与 4 带重新聚类（14 条实测 7 条跳过，省 6 次 OCR ≈2.4s/张；13 条输出同基线、#1144 由噪声品名改善为干净品名、0 退化）；② `extract_text` / `extract_text_with_conf` 两出口内约 90 行复制粘贴的分支收敛为共享 `_run_ocr_lines(kind, resized, raw_resized, skew, product_name)` + `_finalize_ocr_text(lines)`，`_form_lines_complete` 同时供 6 带 gating 与 glare 窄触发共用。验证：golden set 21 passed（161.07s，较上版 163.46s/166.87s 再降；#4768 10.85s→8.39s）；14 条 form_nolines 实测 1 条改善 0 退化；相关测试 340 passed / 1 xfailed / 120 subtests。防回归 `tests/test_form_nolines_glare_fallback.py`（含 `FormNolinesBandGatingTests` 2 项）/ `tests/test_form_label_roi_deskew.py`（6 项）/ `tests/test_table_line_thickness_prefix.py`（含 `ThicknessUnitMFixTests`）。防回归 `tests/test_form_thickness_row_repair.py` / `tests/test_auto_deskew.py` / `tests/test_pangbu_family_routing.py`。
-  - **OCR golden set 门禁（2026-12-15）**：`tests/test_ocr_golden_set.py` + 清单 `tests/ocr_golden_set.json` + 固件 `tests/fixtures/ocr_golden_set/`（20 张，来源 `/ocr-review` 人工结论的「识别错误-纳入」，业务放行永不进）。**只锁结果不锁路径**：断言只看 OCR 输出是否命中期望正则，不断言 kind；20 条 gate 必须全过、0 条 pending 用 `xfail(strict=True)`（修好会 XPASS 提醒升 gate）。改 OCR 路由/预处理后跑 `python -X utf8 scratchtools/_run_ocr_gate.py`（约 3 分钟）；审核新增样本用 `scratchtools/_sync_ocr_golden_set.py` 同步。
+  - **OCR golden set 门禁（2026-12-15，2026-12-16 扩至 86 条）**：`tests/test_ocr_golden_set.py` + 清单 `tests/ocr_golden_set.json` + 固件 `tests/fixtures/ocr_golden_set/`（86 张，来源 `/ocr-review` 人工结论的「识别错误-纳入」，业务放行永不进）。**只锁结果不锁路径**：断言只看 OCR 输出是否命中期望正则，不断言 kind；86 条 gate 必须全过、0 条 pending 用 `xfail(strict=True)`（修好会 XPASS 提醒升 gate）。**2026-12-16 补齐审核页 77 条待补中的 66 条进 gate**（排除 5 条：#871/#1389 无可用期望、#670/#1070/#1072 看图无解；暂留 pending 6 条：#527/#1161/#1441/#5188/#5301/#5337；11 条记入 `_sync_ocr_golden_set.py::DEFERRED` 保持 fail-closed；原 6 条 pending 已修好升 gate、#5778 回写 `CURATED` 与 decisions）；其中 6 条无纺布原把规格「1.5 米」误派生成厚度 1.5（实为幅宽），期望改为品名克重（9G/100G/200G）。改 OCR 路由/预处理后跑 `python -X utf8 scratchtools/_run_ocr_gate.py`（86 条约 11.5 分钟）；审核新增样本用 `scratchtools/_sync_ocr_golden_set.py` 同步。
 - **模糊匹配**: RapidFuzz（本地 FuzzyWuzzy 替代，用于标签行匹配）
 - **依赖**: 7 个硬依赖（Flask / openai / python-dotenv / rapidfuzz / Pillow / numpy / requests）+ 7 个功能开关级依赖（opencv-python / paddleocr / paddlepaddle / torch / httpx 等）；完整清单见 `requirements.txt`，测试依赖见 `requirements-dev.txt`
   - 硬依赖 = 应用代码**顶层 import**，缺了起不来服务；功能开关级 = **函数内懒加载**，缺了只有对应功能报错
@@ -1871,6 +1871,23 @@ records/batch 131 行 / ai-judge 103 行那一组）语义已分叉，
 - **13（守门脚本正则腐烂）**：断言守「内容在不在」，不守「排版一没一」；精确空格数 / 写死整行 = 埋雷；贪心量词会吃尾随空格。
 - **14（弹框单通道 + focus_date）**：页内提示只留一个全局函数 `pageToast`；测试 URL 参数先确认后端真支持；测试查库用 `models._db.DB_PATH` 别用相对路径；跑全量前先看有没有别的 pytest session（坑位记录的还是 `worklog_test.db` 单库，现已修成按进程唯一，见「CI 三层闸门」节）。
 
+### 15. 清单漂移会让整层闸门空转（2026-12-16）
+
+**症状**：L2 连续 9 次 push 全红，日志只有一句 `ERROR: not found: ...` + `no tests ran in 1.87s` + 退出码 4。
+
+**真相**：不是"有测试失败"，是**一条都没跑**。pytest 遇到不存在的 nodeid 会 abort 整场收集，
+不是跳过那一条。清单（`tests/ci_manifest.txt`）与代码漂移一条 → 600+ 条全部作废。
+
+**根因**：commit `345fdcc` 改了用例名（`test_7p_eco_pangburger_keeps_form_nolines` →
+`test_7p_eco_pangburger_routes_to_redstamp`），清单没同步。
+
+**教训**：
+1. **闸门红了先看"跑出几条"**，`no tests ran` 是空转不是失败，两者修法完全不同。
+2. **手维护的清单文件必须有"自检"**：靠人记得同步 = 迟早漂移。
+   本项目已加 `tools/check_ci_manifest.py`（AST 静态校验 + 改名候选提示）+ `tests/test_ci_manifest_integrity.py`（进 L2 清单）。
+3. **pytest 类名必须以 `Test` 开头**（默认只收集 `Test*`）；非 `Test*` 的类即使在清单里点名也是 `not found`。
+   —— 写自检用例时最容易犯的一个错，恰好就是本条要防的那类错。
+
 ## 数据库备份约定（2026-06-10 起）
 
 > **备份方案简要说明（2026-12-06 现状）**：只有两条线，无第三套机制。
@@ -2004,7 +2021,7 @@ Get-Content "D:\BAK\logs\backup_$(Get-Date -Format 'yyyy-MM-dd').log" -Tail 20
 | 层 | 文件 | 跑在哪 | 内容 | 耗时 |
 |---|---|---|---|---|
 | **L1 静态** | `.github/workflows/l1-static.yml` | GitHub 托管 | `compileall` + `git diff --check` + 文档守门 26 项 + `pip install --dry-run --no-deps` | ~30 s |
-| **L2 逻辑回归** | `.github/workflows/l2-logic.yml` | GitHub 托管 | `pytest @tests/ci_manifest.txt`（**627 条**，只装 8 个轻依赖，无 cv2/torch/playwright/jsdom） | ~2–3 min |
+| **L2 逻辑回归** | `.github/workflows/l2-logic.yml` | GitHub 托管 | `pytest @tests/ci_manifest.txt`（**629 条**，只装 8 个轻依赖，无 cv2/torch/playwright/jsdom）；**开跑前先过清单存在性预检** | ~2–3 min |
 | **L3 全量** | `.github/workflows/l3-full.yml` | **本机 self-hosted** | `pytest tests/`（**1498 条**收集；2026-12-12 实跑 **1492 passed / 2 skipped / 1 xfailed**，用生产库/模型/API key） | ~13–16 min |
 
 **L3 已知抖动（目前唯一条）**：`tests/regression/test_compare_prompt_order575.py` 真实调 DeepSeek，
@@ -2016,6 +2033,26 @@ Get-Content "D:\BAK\logs\backup_$(Get-Date -Format 'yyyy-MM-dd').log" -Tail 20
 **L2 清单怎么来**：`scratchtools/_screen_ci_tests.py` 筛（空库 + 静态排除重依赖文件 + 两轮稳定性复核）
 → 再用 `git archive` 纯净副本 + 最小依赖 venv **实跑兜底**（静态扫描扫不出"测试文件不 import、
 但被调用的生产代码懒加载 cv2/torch"的漏网，只能实跑抓）。**增删用例必须重跑筛选**。
+
+**⚠️ 清单漂移会让整层闸门空转（2026-12-16 加固）**：pytest 遇到清单里**不存在的 nodeid** 会
+**abort 整场收集**（`ERROR: not found` → `no tests ran` → 退出码 4），不是"跳过这一条"。
+所以清单里只要有**一条**失效 nodeid，600+ 条用例**一条都不会跑**，而闸门只显示"红"——
+看起来像"有东西坏了"，实际是"什么都没检查"。
+
+真实踩中：2026-12-15 10:45 的 commit `345fdcc` 把 `test_eco_pangburger_redstamp_routing.py`
+里的用例改名（更正「7P 环保磅布三文治走 redstamp」），清单没同步 → **连续 9 次 push
+（12-15 10:45 → 12-16 18:38）L2 全是这种空转**，每次只报一句 `not found`，看不出真相。
+
+两道防线（2026-12-16 同时上）：
+1. **`tools/check_ci_manifest.py`** —— 纯标准库、AST 静态解析（不导入也不执行被测代码），
+   逐条核「文件在不在 / 类在不在 / 方法在不在」，方法被改名时用 difflib 给出**候选名**，
+   首行带 UTF-8 BOM 也单独报（同样会让 pytest abort）。
+   挂在 **L1 静态闸门**（4/5 步，30 秒内就能发现）与 **L2 开跑前的预检步**两处。
+2. **`tests/test_ci_manifest_integrity.py`** —— 同一份校验逻辑包成 pytest 用例、
+   登记进 L2 清单，于是"清单漂移"本身也进了闸门；L3 / 本地跑全量同样兜得住。
+
+⚠️ 这类"静默失效"最怕的是**没人看红灯的含义**：闸门红了只说明"结论不可信"，
+不说明"结论是什么"。判断 L2 结论前先确认**跑出来的条数**（`no tests ran` = 空转，不是失败）。
 
 **触发条件（三层不一样，别记成"都只是 push"）**：
 

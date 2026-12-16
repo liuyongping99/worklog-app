@@ -8,7 +8,7 @@
   1. **只锁结果，不锁路径**：断言只看 OCR 输出里能不能匹配 `expect` 正则；
      不 assert `ocr_preprocess_kind` / 走了哪几遍 pass。换算法、加 pass、改路由
      都可以，只要这些曾出错的样本结果不退化。
-  2. **图片固化**：19 张图已复制到 `tests/fixtures/ocr_golden_set/`，不依赖
+  2. **图片固化**：86 张图已复制到 `tests/fixtures/ocr_golden_set/`，不依赖
      `upload/`，避免历史断链（worktree 清理误删）让门禁静默失效。
   3. **pending 用 xfail(strict=True)**：当前仍读不对的样本不算门禁失败，但一旦
      被修好会变成 XPASS→失败，提醒把 status 升为 gate（不让人白白修好却
