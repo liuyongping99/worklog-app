@@ -221,6 +221,9 @@ def test_create_signature_has_no_retired_params():
 # ── 二 · API 层 ───────────────────────────────────────────────────────
 def test_api_list_exposes_stock_and_drops_retired(client):
     """GET /api/v1/products：带 stock / is_tracking，**不带**退役字段。"""
+    # 2026-12-14:API 闸门扩到 GET —— 商品主数据含成本价,未登录必须 401,
+    # 所以这里要先选身份登录。
+    _login(client)
     r = client.get('/api/v1/products')
     assert r.status_code == 200, r.get_data(as_text=True)[:200]
     body = r.get_json()
