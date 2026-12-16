@@ -542,7 +542,7 @@ class PaddleOCREngine(BaseOCREngine):
         时左列常被识别成一整个竖向块(如「品厚」),与右列字段失联。本函数收集
         所有带坐标的 OCR 条目,把左列竖向块拆成单字后,按各自 y 坐标与右列字段
         配对前置,从而拼回「品名：磅布三文治」这类完整字段。最后与整图单次
-        OCR 择优(字符更多者胜)。
+        OCR 择优(字符更多者胜);4 带+整图已完整时不再补跑 6 带。
 
         image_np: numpy RGB (H,W,3) uint8。
         ocr: PaddleOCR 实例(通常用低阈值的 _wrinkle_ocr)。
@@ -568,9 +568,9 @@ class PaddleOCREngine(BaseOCREngine):
                 gray_roi = gray
                 x0 = y0 = 0
 
-            # 用两套 band 粒度(4 带 + 6 带)分别 OCR,合并后按 y 聚类成 4 行,
-            # 每行选最佳字段+最佳前缀拼回。4 带覆盖整行不易漏字段,6 带更细
-            # 不易把文字切在边界上,合并可互补不同图的切分偏好。
+            # 两套 band 粒度(4 带 / 6 带)分别 OCR,按 y 聚类成 4 行并拼回字段。
+            # 4 带覆盖整行不易漏字段,6 带更细不易把文字切在边界上;6 带改为
+            # 按需补跑(4 带+整图已完整则跳过,详见下方 gating 注释)。
             def _run_band_ocr(nrows_band):
                 bands = _form_row_bands(gray_roi, nrows_band)
                 band_items = []
@@ -594,9 +594,32 @@ class PaddleOCREngine(BaseOCREngine):
                         band_items.append((txt.strip(), float(conf), xc, yc, h_box, w_box))
                 return band_items
 
-            items = _run_band_ocr(_FORM_ROWS) + _run_band_ocr(_FORM_ROWS + 2)
-            row_lines, row_confs = self._cluster_items_to_rows(
-                items, _FORM_ROWS, gray_roi, roi_np.shape[1], roi_np.shape[0])
+            def _norm_form(lines):
+                """按固定顺序对分行/整图候选做四步规范化（两种来源同构）。"""
+                lines = [_normalize_field_line(ln) for ln in lines]
+                lines = _normalize_row_by_position(lines, nrows=_FORM_ROWS)
+                lines = _reorder_by_value(lines, nrows=_FORM_ROWS)
+                return _apply_business_dict(lines)
+
+            def _rows_from_items(band_items):
+                rl, rc = self._cluster_items_to_rows(
+                    band_items, _FORM_ROWS, gray_roi,
+                    roi_np.shape[1], roi_np.shape[0])
+                return _norm_form(rl), rc
+
+            def _merge_with_full(row_lines, row_confs, full_lines, full_confs):
+                if row_lines and full_lines:
+                    return self._merge_form_candidates(
+                        row_lines, row_confs, full_lines, full_confs)
+                if row_lines:
+                    return row_lines, row_confs
+                return full_lines, full_confs
+
+            # 【2026-12-16】4 带 + 整图先跑；合并结果已完整就直接跳过 6 带。
+            # 6 带只对残缺图有增益（14 条实测仅缺品名样本 #199/#1144 受益），
+            # 完整样本跳过可省 6 次 OCR（约 2.4s/张）。判据与 glare 窄触发共用。
+            items4 = _run_band_ocr(_FORM_ROWS)
+            row_lines, row_confs = _rows_from_items(items4)
 
             # 对照:在 ROI 上做整图单次 OCR(同一低阈值实例),仅在分行拼回无产出时兜底
             full_res = ocr.ocr(roi_np, cls=True)
@@ -611,43 +634,18 @@ class PaddleOCREngine(BaseOCREngine):
                     if txt and txt.strip():
                         full_lines.append(txt.strip())
                         full_confs.append(float(conf))
+            full_lines = _norm_form(full_lines)
 
-            # 2026-08-18 v2.3: 对每行应用字段规范化(方向 1)。
-            # 这种规范化在 _extract_form_lines 末尾应用,不改 cluster 内部逻辑。
-            row_lines = [_normalize_field_line(ln) for ln in row_lines]
-            full_lines = [_normalize_field_line(ln) for ln in full_lines]
-
-            # 2026-08-18 v2.4: Direction 2 - 行位置 + 值模式 感知纠错。
-            # D1 以右列首字为唯一信号, 对数字开头/无前缀/低相似度场景失明。
-            # D2 以「行位置(磅布三文治固定顺序品名/厚度/手感/底布) +
-            # 值模式」二级信号纠错。
-            row_lines = _normalize_row_by_position(row_lines, nrows=_FORM_ROWS)
-            full_lines = _normalize_row_by_position(full_lines, nrows=_FORM_ROWS)
-
-            # 2026-08-18 v2.5: Direction 3 - 值驱动行重排序。
-            # 2111 这类图中 OCR 把厚度值错放到品名行 (值串行), D2 按行位置纠错无能为力。
-            # D3 不依赖行位置, 而按值模式识别后按字段顺序输出。
-            row_lines = _reorder_by_value(row_lines, nrows=_FORM_ROWS)
-            full_lines = _reorder_by_value(full_lines, nrows=_FORM_ROWS)
-
-            # 2026-08-18 v2.6: Direction 4 - 业务词典补全 (针对 OCR 残缺输出)。
-            # 仅对品名行应用 (其他字段如厚度/手感/底布都是结构化数据, 不补全)。
-            row_lines = _apply_business_dict(row_lines)
-            full_lines = _apply_business_dict(full_lines)
-
-            # 2026-08-19: 移除 v2.6.1 (基于图片背景色加色字前缀)。
-            # 背景色由调用方 (ocr_pipeline.extract_ocr / 移动端上传端点) 单独检测,
-            # 并通过 [标签背景: 黑色|白色] 后缀写到 ocr_text 末尾 + image.bg_color 列;
-            # 不再污染 OCR 文本里的「品名」「底布」value.
-
-            # 分行拼回是专为无表格线表单设计的修复(解决漏行/行合并),
-            # 但切带边界仍可能截断字段。整图 OCR 负责补回这类字段。
-            if row_lines and full_lines:
-                return self._merge_form_candidates(
+            lines, confs = _merge_with_full(
+                row_lines, row_confs, full_lines, full_confs)
+            if not self._form_lines_complete(lines):
+                # 4 带 + 整图仍残缺（缺行/空行/无小数厚度/品名未命中词典），
+                # 再补 6 带更细粒度候选，与 4 带合并后重新聚类取优。
+                row_lines, row_confs = _rows_from_items(
+                    items4 + _run_band_ocr(_FORM_ROWS + 2))
+                lines, confs = _merge_with_full(
                     row_lines, row_confs, full_lines, full_confs)
-            if row_lines:
-                return row_lines, row_confs
-            return full_lines, full_confs
+            return lines, confs
         except Exception as e:
             logger.warning('表单分行 OCR 失败,回退整图: %s', e)
             try:
@@ -1210,25 +1208,20 @@ class PaddleOCREngine(BaseOCREngine):
         return lines, confs, None
 
     @staticmethod
-    def _form_nolines_needs_glare(lines):
-        """form_nolines 主结果是否残缺到值得补跑 glare 兜底（窄触发, 2026-12-16）。
+    def _form_lines_complete(lines):
+        """form_nolines 结果是否「四行齐全」（窄触发判据，2026-12-16）。
 
-        实测 14 条 form_nolines 样本:glare 只改变 3 条结果（#10 补全品名、
-        #1144 压掉品名噪声、#926 补回厚度空行）,其余 11 条零收益却每张多花
-        约 10~12s（一次完整分行 = 11 次 OCR 调用）。故仅在主结果出现以下
-        任一「残缺信号」时才跑 glare:
-          1) 行数 < 4 或存在空行;
-          2) 没有「厚度 + 小数」形态;
-          3) 品名行缺失,或品名值未命中业务品名词典（如噪声串「崂州二文石磅布三文治」）。
-        4 行齐全 + 小数厚度 + 词典内品名 → 视为完整,跳过 glare。
+        必需满足：① 行数 ≥4 且无空行；② 有「厚度 + 小数」形态；③ 品名行
+        存在且值命中业务品名词典。供两处共用：_form_nolines_needs_glare
+        （不完整才补跑 glare）与 _extract_form_lines_raw（完整则跳过 6 带）。
         """
         try:
             lines = list(lines or [])
             if len(lines) < 4 or any(not (l or '').strip() for l in lines):
-                return True
+                return False
             if not any(PaddleOCREngine._THICK_ROW_RE.search(l or '')
                        for l in lines):
-                return True
+                return False
             name_val = None
             for l in lines:
                 v = (l or '').strip()
@@ -1241,10 +1234,22 @@ class PaddleOCREngine(BaseOCREngine):
                 if name_val is not None:
                     break
             if not name_val or not _is_known_product_name(name_val):
-                return True
-            return False
-        except Exception:
+                return False
             return True
+        except Exception:
+            return False
+
+    @staticmethod
+    def _form_nolines_needs_glare(lines):
+        """form_nolines 主结果是否残缺到值得补跑 glare 兜底（窄触发, 2026-12-16）。
+
+        实测 14 条 form_nolines 样本:glare 只改变 3 条结果（#10 补全品名、
+        #1144 压掉品名噪声、#926 补回厚度空行）,其余 11 条零收益却每张多花
+        约 10~12s（一次完整分行 = 11 次 OCR 调用）。故仅在主结果不完整
+        （见 `_form_lines_complete` 三条判据）时才跑 glare；4 行齐全 + 小数厚度
+        + 词典内品名 → 视为完整,跳过 glare。
+        """
+        return not PaddleOCREngine._form_lines_complete(lines)
 
     def _form_nolines_glare_fallback(self, lines, confs, img_np, ocr):
         """form_nolines glare 兜底（窄触发, 2026-12-16 收敛）。
@@ -1304,6 +1309,79 @@ class PaddleOCREngine(BaseOCREngine):
                     product_name, RED_STAMP_MIN_RATIO, fallback)
         return fallback
 
+    def _run_ocr_lines(self, kind, resized, raw_resized, skew, product_name):
+        """两出口共用：按最终 kind 执行对应 OCR 链，返回 (lines, confs)。
+
+        extract_text 与 extract_text_with_conf 原先各自复制一整段分支逻辑；
+        收敛到这里后两出口只剩「调本方法 + 文本收尾」（同构由结构保证）。
+        """
+        if kind == KIND_FORM_NOLINES:
+            # 无表格线表单:分行 OCR(逐行识别,避免行合并/漏行),结果再与
+            # 整图 OCR 择优(字符更多者胜)。详见 _extract_form_lines。
+            if isinstance(resized, (bytes, bytearray)):
+                img_np = np.array(Image.open(io.BytesIO(resized)).convert('RGB'))
+            else:
+                img_np = resized
+            ocr = (self._wrinkle_ocr or self._ocr)
+            lines, confs = self._extract_form_lines(img_np, ocr)
+            # 【2026-12-16】回正后仍无小数厚度 → 退回未回正原图窄兜底
+            lines, confs, _raw_np = self._form_nolines_undeskew_fallback(
+                lines, confs, raw_resized, skew, ocr)
+            if _raw_np is not None:
+                img_np = _raw_np
+            # 【2026-09-02】form_nolines glare 兜底（2026-12-16 窄触发+抽共享方法）
+            return self._form_nolines_glare_fallback(lines, confs, img_np, ocr)
+
+        if kind in (KIND_GLARE, KIND_REDSTAMP):
+            # 反光/红章:图级预处理(擦除退化)后走默认 _ocr。
+            if isinstance(resized, (bytes, bytearray)):
+                img_np = np.array(Image.open(io.BytesIO(resized)).convert('RGB'))
+            else:
+                img_np = resized
+            ocr = self._ocr
+            if kind == KIND_REDSTAMP:
+                # 【2026-12-15】redstamp 收敛为「纯 R 通道单遍」:四遍取优
+                # 实测反不如 R 通道单遍（省 ~75% 耗时），详见
+                # tests/test_redstamp_two_pass.py / test_rchannel_redstamp_restore.py。
+                lines, confs = self._collect(
+                    ocr.ocr(_r_channel_for_redstamp(img_np), cls=True))
+                # 缺厚度时锐化兜底(保手写数字能力,窄触发)
+                lines, confs = self._redstamp_sharp_fallback(
+                    lines, confs, img_np, ocr)
+                # 环保族塑料膜反光兜底（缺厚度小数才补跑 glare）
+                lines, confs = self._eco_glare_fallback(
+                    lines, confs, img_np, ocr, product_name)
+                # 厚度吞色号粘连兜底（0.64014 → glare 补回 0.6-014）
+                return self._thickness_adhesion_glare_fallback(
+                    lines, confs, img_np, ocr)
+            # KIND_GLARE:环保族走「原图+glare 双遍取优」,非环保族单遍
+            dual = self._eco_glare_dual_pass(img_np, ocr, product_name)
+            if dual is not None:
+                return dual
+            pre = _preprocess_for_kind(img_np, kind)
+            return self._collect(ocr.ocr(pre, cls=True))
+
+        ocr = self._ocr
+        lines, confs = self._collect(ocr.ocr(resized, cls=True))
+        # 【2026-12-15】None 分支小数点丢失兜底
+        if isinstance(resized, np.ndarray):
+            lines, confs = self._none_decimal_loss_fallback(
+                lines, confs, resized, ocr)
+        return lines, confs
+
+    def _finalize_ocr_text(self, lines):
+        """两出口共用文本收尾：拼行 + 厚度补「厚」+ 表格线前缀纠正 + 单 m 补 mm。"""
+        text = '\n'.join(lines or [])
+        # 2026-08-09 修复:小字「厚度：1.0mm」常被识别成「度：1.0mm」(缺"厚"),
+        # 补回"厚"字,让下游 AI 判别的厚度规则能稳定命中。
+        import re as _re
+        text = _re.sub(r'(?m)^\s*度\s*[:：]\s*(\d+\.?\d*)\s*mm?\s*$',
+                       r'厚度：\1mm', text)
+        # 【2026-12-14】表格竖线误读成「1」前缀(0.6→10.6),源头纠正
+        text = self._normalize_table_line_thickness(text)
+        # 【2026-12-16】厚度单位单个 m → mm(#926 glare 输出「厚度：1.2m」)
+        return self._THICK_UNIT_FIX_RE.sub(r'\1mm', text)
+
     @log_ocr_call('ocr.paddle', evt='extract_text',
                   failed_if=lambda r: not r,          # 失败时吞异常返回空串
                   payload=image_payload, outcome=text_outcome)
@@ -1337,93 +1415,15 @@ class PaddleOCREngine(BaseOCREngine):
             resized = self._resize_if_needed(image_bytes)
             # 【2026-12-16】保留未回正原图,供回正后仍缺厚度小数时窄兜底回退
             raw_resized = resized
-            # 【2026-12-15】倾斜拍摄自动回正（两出口同构；未达阈值原样返回）
+            # 【2026-12-15】倾斜拍摄自动回正（未达阈值原样返回）
             resized, _skew = self._deskew_resized(resized, kind)
             # 【2026-12-14】红章白名单命中 → 图像确认,无红章降级走其他路径
             kind = self._confirm_redstamp_kind(kind, resized, product_name)
-            if kind == KIND_FORM_NOLINES:
-                # 无表格线表单:分行 OCR(逐行识别,避免行合并/漏行),结果再与
-                # 整图 OCR 择优(字符更多者胜)。详见 _extract_form_lines。
-                # _resize_if_needed 已返回 numpy RGB 数组;解码失败时才回退 bytes。
-                if isinstance(resized, (bytes, bytearray)):
-                    img_np = np.array(Image.open(io.BytesIO(resized)).convert('RGB'))
-                else:
-                    img_np = resized
-                ocr = (self._wrinkle_ocr or self._ocr)
-                lines, confs = self._extract_form_lines(img_np, ocr)
-                # 【2026-12-16】回正后仍无小数厚度 → 退回未回正原图窄兜底
-                lines, confs, _raw_np = (
-                    self._form_nolines_undeskew_fallback(
-                        lines, confs, raw_resized, _skew, ocr))
-                if _raw_np is not None:
-                    img_np = _raw_np
-                # 【2026-09-02】form_nolines glare 兜底(必须与 extract_text_with_conf
-                # 的 KIND_FORM_NOLINES 分支保持同构 — /re-ocr 按钮走后者)。
-                # 【2026-12-16】收敛为窄触发 + 抽共享方法 _form_nolines_glare_fallback:
-                # 主结果残缺(缺行/空行/无小数厚度/品名未命中词典)才补跑 glare,
-                # 完整样本跳过(实测 8/14 可省 ~10s/张,3 条收益全部保留)。
-                lines, confs = self._form_nolines_glare_fallback(
-                    lines, confs, img_np, ocr)
-            elif kind in (KIND_GLARE, KIND_REDSTAMP):
-                # 反光/红章:图级预处理(擦除退化)后走默认 _ocr。
-                if isinstance(resized, (bytes, bytearray)):
-                    img_np = np.array(Image.open(io.BytesIO(resized)).convert('RGB'))
-                else:
-                    img_np = resized
-                ocr = self._ocr
-                if kind == KIND_REDSTAMP:
-                    # 【2026-12-15】redstamp 收敛为「纯 R 通道单遍」:四遍取优
-                    # (原图/擦除/锐化/灰度)实测反不如 R 通道单遍:
-                    #   - 49 张白名单批量:R-only 47/49 vs 四遍取优 43/49,
-                    #     且 0 例「四遍对、R 错」;
-                    #   - 四遍取优的 _pick_best_of_n 首键 \d+\.\d+ 不查边界,
-                    #     `10.8`/`6.6` 与 `0.8`/`0.6` 同分后靠字符数胜出,
-                    #     `6.6` 不在表格线纠正域 → 真漏判(事件 #5778/图 10894);
-                    #   - 原图/擦除/锐化三遍均无独立价值:擦除会连章下黑字一起
-                    #     抹掉,锐化只在无章降级样本命中。
-                    # 红章墨在 R 通道接近白底、黑字保留,单遍 1.72s < 灰度 1.75s
-                    # < 原图 2.37s,省约 75% 耗时。
-                    # 防回归:tests/test_redstamp_two_pass.py / test_rchannel_redstamp_restore.py
-                    lines, confs = self._collect(
-                        ocr.ocr(_r_channel_for_redstamp(img_np), cls=True))
-                    # 【2026-12-15】缺厚度时锐化兜底(保手写数字能力,窄触发)
-                    lines, confs = self._redstamp_sharp_fallback(
-                        lines, confs, img_np, ocr)
-                    # 【2026-12-15】环保族塑料膜反光兜底（缺厚度小数才补跑 glare）
-                    lines, confs = self._eco_glare_fallback(
-                        lines, confs, img_np, ocr, product_name)
-                    # 【2026-12-15】厚度吞色号粘连兜底（0.64014 → glare 补回 0.6-014）
-                    # 与 extract_text_with_conf 严格同构。
-                    lines, confs = self._thickness_adhesion_glare_fallback(
-                        lines, confs, img_np, ocr)
-                else:
-                    # KIND_GLARE:环保族走「原图+glare 双遍取优」,非环保族单遍
-                    dual = self._eco_glare_dual_pass(img_np, ocr, product_name)
-                    if dual is not None:
-                        lines, _confs = dual
-                    else:
-                        pre = _preprocess_for_kind(img_np, kind)
-                        lines, _confs = self._collect(ocr.ocr(pre, cls=True))
-            else:
-                ocr = self._ocr
-                lines, _confs = self._collect(ocr.ocr(resized, cls=True))
-                # 【2026-12-15】None 分支小数点丢失兜底(与 conf 出口同构)
-                if isinstance(resized, np.ndarray):
-                    lines, _confs = self._none_decimal_loss_fallback(
-                        lines, _confs, resized, ocr)
+            lines, _confs = self._run_ocr_lines(
+                kind, resized, raw_resized, _skew, product_name)
             if not lines:
                 return ''
-            text = '\n'.join(lines)
-            # 2026-08-09 修复:小字「厚度：1.0mm」常被识别成「度：1.0mm」(缺"厚"),
-            # 这里补回"厚"字,让下游 AI 判别的厚度规则能稳定命中。
-            import re as _re
-            text = _re.sub(r'(?m)^\s*度\s*[:：]\s*(\d+\.?\d*)\s*mm?\s*$',
-                           r'厚度：\1mm', text)
-            # 【2026-12-14】表格竖线误读成「1」前缀(0.6→10.6),源头纠正
-            text = self._normalize_table_line_thickness(text)
-            # 【2026-12-16】厚度单位单个 m → mm(#926 glare 输出「厚度：1.2m」)
-            text = self._THICK_UNIT_FIX_RE.sub(r'\1mm', text)
-            return text
+            return self._finalize_ocr_text(lines)
         except Exception as e:
             logger.exception('PaddleOCR extract_text failed: %s', e)
             return ''
@@ -1453,74 +1453,13 @@ class PaddleOCREngine(BaseOCREngine):
             resized = self._resize_if_needed(image_bytes)
             # 【2026-12-16】保留未回正原图,供回正后仍缺厚度小数时窄兜底回退
             raw_resized = resized
-            # 【2026-12-15】与 extract_text 同构:倾斜拍摄自动回正
+            # 【2026-12-15】倾斜拍摄自动回正
             resized, _skew = self._deskew_resized(resized, kind)
-            # 【2026-12-14】与 extract_text 同构:红章白名单命中 → 图像确认降级
+            # 【2026-12-14】红章白名单命中 → 图像确认降级
             kind = self._confirm_redstamp_kind(kind, resized, product_name)
-            if kind == KIND_FORM_NOLINES:
-                # 同 extract_text:无表格线表单走分行 OCR,并带置信度。
-                if isinstance(resized, (bytes, bytearray)):
-                    img_np = np.array(Image.open(io.BytesIO(resized)).convert('RGB'))
-                else:
-                    img_np = resized
-                ocr = (self._wrinkle_ocr or self._ocr)
-                lines, confs = self._extract_form_lines(img_np, ocr)
-                # 【2026-12-16】与 extract_text 同构:回正后仍无小数厚度 → 退回原图
-                lines, confs, _raw_np = (
-                    self._form_nolines_undeskew_fallback(
-                        lines, confs, raw_resized, _skew, ocr))
-                if _raw_np is not None:
-                    img_np = _raw_np
-                # 【2026-09-02】form_nolines glare 兜底(出货页 ↻重 OCR 按钮路径)。
-                # 【2026-12-16】与 extract_text 共用 _form_nolines_glare_fallback
-                # (窄触发:主结果残缺才补跑 glare;原先两出口复制粘贴同一段逻辑)。
-                lines, confs = self._form_nolines_glare_fallback(
-                    lines, confs, img_np, ocr)
-            elif kind in (KIND_GLARE, KIND_REDSTAMP):
-                if isinstance(resized, (bytes, bytearray)):
-                    img_np = np.array(Image.open(io.BytesIO(resized)).convert('RGB'))
-                else:
-                    img_np = resized
-                ocr = self._ocr
-                if kind == KIND_REDSTAMP:
-                    # 【2026-12-15】与 extract_text 严格同构:redstamp 收敛为
-                    # 纯 R 通道单遍(四遍取优选错、耗时多,详见 extract_text 同款注释)。
-                    lines, confs = self._collect(
-                        ocr.ocr(_r_channel_for_redstamp(img_np), cls=True))
-                    # 【2026-12-15】缺厚度时锐化兜底(与 extract_text 同构)
-                    lines, confs = self._redstamp_sharp_fallback(
-                        lines, confs, img_np, ocr)
-                    # 【2026-12-15】环保族塑料膜反光兜底（与 extract_text 同构）
-                    lines, confs = self._eco_glare_fallback(
-                        lines, confs, img_np, ocr, product_name)
-                    # 【2026-12-15】厚度吞色号粘连兜底（与 extract_text 严格同构）
-                    lines, confs = self._thickness_adhesion_glare_fallback(
-                        lines, confs, img_np, ocr)
-                else:
-                    # KIND_GLARE:与 extract_text 同构,环保族双遍取优
-                    dual = self._eco_glare_dual_pass(img_np, ocr, product_name)
-                    if dual is not None:
-                        lines, confs = dual
-                    else:
-                        pre = _preprocess_for_kind(img_np, kind)
-                        lines, confs = self._collect(ocr.ocr(pre, cls=True))
-            else:
-                ocr = self._ocr
-                lines, confs = self._collect(ocr.ocr(resized, cls=True))
-                # 【2026-12-15】None 分支小数点丢失兜底(与 extract_text 同构)
-                if isinstance(resized, np.ndarray):
-                    lines, confs = self._none_decimal_loss_fallback(
-                        lines, confs, resized, ocr)
-            text = '\n'.join(lines)
-            # 2026-08-09 修复:小字「厚度：1.0mm」常被识别成「度：1.0mm」(缺"厚"),
-            # 这里补回"厚"字,与 extract_text 行为保持一致。
-            import re as _re
-            text = _re.sub(r'(?m)^\s*度\s*[:：]\s*(\d+\.?\d*)\s*mm?\s*$',
-                           r'厚度：\1mm', text)
-            # 【2026-12-14】与 extract_text 同构:表格竖线误读前缀纠正
-            text = self._normalize_table_line_thickness(text)
-            # 【2026-12-16】与 extract_text 同构:厚度单位单 m → mm
-            text = self._THICK_UNIT_FIX_RE.sub(r'\1mm', text)
+            lines, confs = self._run_ocr_lines(
+                kind, resized, raw_resized, _skew, product_name)
+            text = self._finalize_ocr_text(lines)
             avg_conf = sum(confs) / len(confs) if confs else 1.0
             return text, avg_conf
         except Exception as e:

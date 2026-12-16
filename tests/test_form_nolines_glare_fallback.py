@@ -298,5 +298,70 @@ class FormNolinesGlareTriggerTests(unittest.TestCase):
         self.assertTrue(self._needs([]))
 
 
+class FormNolinesBandGatingTests(unittest.TestCase):
+    """2026-12-16: `_extract_form_lines_raw` 的 6 带按需补跑单测。
+
+    4 带 + 整图合并后已完整（`_form_lines_complete`）→ 不再跑 6 带；
+    仍残缺 → 才补 6 带（6 次 OCR）。
+    """
+
+    COMPLETE = ['品名：磅布三文治', '厚度：1.2mm', '手感：中性', '底布：磅布']
+
+    def _run(self, first_lines):
+        eng = PaddleOCREngine.__new__(PaddleOCREngine)
+        eng._ocr = MagicMock(name='_ocr')
+        eng._ocr.ocr = MagicMock()
+        img = __import__('numpy').zeros((200, 300, 3), dtype='uint8')
+
+        box = [[0, 0], [10, 0], [10, 10], [0, 10]]
+
+        def fake_ocr(arr, cls=True):
+            # 整图 ROI 高 200；band 切片都短于整图
+            txt = 'F' if arr.shape[0] == img.shape[0] else 'B'
+            return [[[box, [txt, 0.9]]]]
+
+        band_rows = []
+        cluster_items = []
+
+        def fake_bands(gray, nrows):
+            band_rows.append(nrows)
+            step = img.shape[0] // nrows
+            return [(i * step, (i + 1) * step) for i in range(nrows)]
+
+        def fake_cluster(items, nrows, gray, w, h):
+            cluster_items.append(len(items))
+            if len(items) <= 4:
+                return first_lines, [0.9] * len(first_lines)
+            return self.COMPLETE, [0.9] * 4
+
+        eng._ocr.ocr.side_effect = fake_ocr
+        with patch('blueprints.ocr_engine._PRODUCT_NAME_FREQ', []), \
+             patch('blueprints.ocr_engine._load_product_names',
+                   return_value=['黑磅布三文治', '白磅布三文治', '纯胶']), \
+             patch('blueprints.ocr_engine._text_roi',
+                   return_value=(0, 200, 0, 300)), \
+             patch('blueprints.ocr_engine._form_row_bands',
+                   side_effect=fake_bands), \
+             patch.object(eng, '_cluster_items_to_rows',
+                          side_effect=fake_cluster):
+            lines, _confs = eng._extract_form_lines_raw(img, eng._ocr)
+        return lines, eng._ocr.ocr.call_count, band_rows, cluster_items
+
+    def test_complete_result_skips_fine_bands(self):
+        lines, call_count, band_rows, cluster_items = self._run(self.COMPLETE)
+        self.assertEqual(lines, self.COMPLETE)
+        self.assertEqual(band_rows, [4], '完整结果不应再跑 6 带')
+        self.assertEqual(cluster_items, [4])
+        self.assertEqual(call_count, 5, '4 带(4) + 整图(1) = 5 次 OCR')
+
+    def test_incomplete_result_retries_with_fine_bands(self):
+        incomplete = ['品名：磅布三文治', '', '手感：中性', '底布：磅布']
+        lines, call_count, band_rows, cluster_items = self._run(incomplete)
+        self.assertEqual(lines, self.COMPLETE)
+        self.assertEqual(band_rows, [4, 6], '残缺结果才补 6 带')
+        self.assertEqual(cluster_items, [4, 10], '补跑时用 4 带+6 带合并重聚类')
+        self.assertEqual(call_count, 11, '4 带(4) + 整图(1) + 6 带(6) = 11 次 OCR')
+
+
 if __name__ == '__main__':
     unittest.main()
