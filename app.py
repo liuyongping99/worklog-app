@@ -19,6 +19,8 @@
 - blueprints/upload.py — 静态文件访问
 """
 import os
+import re
+import socket
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from dotenv import load_dotenv
 
@@ -30,6 +32,49 @@ from dotenv import load_dotenv
 #   noqa: E402 —— 顺序有意为之,勿调整。
 load_dotenv()
 
+
+# ── 启动配置（环境变量驱动，2026-12-14 安全收口）────────────────────────
+# 为什么改成环境变量：原先 host/debug 写死在 `app.run()` 里，
+# 生产进程直接以 debug=True + 0.0.0.0 起服务 —— Werkzeug 交互式调试器
+# 会跟着挂到局域网上，任何能连到端口的人都能打开 /console 执行任意 Python。
+# 现在拆成四个独立开关，默认值全部是「安全的那一侧」。
+def _env_flag(name, default='0'):
+    """把环境变量当布尔读：1 / true / yes / on 为真，其余为假。"""
+    return (os.environ.get(name) or default).strip().lower() in ('1', 'true', 'yes', 'on')
+
+
+def _startup_config():
+    """解析启动参数 → (debug, host, port, interactive_debugger)
+
+    FLASK_DEBUG                    调试模式（详细错误页 + reloader）。默认 0
+    WORKLOG_HOST                   监听地址。默认 0.0.0.0（手机要能连）
+    WORKLOG_PORT                   监听端口。默认 5050
+    WORKLOG_INTERACTIVE_DEBUGGER   Werkzeug 交互式控制台（= 任意代码执行面）。
+                                    默认 0；即使显式打开，也强制只绑本机回环。
+    """
+    debug = _env_flag('FLASK_DEBUG')
+    host = (os.environ.get('WORKLOG_HOST') or '0.0.0.0').strip()
+    try:
+        port = int((os.environ.get('WORKLOG_PORT') or '5050').strip() or 5050)
+    except ValueError:
+        port = 5050
+    interactive = _env_flag('WORKLOG_INTERACTIVE_DEBUGGER')
+    if interactive and host not in ('127.0.0.1', 'localhost', '::1'):
+        # 控制台能在浏览器里执行任意 Python —— 绝不能绑到局域网地址上
+        interactive = False
+        print('[安全] WORKLOG_INTERACTIVE_DEBUGGER=1 但 WORKLOG_HOST=%s 不是本机地址 '
+              '→ 已禁用交互式控制台' % host)
+    return debug, host, port, interactive
+
+
+def _lan_ip():
+    """本机局域网 IP（取不到就返回空串，不影响启动）。"""
+    try:
+        return socket.gethostbyname(socket.gethostname())
+    except OSError:
+        return ''
+
+
 from flask import Flask, redirect, request, session, url_for  # noqa: E402
 from models import init_db, Notice  # noqa: E402
 from logging_setup import init_logging  # noqa: E402
@@ -37,8 +82,21 @@ from logging_setup import init_logging  # noqa: E402
 
 def create_app():
     app = Flask(__name__)
-    # 优先用 .env 里的 SECRET_KEY，没设的话 fallback 到 dev 默认值
-    app.secret_key = os.environ.get('SECRET_KEY', 'worklog-dev-secret-change-me')
+
+    # === SECRET_KEY：缺失就启动失败，绝不回退到写死在代码里的常量 ===
+    # 为什么不能回退：回退值在 git 里，任何拿到代码副本的人都能用它伪造
+    # 任意 operator_id 的 session cookie —— 等于整套认证形同虚设。
+    # 宁可启动不起来，也不能悄悄降级成「人人可伪造登录态」。
+    _secret_key = (os.environ.get('SECRET_KEY') or '').strip()
+    if not _secret_key:
+        raise RuntimeError(
+            'SECRET_KEY 未设置，已拒绝启动。\n'
+            '  session 签名密钥缺失时若回退到写死在代码里的常量，任何拿到代码\n'
+            '  副本的人都能伪造登录态。\n'
+            '  请在 .env 里设置 SECRET_KEY，生成方法：\n'
+            '    python -c "import secrets; print(secrets.token_hex(32))"'
+        )
+    app.secret_key = _secret_key
 
     # === 缓存破坏机制（开发环境）===
     app.config['TEMPLATES_AUTO_RELOAD'] = True
@@ -149,23 +207,61 @@ def create_app():
             pass
         return None
 
-    # === API 写操作闸门：必须有操作人身份 ===
-    # _require_login 对 /api/ 整体放行,写操作却要能追溯到人 ——
-    # 否则 audit / 库存流水里的 operator_id 写成 None,事后无法追责。
-    # 作用域刻意收窄:仅 /api/v1/ 下的变更方法;GET(含只读查询)与
-    # OPTIONS(CORS 预检)不受影响,页面路由 /m/* 也不受影响(它们自带写 session 的入口)。
-    _API_MUTATION_PREFIX = "/api/v1/"
+    # === API 闸门：/api/v1/ 下**所有方法**都要有操作人身份 ===
+    # 2026-12-14 收紧：原先只拦 POST/PATCH/PUT/DELETE，**GET 完全放行**，
+    # 于是局域网内任何人无需登录就能：
+    #   - GET /api/v1/audit/ocr-events/export.csv → 实测 9.3 MB / 292,498 行，
+    #     含全量 OCR 原文 + AI 原始返回 + 人工核查人（20 个字段）
+    #   - GET /api/v1/products → 1.31 MB 商品主数据（含成本价 cost_price）
+    #   - GET .../images/<id>/ocr-detail → 完整提示词 + 大模型原始返回
+    # 现在改成「/api/v1/ 全方法都要 session」，只对下面这份**显式白名单**放行。
+    _API_PREFIX = "/api/v1/"
     _API_MUTATION_METHODS = frozenset(("POST", "PATCH", "PUT", "DELETE"))
+    _API_READ_METHODS = frozenset(("GET", "HEAD"))
+
+    # 匿名可读的 GET 白名单 —— 每条都对应「免登录移动端页面确实要调」的调用。
+    # 新增免登录读接口必须在这里显式登记并写清理由；
+    # 宁可多写一条，也不要默默放行（默默放行 = 又一次数据裸奔）。
+    _API_PUBLIC_GET_RE = re.compile(
+        r'^/api/v1/(?:shipping|inbound|loading)-orders/images/\d+/match-status$')
+    # ocr-detail 也匿名放行（移动端点徽章看详情），但端点内部会把
+    # prompt_payload / ai_raw_response / operator_name 裁掉 ——
+    # 移动端 UI 只用 ocr_text + 状态 + 理由，裁掉不影响显示。
+    _API_PUBLIC_GET_OCR_DETAIL_RE = re.compile(
+        r'^/api/v1/(?:shipping|inbound|loading)-orders/images/\d+/ocr-detail$')
+
+    def _is_public_api_read(path):
+        """该路径是否在匿名读白名单里。"""
+        return bool(_API_PUBLIC_GET_RE.match(path)
+                    or _API_PUBLIC_GET_OCR_DETAIL_RE.match(path))
 
     @app.before_request
     def _require_operator_for_api_mutations():
-        if not request.path.startswith(_API_MUTATION_PREFIX):
-            return None
-        if request.method not in _API_MUTATION_METHODS:
+        if not request.path.startswith(_API_PREFIX):
             return None
         if session.get("operator_id") is None:
-            from flask import jsonify
-            return jsonify({'success': False, 'error': '未登录,请先选择身份'}), 401
+            if request.method in _API_MUTATION_METHODS:
+                from flask import jsonify
+                return jsonify({'success': False, 'error': '未登录,请先选择身份'}), 401
+            if request.method in _API_READ_METHODS and not _is_public_api_read(request.path):
+                from flask import jsonify
+                return jsonify({'success': False, 'error': '未登录,请先选择身份'}), 401
+        return None
+
+    @app.before_request
+    def _mark_mobile_guest():
+        """渲染 /m/* 页面时打上「移动端匿名访客」标记。
+
+        背景:/m/* 是**有意免登录**的(微信里点链接直接用),而这些页面把图片
+        用 <img src="/upload/..."> 内联渲染。blueprints/upload.py 会对 upload/
+        加会话鉴权(避免「只拿到图片 URL 的人」匿名下载标签照/客户单据),
+        所以这里给访问过移动端页面的人发一个标记,让图片能正常加载。
+
+        标记只表示「这个人打开过移动端页面」,不代表任何身份 ——
+        真正的写操作仍然要 operator_id(见 _require_operator_for_api_mutations)。
+        """
+        if request.path.startswith('/m/'):
+            session['mobile_guest'] = True
         return None
 
     # === 缓存控制 ===
@@ -270,8 +366,20 @@ app = create_app()
 
 
 if __name__ == '__main__':
+    _debug, _host, _port, _interactive = _startup_config()
+    _lan = _lan_ip()
     print('\n  丰源工作台已启动')
-    print('  访问地址: http://127.0.0.1:5050')
-    print('  局域网访问: http://192.168.1.149:5050  (需先放行防火墙)\n')
-    # host='0.0.0.0' 让 Flask 同时监听所有网卡接口,本机 + 局域网都能访问
-    app.run(debug=True, host='0.0.0.0', port=5050)
+    print('  访问地址: http://127.0.0.1:%d' % _port)
+    if _lan:
+        print('  局域网访问: http://%s:%d  (需先放行防火墙)' % (_lan, _port))
+    print('  调试模式: %s   交互式控制台: %s\n' % ('开' if _debug else '关',
+                                                  '开(仅本机)' if _interactive else '关'))
+    # ⚠️ use_reloader 与 use_debugger 是**两个独立开关**，别混为一谈：
+    #   use_reloader=True  → 改代码自动重启（开发体验），**不暴露任何东西**
+    #   use_debugger=True  → 挂 Werkzeug 交互式调试器（/console 可执行任意
+    #                         Python + 错误页吐源码）—— 这才是真正的攻击面
+    # 所以 FLASK_DEBUG=1 现在是**安全**的：自动重载照旧，浏览器里看不到源码，
+    # 也没有可执行代码的 console。未捕获异常仍然把完整 traceback 打到
+    # 控制台与 log/YYYYMM/app-*.log（不经过 HTTP 响应）。
+    app.run(debug=_debug, use_reloader=_debug, use_debugger=_interactive,
+            host=_host, port=_port)

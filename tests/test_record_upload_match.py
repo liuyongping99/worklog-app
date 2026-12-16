@@ -45,17 +45,30 @@ class RecordUploadMatchTests(unittest.TestCase):
 
     @mock.patch('blueprints.shipping.get_ocr_engine')
     def test_upload_returns_green_for_matching_label(self, mock_factory):
-        """行级上传 → PaddleOCR（走单例工厂） → 本地模糊匹配命中 → 绿牌。
+        """行级上传 → PaddleOCR（走单例工厂） → DeepSeek 判定一致 → 绿牌。
 
         NP0-1 之后生产代码改走 get_ocr_engine('paddleocr') 单例,原先 mock
         PaddleOCREngine 类的写法已不再拦截（无 PaddleOCREngine() 直接调用）。
         改成 mock 工厂函数返回 fake 引擎,行为一致。
 
         2026-07-31 改造:OCR+AI 比对改成后台线程异步跑,等待 _ASYNC_JOBS[iid]['state'] 完成。
+
+        2026-12-15 正确性收口(第 2 批):**绿牌必须有核对者** ——
+        DeepSeek 挂掉/返回非法结果时,本地 RapidFuzz 只是兜底,最高只到黄牌
+        (见 tests/test_upload_ai_routing.py 里降级路径的断言)。
+        所以本用例改成 mock DeepSeek 返回合法 green 裁决,绿牌由它出。
         """
         mock_factory.return_value.extract_text.return_value = '硬加面 黑色 1.5m'
         # 2026-08-10 Task 6:同步 mock extract_text_with_conf,避免 MagicMock 不可解包
         mock_factory.return_value.extract_text_with_conf.return_value = ('硬加面 黑色 1.5m', 0.95)
+        # DeepSeek 侧的合法裁决(同一个 mock 同时充当 paddleocr 与 deepseek)
+        mock_factory.return_value.compare_single_record.return_value = {
+            'match_status': 'green',
+            'match_score': 95.0,
+            'reason': '品名规格一致',
+            'prompt_text': 'PROMPT',
+            'raw_response': '{"ok": true}',
+        }
         data = {'image': (_fake_png(), 'label.png')}
         resp = self.client.post(
             f'/api/v1/shipping-orders/records/{self.rid}/images',

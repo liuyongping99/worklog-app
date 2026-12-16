@@ -137,6 +137,11 @@ class AuditEndpointTests(_Base):
         super().setUp()
         from app import create_app
         self.client = create_app().test_client()
+        # 2026-12-14:API 闸门从「只管写方法」扩到「/api/v1/ 全方法」。
+        # 审计导出/聚合含 OCR 原文 + AI 原始返回 + 核查人,未登录必须 401,
+        # 所以这些端点测试要先有操作人身份。
+        with self.client.session_transaction() as sess:
+            sess['operator_id'] = 1
 
     def test_aggregate_endpoint(self):
         """aggregate 端点返 JSON,rows 至少 1 行。"""

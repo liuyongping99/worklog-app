@@ -17,6 +17,7 @@ from typing import Callable
 
 from ._db import get_db
 from ._files import _safe_remove_file
+from .audit import AuditLog
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,7 @@ class PlacementSpec:
     last_mark_by_id: bool = False
     delete_record_batch: bool = False
     create_impl: Callable = None
+    kind: str = ''
     doc: str = ''
 
 
@@ -95,6 +97,31 @@ def _build_class(spec: PlacementSpec):
     table = spec.image_table
     marks = spec.marks_table
     source = spec.source
+
+    def _audit(action, image_id, detail=None, ref=None):
+        """摆放图计数变更留痕(2026-12-15 第 2 批正确性收口)。
+
+        为什么是「留痕」而不是「拦截」:
+          订单锁定(is_locked)只拦**改单据内容**的动作(上传/删除摆放图);
+          而现场点数、录散码、勾卸载绝大多数发生在**已锁定**的订单上
+          (生产库实测 12,420 个计数点里 10,328 个在已锁单上)——
+          那是发货流程的一部分,一刀切拦截会直接打断现场作业。
+          所以口径是:**允许改,但必须留痕**,锁单后的计数变动可追溯。
+
+        审计范围:任何「减少 / 改写」计数的动作(撤点、手动支数、散码、卸载、删图)。
+        逐点「加计数点」不记 —— 高频(每点数一次一行),且点在图上肉眼可数;
+        任何能把它改小 / 改掉的动作(撤点、覆盖支数、删图)都留了痕。
+        """
+        if ref is None:
+            return
+        order_pk, record_pk = ref
+        payload = dict(detail or {})
+        payload.update({'image_id': image_id, 'record_pk': record_pk})
+        try:
+            AuditLog.log(action, '%s_order' % spec.kind, order_pk, detail=payload)
+        except Exception:
+            # 审计写失败不阻断业务(与项目其它审计点一致)
+            pass
 
     def _annotate(item):
         item['relative_path'] = _relative_path(item['file_path'])
@@ -173,9 +200,16 @@ def _build_class(spec: PlacementSpec):
             count = 0
         conn = get_db()
         cursor = conn.cursor()
+        cursor.execute(
+            'SELECT order_pk, record_pk, loose_count FROM %s WHERE id = ?' % table,
+            (image_id,))
+        row = cursor.fetchone()
         cursor.execute('UPDATE %s SET loose_count = ? WHERE id = ?' % table, (count, image_id))
         conn.commit()
         conn.close()
+        _audit('placement_loose_count', image_id,
+               {'count': count, 'prev': row['loose_count'] if row else None},
+               ref=(row['order_pk'], row['record_pk']) if row else None)
         return count
 
     def set_manual_count(image_id, count):
@@ -190,6 +224,10 @@ def _build_class(spec: PlacementSpec):
                 count = 0
             if count < 0:
                 count = 0
+        cursor.execute(
+            'SELECT order_pk, record_pk, manual_count FROM %s WHERE id = ?' % table,
+            (image_id,))
+        row = cursor.fetchone()
         if count is None:
             cursor.execute('UPDATE %s SET manual_count = NULL WHERE id = ?' % table, (image_id,))
         else:
@@ -197,22 +235,34 @@ def _build_class(spec: PlacementSpec):
             cursor.execute('DELETE FROM %s WHERE image_id = ?' % marks, (image_id,))
         conn.commit()
         conn.close()
+        _audit('placement_manual_count', image_id,
+               {'count': count, 'prev': row['manual_count'] if row else None,
+                'cleared_marks': count is not None},
+               ref=(row['order_pk'], row['record_pk']) if row else None)
         return count
 
     def set_unload(image_id, unload):
         flag = 1 if unload else 0
         conn = get_db()
         cursor = conn.cursor()
+        cursor.execute(
+            'SELECT order_pk, record_pk, is_unload FROM %s WHERE id = ?' % table,
+            (image_id,))
+        row = cursor.fetchone()
         cursor.execute('UPDATE %s SET is_unload = ? WHERE id = ?' % table, (flag, image_id))
         conn.commit()
         conn.close()
+        _audit('placement_unload', image_id,
+               {'is_unload': flag, 'prev': row['is_unload'] if row else None},
+               ref=(row['order_pk'], row['record_pk']) if row else None)
         return flag
 
     def delete(image_id):
         conn = get_db()
         cursor = conn.cursor()
-        cursor.execute('SELECT file_path FROM %s WHERE id = ? AND source = ?' % table,
-                       (image_id, source))
+        cursor.execute(
+            'SELECT file_path, order_pk, record_pk FROM %s WHERE id = ? AND source = ?' % table,
+            (image_id, source))
         row = cursor.fetchone()
         if not row:
             conn.close()
@@ -223,6 +273,9 @@ def _build_class(spec: PlacementSpec):
         conn.commit()
         conn.close()
         _safe_remove_file(file_path)
+        _audit('placement_image_delete', image_id,
+               {'file_path': file_path},
+               ref=(row['order_pk'], row['record_pk']))
         return True
 
     def add_mark(image_id, x_ratio, y_ratio, mark_r=0.0):
@@ -252,15 +305,17 @@ def _build_class(spec: PlacementSpec):
     def delete_last_mark(image_id):
         conn = get_db()
         cursor = conn.cursor()
+        cursor.execute('SELECT order_pk, record_pk FROM %s WHERE id = ?' % table, (image_id,))
+        row = cursor.fetchone()
         if spec.last_mark_by_id:
             cursor.execute(
                 'SELECT id FROM %s WHERE image_id = ? ORDER BY seq DESC LIMIT 1' % marks,
                 (image_id,))
-            row = cursor.fetchone()
-            if not row:
+            row_mark = cursor.fetchone()
+            if not row_mark:
                 conn.close()
                 return []
-            cursor.execute('DELETE FROM %s WHERE id = ?' % marks, (row['id'],))
+            cursor.execute('DELETE FROM %s WHERE id = ?' % marks, (row_mark['id'],))
         else:
             cursor.execute('SELECT MAX(seq) FROM %s WHERE image_id = ?' % marks, (image_id,))
             max_seq = cursor.fetchone()[0]
@@ -271,7 +326,11 @@ def _build_class(spec: PlacementSpec):
                            (image_id, max_seq))
         conn.commit()
         conn.close()
-        return get_marks(image_id)
+        marks_after = get_marks(image_id)
+        _audit('placement_mark_undo', image_id,
+               {'remaining': len(marks_after)},
+               ref=(row['order_pk'], row['record_pk']) if row else None)
+        return marks_after
 
     def delete_by_record(record_pk):
         conn = get_db()
@@ -339,6 +398,7 @@ SPECS = {
         image_table='shipping_images',
         marks_table='placement_marks',
         create_impl=_create_shipping,
+        kind='shipping',
         doc='摆放图 + 计数点（出货页）；复用 shipping_images, source=placement。',
     ),
     'loading': PlacementSpec(
@@ -346,6 +406,7 @@ SPECS = {
         image_table='loading_order_images',
         marks_table='loading_placement_marks',
         create_impl=None,
+        kind='loading',
         doc='装柜摆放图 + 计数点；marks 独立表避免与出货主键串图。',
     ),
     'inbound': PlacementSpec(
@@ -356,6 +417,7 @@ SPECS = {
         last_mark_by_id=True,
         delete_record_batch=True,
         create_impl=None,
+        kind='inbound',
         doc='入库摆放图 + 计数点；get_marks 仅 5 列，delete_by_record 返回路径列表。',
     ),
 }

@@ -205,7 +205,13 @@ class RecordUploadImageDeepSeekFallbackTests(_TempDb):
             mock_local.assert_called_once()  # 本地匹配必须被调用
 
     def test_deepseek_failure_falls_back_to_local(self):
-        """联网但 DeepSeek 抛异常 → fall back 本地 + match_source=local_fuzzy。"""
+        """联网但 DeepSeek 抛异常 → fall back 本地 + match_source=local_fuzzy。
+
+        2026-12-15 正确性收口(第 2 批):**降级不得出绿牌**。
+        旧行为是本地模糊匹配给什么就落什么(green) —— 绿牌 =「已核对无误」,
+        而 DeepSeek 挂了的时候根本没人核对过,让本地 RapidFuzz 替用户确认是错的。
+        现在降级结论最高只到黄牌,reason 里写明「AI 比对不可用」,等人工 ✓ 确认。
+        """
         png = self._fake_upload_file('fail.png')
         from unittest import mock
         from blueprints.ocr_engine import _engine_cache
@@ -229,11 +235,53 @@ class RecordUploadImageDeepSeekFallbackTests(_TempDb):
                 data = res.get_json()
                 self._wait_async(data['images'][0]['image_id'])
                 rec = self._db_image(data['images'][0]['image_id'])
-                self.assertEqual(rec['match_status'], 'green')
+                self.assertEqual(rec['match_status'], 'yellow',
+                    'DeepSeek 失败时的降级结论不得为绿牌')
                 self.assertEqual(rec['match_source'], 'local_fuzzy',
                     'DeepSeek 失败时 match_source 应为 local_fuzzy(fallback)')
-                self.assertEqual(rec['reason'], '本地补算理由')
+                self.assertIn('本地补算理由', rec['reason'])
+                self.assertIn('AI 比对不可用', rec['reason'],
+                    'reason 必须写明这是降级结果,否则用户以为 AI 判过了')
                 mock_local.assert_called_once()
+
+    def test_deepseek_illegal_status_counts_as_failure(self):
+        """DeepSeek 返回非法状态(既非 green/yellow/red)→ 记为失败 + 不得出绿牌。
+
+        旧代码在这里落进 fallback 却把 deepseek_failed 置 False,
+        与「用户压根没配 key」混为一谈 —— 事后无法审计「AI 到底跑没跑」。
+        """
+        png = self._fake_upload_file('illegal.png')
+        from unittest import mock
+        from blueprints.ocr_engine import _engine_cache
+        _engine_cache.clear()
+        with mock.patch('blueprints.shipping.get_ocr_engine') as mock_factory:
+            fake_paddle = mock.MagicMock()
+            fake_paddle.extract_text.return_value = '环保杂胶 0.8mm 加面 黑色'
+            fake_paddle.extract_text_with_conf.return_value = ('环保杂胶 0.8mm 加面 黑色', 0.95)
+            fake_ds = mock.MagicMock()
+            fake_ds.API_KEY = 'sk-test'
+            fake_ds.compare_single_record.return_value = {
+                'match_status': 'whatever', 'score': 0.0, 'reason': '???',
+            }
+            mock_factory.side_effect = lambda n: fake_paddle if n == 'paddleocr' else fake_ds
+            with mock.patch('blueprints.ocr_pipeline.match_label_to_row',
+                            return_value=('green', 91.0, '本地补算理由')):
+                res = self.client.post(
+                    f'/api/v1/shipping-orders/records/{self.rid}/images',
+                    data={'image': png}, content_type='multipart/form-data',
+                )
+                self.assertEqual(res.status_code, 201)
+                data = res.get_json()
+                image_id = data['images'][0]['image_id']
+                self._wait_async(image_id)
+                rec = self._db_image(image_id)
+                self.assertEqual(rec['match_status'], 'yellow',
+                    'DeepSeek 返回非法状态时,降级结论不得为绿牌')
+                # 降级标志必须能送到前端(否则前端提示语是死代码)
+                status_resp = self.client.get(
+                    f'/api/v1/shipping-orders/images/{image_id}/match-status')
+                self.assertTrue(status_resp.get_json()['image'].get('deepseek_failed'),
+                    'match-status 必须回传 deepseek_failed,前端据此提示用户')
 
     def test_ocr_empty_text_skips_both_engines(self):
         """PaddleOCR 抽不出文字时,不调 DeepSeek 也不调本地匹配(match_status NULL)。"""

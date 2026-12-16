@@ -132,6 +132,11 @@ def _cleanup_stale_test_dbs():
 
 def pytest_configure(config):
     """Pytest 启动时执行一次。"""
+    # 测试用固定的 SECRET_KEY:app.py 现在对缺失 SECRET_KEY **启动即失败**
+    # (2026-12-14 安全收口 —— 不再回退到写死在代码里的公开常量,
+    #  否则任何拿到代码副本的人都能伪造任意 operator_id 的 session cookie)。
+    # CI 环境没有 .env,必须在这里补一个;setdefault 不会覆盖真实 .env 的值。
+    os.environ.setdefault('SECRET_KEY', 'test-only-secret-key-not-for-production')
     _cleanup_stale_test_dbs()
     if not PROD_DB.exists():
         # 生产 db 不存在 — 让测试用自己的 schema 初始化

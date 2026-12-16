@@ -1,0 +1,572 @@
+{
+  "inbound::delete_404": {
+    "body": {
+      "error": "placement image not found",
+      "success": false
+    },
+    "status": 404
+  },
+  "inbound::delete_locked": {
+    "body": {
+      "error": "order locked",
+      "success": false
+    },
+    "status": 403
+  },
+  "inbound::delete_unlocked": {
+    "body": {
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::detect": {
+    "body": {
+      "circles": [],
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::detect_404": {
+    "body": {
+      "error": "placement image not found",
+      "success": false
+    },
+    "status": 404
+  },
+  "inbound::get_image": {
+    "body": {
+      "image": {
+        "circles": [],
+        "effective_zhi": 0,
+        "is_unload": false,
+        "loose_count": 0,
+        "manual_count": null,
+        "mark_scale": 1,
+        "marks": [],
+        "n_marks": 0,
+        "signed_count": 0,
+        "source": "placement",
+        "source_tag": null
+      },
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::get_image_404": {
+    "body": {
+      "error": "placement image not found",
+      "success": false
+    },
+    "status": 404
+  },
+  "inbound::list_by_record": {
+    "body": {
+      "images": [
+        {
+          "circles": [],
+          "effective_zhi": 0,
+          "is_unload": false,
+          "loose_count": 0,
+          "manual_count": null,
+          "mark_scale": 1,
+          "marks": [],
+          "n_marks": 0,
+          "signed_count": 0,
+          "source": "placement",
+          "source_tag": null
+        }
+      ],
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::loose_count": {
+    "body": {
+      "loose_count": 3,
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::loose_count_bad": {
+    "body": {
+      "loose_count": 0,
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::manual_count": {
+    "body": {
+      "manual_count": 5,
+      "placement_match": true,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::manual_count_clear": {
+    "body": {
+      "manual_count": null,
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::mark_scale": {
+    "body": {
+      "marks": [],
+      "scale": 1.5,
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::mark_scale_bad": {
+    "body": {
+      "error": "scale must be number",
+      "success": false
+    },
+    "status": 400
+  },
+  "inbound::marks_add": {
+    "body": {
+      "marks": [
+        {
+          "seq": 1,
+          "x_ratio": 0.5,
+          "y_ratio": 0.5
+        }
+      ],
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::marks_out_of_range": {
+    "body": {
+      "error": "x_ratio/y_ratio must be 0~1",
+      "success": false
+    },
+    "status": 400
+  },
+  "inbound::marks_undo": {
+    "body": {
+      "marks": [],
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::marks_undo_empty": {
+    "body": {
+      "marks": [],
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::unload_off": {
+    "body": {
+      "is_unload": false,
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::unload_on": {
+    "body": {
+      "is_unload": true,
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::delete_404": {
+    "body": {
+      "error": "摆放图不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "loading::delete_locked": {
+    "body": {
+      "error": "该订单已锁定，无法删除摆放图",
+      "success": false
+    },
+    "status": 403
+  },
+  "loading::delete_unlocked": {
+    "body": {
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::detect": {
+    "body": {
+      "circles": [],
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::detect_404": {
+    "body": {
+      "error": "摆放图不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "loading::get_image": {
+    "body": {
+      "image": {
+        "circles": [],
+        "effective_zhi": 0,
+        "is_unload": false,
+        "loose_count": 0,
+        "manual_count": null,
+        "mark_scale": 1,
+        "marks": [],
+        "n_marks": 0,
+        "signed_count": 0,
+        "source": "placement",
+        "source_tag": null
+      },
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::get_image_404": {
+    "body": {
+      "error": "摆放图不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "loading::list_by_record": {
+    "body": {
+      "images": [
+        {
+          "circles": [],
+          "effective_zhi": 0,
+          "is_unload": false,
+          "loose_count": 0,
+          "manual_count": null,
+          "mark_scale": 1,
+          "marks": [],
+          "n_marks": 0,
+          "signed_count": 0,
+          "source": "placement",
+          "source_tag": null
+        }
+      ],
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::loose_count": {
+    "body": {
+      "count": 3,
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::loose_count_bad": {
+    "body": {
+      "error": "count 必须是数字",
+      "success": false
+    },
+    "status": 400
+  },
+  "loading::manual_count": {
+    "body": {
+      "manual_count": 5,
+      "placement_match": true,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::manual_count_clear": {
+    "body": {
+      "manual_count": null,
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::mark_scale": {
+    "body": {
+      "marks": [],
+      "placement_match": false,
+      "record_id": 1,
+      "scale": 1.5,
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::mark_scale_bad": {
+    "body": {
+      "error": "scale 必须是数字",
+      "success": false
+    },
+    "status": 400
+  },
+  "loading::marks_add": {
+    "body": {
+      "marks": [
+        {
+          "seq": 1,
+          "x_ratio": 0.5,
+          "y_ratio": 0.5
+        }
+      ],
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::marks_out_of_range": {
+    "body": {
+      "error": "x_ratio/y_ratio 需在 0~1 区间",
+      "success": false
+    },
+    "status": 400
+  },
+  "loading::marks_undo": {
+    "body": {
+      "marks": [],
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::marks_undo_empty": {
+    "body": {
+      "marks": [],
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::unload_off": {
+    "body": {
+      "is_unload": false,
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::unload_on": {
+    "body": {
+      "is_unload": true,
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::delete_404": {
+    "body": {
+      "error": "摆放图不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "shipping::delete_locked": {
+    "body": {
+      "error": "该订单已锁定，无法删除摆放图",
+      "success": false
+    },
+    "status": 403
+  },
+  "shipping::delete_unlocked": {
+    "body": {
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::detect": {
+    "body": {
+      "circles": [],
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::detect_404": {
+    "body": {
+      "error": "摆放图不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "shipping::get_image": {
+    "body": {
+      "image": {
+        "circles": [],
+        "effective_zhi": 0,
+        "is_unload": false,
+        "loose_count": 0,
+        "manual_count": null,
+        "mark_scale": 1,
+        "marks": [],
+        "n_marks": 0,
+        "signed_count": 0,
+        "source": "placement",
+        "source_tag": null
+      },
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::get_image_404": {
+    "body": {
+      "error": "摆放图不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "shipping::list_by_record": {
+    "body": {
+      "images": [
+        {
+          "circles": [],
+          "effective_zhi": 0,
+          "is_unload": false,
+          "loose_count": 0,
+          "manual_count": null,
+          "mark_scale": 1,
+          "marks": [],
+          "n_marks": 0,
+          "signed_count": 0,
+          "source": "placement",
+          "source_tag": null
+        }
+      ],
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::loose_count": {
+    "body": {
+      "count": 3,
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::loose_count_bad": {
+    "body": {
+      "error": "count 必须是数字",
+      "success": false
+    },
+    "status": 400
+  },
+  "shipping::manual_count": {
+    "body": {
+      "manual_count": 5,
+      "placement_match": true,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::manual_count_clear": {
+    "body": {
+      "manual_count": null,
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::mark_scale": {
+    "body": {
+      "marks": [],
+      "placement_match": false,
+      "record_id": 1,
+      "scale": 1.5,
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::mark_scale_bad": {
+    "body": {
+      "error": "scale 必须是数字",
+      "success": false
+    },
+    "status": 400
+  },
+  "shipping::marks_add": {
+    "body": {
+      "marks": [
+        {
+          "seq": 1,
+          "x_ratio": 0.5,
+          "y_ratio": 0.5
+        }
+      ],
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::marks_out_of_range": {
+    "body": {
+      "error": "x_ratio/y_ratio 需在 0~1 区间",
+      "success": false
+    },
+    "status": 400
+  },
+  "shipping::marks_undo": {
+    "body": {
+      "marks": [],
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::marks_undo_empty": {
+    "body": {
+      "marks": [],
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::unload_off": {
+    "body": {
+      "is_unload": 0,
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::unload_on": {
+    "body": {
+      "is_unload": 1,
+      "placement_match": false,
+      "record_id": 1,
+      "success": true
+    },
+    "status": 200
+  }
+}

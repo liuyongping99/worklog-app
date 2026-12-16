@@ -1260,8 +1260,19 @@ class InboundImage:
         """
         conn = get_db()
         cursor = conn.cursor()
-        cursor.execute('SELECT file_path FROM inbound_images WHERE record_pk = ?', (record_pk,))
-        file_paths = [row['file_path'] for row in cursor.fetchall()]
+        cursor.execute('SELECT id, file_path FROM inbound_images WHERE record_pk = ?', (record_pk,))
+        rows = cursor.fetchall()
+        ids = [r['id'] for r in rows]
+        file_paths = [r['file_path'] for r in rows]
+        # 连带清理摆放图计数点(若有) —— 不清会撞外键:
+        #   inbound_placement_marks.image_id REFERENCES inbound_images(id),
+        #   而 app 连接开了 PRAGMA foreign_keys=ON → 摆放图带计数点时删明细
+        #   直接 IntegrityError → 500,明细根本删不掉。
+        #   (出货 ShippingImage.delete_by_record 早就清了 placement_marks,这里对齐)
+        if ids:
+            qmarks = ','.join('?' * len(ids))
+            cursor.execute(
+                f'DELETE FROM inbound_placement_marks WHERE image_id IN ({qmarks})', ids)
         cursor.execute('DELETE FROM inbound_images WHERE record_pk = ?', (record_pk,))
         conn.commit()
         conn.close()
@@ -2129,6 +2140,36 @@ class LoadingOrderImage:
             return True
         conn.close()
         return False
+
+    @staticmethod
+    def delete_by_record(record_pk: int):
+        """删除某条明细的所有专属图片（DB 行 + 物理文件）。
+
+        删除单条明细时必须调用，否则 record 删掉后其行级图片变成孤儿：
+        页面按现存 record 循环取图不再显示它们，而订单又因"仍有图片"删不掉。
+        （2026-12-16 补：装柜的删明细端点漏了这一步。）
+
+        连带清理 loading_placement_marks —— 不清会撞外键:
+          loading_placement_marks.image_id REFERENCES loading_order_images(id),
+          而 app 连接开了 PRAGMA foreign_keys=ON → 摆放图带计数点时删明细会 500。
+        """
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute(
+            'SELECT id, file_path FROM loading_order_images WHERE record_pk = ?', (record_pk,))
+        rows = cursor.fetchall()
+        ids = [r['id'] for r in rows]
+        file_paths = [r['file_path'] for r in rows]
+        if ids:
+            qmarks = ','.join('?' * len(ids))
+            cursor.execute(
+                f'DELETE FROM loading_placement_marks WHERE image_id IN ({qmarks})', ids)
+        cursor.execute('DELETE FROM loading_order_images WHERE record_pk = ?', (record_pk,))
+        conn.commit()
+        conn.close()
+        for file_path in file_paths:
+            _safe_remove_file(file_path)
+        return file_paths
 
     @staticmethod
     def get_all_by_orders(order_ids=None):

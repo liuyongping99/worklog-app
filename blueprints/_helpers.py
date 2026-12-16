@@ -1229,6 +1229,10 @@ def _char_tokens(s):
 def match_label_to_row(ocr_text, product_name, specification=''):
     """标签 OCR 文本 vs 本行 品名+规格 的模糊匹配（品名为主 + 规格加分）。
 
+    判定口径（2026-12-15 第 2 批正确性收口）：
+      - 规格存在且未命中（spec_score < 60）→ **最高只能黄牌**，不给绿牌。
+      - 绿牌 = 「已核对无误」；品名对而规格错仍是待确认。
+
     Returns:
         (status, score, reason): status ∈ {'green', 'yellow', 'red'},
                                 score ∈ 0.0~100.0,
@@ -1254,7 +1258,18 @@ def match_label_to_row(ocr_text, product_name, specification=''):
         spec_score = fuzz.partial_ratio(spec, text)
         score = min(100.0, name_score + spec_score * 0.15)
 
-    if score >= 85:
+    # 2026-12-15 正确性收口（第 2 批）—— 规格不符**不得判绿**。
+    # 旧逻辑：规格只加分、从不扣分 →「品名对、规格错」（如把 0.8黑 当成 1.2白）
+    #   照样 name_score≈90 ≥85 → 打绿牌 = 替用户确认了没核对过的货。
+    #   生产库当时已存在 5 条这类错绿牌（image 2785/3156/3832/3887/10448）。
+    # 口径（与 ERP 审单一致）：绿牌 = 「已核对无误」；关键字段有一项没对上
+    #   就只能是待确认（黄牌），由人工 ✓ 确认后再生效。
+    # ⚠️ 只改**结论**，不改 score 数值 —— score 是相似度（客观），status 是结论（业务）。
+    spec_miss = bool(spec) and spec_score < 60
+    if spec_miss:
+        score = min(score, float(name_score))   # 规格加分作废
+
+    if score >= 85 and not spec_miss:
         status = 'green'
     elif score >= 60:
         status = 'yellow'
@@ -1269,6 +1284,9 @@ def match_label_to_row(ocr_text, product_name, specification=''):
         spec_hit = '命中' if spec_score >= 60 else '未命中'
         parts.append(f'规格{spec_hit}')
     reason = f'本地模糊匹配 {score_str}分 ({", ".join(parts)})'
+    # 本来够绿但被规格不符拦下来 → 明确告诉用户为什么不是绿牌
+    if spec_miss and name_score >= 85:
+        reason += ' [规格不符,不予判绿]'
 
     return (status, score, reason)
 

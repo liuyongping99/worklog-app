@@ -152,7 +152,10 @@ class RecordOcrTriggerTests(_Base):
         self.assertEqual(e['event_type'], 'record_ocr')
         self.assertIsNotNone(e['image_id'])
         self.assertEqual(e['ai_engine'], 'local_fuzzy')
-        self.assertEqual(e['ai_match_status'], 'green')  # 文字"硬加面 黑色 1.5M"命中
+        # 2026-12-15 正确性收口(第 2 批):本用例的 mock 里 DeepSeek 返回的是
+        # 不可用结果(MagicMock),属于「AI 参与了但没给出结论」→ 降级到本地兜底,
+        # 而降级结论**最高只到黄牌**(绿牌必须有核对者)。所以这里是 yellow 不是 green。
+        self.assertEqual(e['ai_match_status'], 'yellow')  # 降级兜底:不出绿牌
         self.assertIsNotNone(e['ocr_text'])
 
         # 清理磁盘上的测试图

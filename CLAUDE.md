@@ -69,6 +69,8 @@
   - DeepSeek v4 Flash API — OCR 文字结构化 + 明细行标签比对
 - **OCR 架构**: ABC 基类 + 工厂模式（`blueprints/ocr_engine.py`），五引擎可切换
   - **2026-09-18 装车单 OCR 行合并修复**:装车单/出货单等紧凑表格(典型行距 8-12px),PaddleOCR 默认 clamp `[10,35]` 会把相邻 2 行合并为 1 行 → DeepSeek 串行错配。`_adaptive_y_threshold` clamp 已收紧到 **`[5, 20]`**(`blueprints/ocr_engine.py:1220` 起)。装车单等有表格线单据**不要**走 `KIND_FORM_NOLINES`(那是给无表格线磅布标签用的,固定 4 行,反而会把多行压成 4 段)。调试经验见 `~/.claude/projects/D--worklog-app/memory/ocr-threshold-tuning.md`。
+  - **红章退化算法优化（2026-12-15）**：`redstamp` 由「红章擦除 + 四遍 OCR 取优（原图/擦除/锐化/灰度）+ orig 首行修补」收敛为**纯 R 通道单遍**（`_r_channel_for_redstamp`：红章墨在 R 通道接近白底淡出、章下黑字保留；单遍 ~1.7s vs 旧四遍 ~7.5s，省约 75%）。原因：旧取优首键 `\d+\.\d+` 不查边界把 `10.8`/`6.6` 当有效厚度、字符更长反而胜出（事件 #5778 真值 0.6 被读成 6.6 漏判）；49 张白名单实测 R 单遍 47/49 vs 四遍取优 43/49、0 例「四遍对 R 错」。配套：**红章确认双条件**（红像素占比 ≥0.3% **且**深红核心占比 ≥0.00002，防塑膜反光/粉红底纸误判成章，#3350）；**缺厚度锐化窄兜底** `_redstamp_sharp_fallback`（仅 R 输出无 `数字.数字` 时补跑锐化取优，保住印刷+手写厚度）；**环保族 glare 双遍/兜底**（eco 走「原图+glare」取优；redstamp 缺厚度补跑 glare）；**厚度吞色号粘连兜底** `_thickness_adhesion_glare_fallback`（厚度后粘连 ≥3 位数字如 `0.64014色` → 补跑 glare 并直接采用非粘连结果，#4810）；**None 分支小数点丢失兜底** `_none_decimal_loss_fallback`（无章深色标签 `80` 疑似 `0.8` → 补跑灰度取优，#5614）。详见 `docs/guide/关键实现细节.md` §17。
+  - **无表格线（form_nolines）退化算法优化（2026-12-15）**：① 磅布三文治两族分流 `pangbu_family`（eco 环保族→redstamp/glare，plain 普通族→form_nolines；eco 绝不落回 form_nolines）；② **倾斜自动回正**（`estimate_skew_angle`/`deskew_image`，仅 form_nolines 启用，`|角|≥1.5°` 才旋转，11–16ms/张）；③ **厚度行两段修补** `_extract_form_lines`（原实现改名 `_extract_form_lines_raw`）：仅当结果无「厚度+小数」时触发、命中即停——第一段 `_upscale_for_form_ocr` 文字区裁剪 → bicubic 放大 2× → 轻量锐化（三段缺一不可，救黑底小字小数点点错位，#4768），第二段 `_sharpen_for_ocr` 锐化兜底（救褶皱截断 `厚度：1`）；两段都**只回填厚度行**，其余行保留原结果。防回归 `tests/test_form_thickness_row_repair.py` / `tests/test_auto_deskew.py` / `tests/test_pangbu_family_routing.py`。
   - **OCR golden set 门禁（2026-12-15）**：`tests/test_ocr_golden_set.py` + 清单 `tests/ocr_golden_set.json` + 固件 `tests/fixtures/ocr_golden_set/`（20 张，来源 `/ocr-review` 人工结论的「识别错误-纳入」，业务放行永不进）。**只锁结果不锁路径**：断言只看 OCR 输出是否命中期望正则，不断言 kind；20 条 gate 必须全过、0 条 pending 用 `xfail(strict=True)`（修好会 XPASS 提醒升 gate）。改 OCR 路由/预处理后跑 `python -X utf8 scratchtools/_run_ocr_gate.py`（约 3 分钟）；审核新增样本用 `scratchtools/_sync_ocr_golden_set.py` 同步。
 - **模糊匹配**: RapidFuzz（本地 FuzzyWuzzy 替代，用于标签行匹配）
 - **依赖**: 7 个硬依赖（Flask / openai / python-dotenv / rapidfuzz / Pillow / numpy / requests）+ 7 个功能开关级依赖（opencv-python / paddleocr / paddlepaddle / torch / httpx 等）；完整清单见 `requirements.txt`，测试依赖见 `requirements-dev.txt`
@@ -141,7 +143,7 @@ python -m pytest tests/ -v
 
 ```
 worklog-app/
-├── app.py                  # 应用入口（220 行，工厂模式 + 登录闸门 + 26 个 Blueprint 实例注册）
+├── app.py                  # 应用入口（343 行，工厂模式 + 登录闸门 + 26 个 Blueprint 实例注册 + 启动安全开关）
 ├── models/                 # 数据模型包（22 个 .py，47 张业务表）
 │   ├── __init__.py         # 统一 re-export（44 行）
 │   ├── _db.py              # get_db() + DB_PATH（22 行）
@@ -319,7 +321,7 @@ worklog-app/
 | 14 | 单位归一化（码 → y） |
 | 15 | 整列隐藏（shipping-records.html） |
 | 16 | 登录状态与操作员头像 |
-| 17 | OCR 标签退化预处理双轨（kind: form_nolines / glare / redstamp） |
+| 17 | OCR 标签退化预处理（kind: form_nolines / glare / redstamp；红章 R 通道单遍 / 无表格线两段修补 / 倾斜回正） |
 | 18 | 移动端图片旋转（rotate_deg）+ 糊图标记（avg_conf < 0.5） |
 | 19 | match-col 服务端不再渲染 → JS 动态补建 |
 | 21 | placement 三页对齐基线（2026-09-11 复核） |
@@ -734,6 +736,275 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
   `check_fresh_db_schema.py` / `verify_stock_balance.py` / `stock_schema_check.py`），  
   **`_` 前缀留在本地不提交**。
 
+## 访问控制与启动安全（2026-12-14 安全收口）
+
+> 起因：2026-12-14 的全面体检发现运行态有 4 处严重问题（开着 Werkzeug 交互式
+> 调试器且绑局域网 / GET 类 API 全免登录导出 9.3 MB 审计数据 / 开机自启指向
+> 另一份落后的工作树 / 语音调试录音落在公开目录）。本节是整改后的**现行口径**。
+
+### A. 三层闸门（`app.py`）
+
+| 层 | 位置 | 管什么 |
+|---|---|---|
+| 页面闸门 | `_require_login` | 除白名单外的**页面**没 session 就跳 `/login` |
+| API 闸门 | `_require_operator_for_api_mutations` | **`/api/v1/` 下所有方法**都要 `operator_id`（含 GET） |
+| 文件闸门 | `blueprints/upload.py` 的 `bp.before_request` | `/upload/**` 要 `operator_id` **或** `mobile_guest` |
+
+**API 匿名读白名单**（`_API_PUBLIC_GET_RE` / `_API_PUBLIC_GET_OCR_DETAIL_RE`）——
+只有移动端免登录页面真正要用的两个形状：
+
+- `GET /api/v1/{shipping,inbound,loading}-orders/images/<id>/match-status`（轮询 OCR 进度）
+- `GET /api/v1/{shipping,inbound,loading}-orders/images/<id>/ocr-detail`（点徽章看详情）
+
+⚠️ `ocr-detail` 匿名可调，但端点内部会把 `prompt_payload` / `ai_raw_response` /
+`operator_name` **裁掉**（移动端 UI 只用 `ocr_text` + 状态 + 理由，裁掉不影响显示）。
+新增免登录读接口时**必须**在白名单里显式登记并写清理由 —— 默默放行 = 又一次数据裸奔。
+
+### B. 移动端免登录的边界（`/m/*`）
+
+- `/m/*` 页面**仍然免登录**（微信里点链接直接用，是明确的产品决策，别动）。
+- 渲染 `/m/*` 页面时打 `session['mobile_guest']=True`（`app.py` 的 `_mark_mobile_guest`），
+  这样页面里的 `<img src="/upload/...">` 能正常加载。
+- 该标记**不代表任何身份** —— 写操作仍然要 `operator_id`。
+- `voice-debug/` 子目录**不对外提供**（原始录音 webm + 裸 pcm，含客户口述内容）；
+  录音调试的落盘位置已从 `upload/voice-debug/` 迁到 `log/voice-debug/`。
+
+### C. 启动开关（全部走环境变量，见 `.env.example`）
+
+| 变量 | 默认 | 作用 |
+|---|---|---|
+| `FLASK_DEBUG` | `0` | 1 = 改代码自动重载 + 完整 traceback 到控制台/`log/` |
+| `WORKLOG_HOST` | `0.0.0.0` | 监听地址（手机要能连） |
+| `WORKLOG_PORT` | `5050` | 监听端口 |
+| `WORKLOG_INTERACTIVE_DEBUGGER` | `0` | Werkzeug 交互式控制台（**= 任意代码执行面**） |
+
+⭐ **`use_reloader` 与 `use_debugger` 是两个独立开关**（`app.py` 末尾的 `app.run`）：
+
+- `FLASK_DEBUG=1` → `use_reloader=True`（自动重载照旧）**但 `use_debugger=False`**
+  → 浏览器里**不会**渲染含源码的错误页，也没有可执行代码的 `/console`。
+- 未捕获异常的完整 traceback 仍然打到**控制台与 `log/YYYYMM/app-*.log`**（不经过 HTTP 响应）。
+- `WORKLOG_INTERACTIVE_DEBUGGER=1` 时，程序会**强制只绑 127.0.0.1** —— 它绝不能挂在局域网地址上。
+
+### D. `SECRET_KEY` 缺失 = 启动失败
+
+`app.py` 不再回退到写死在代码里的常量（那在 git 里，任何拿到代码副本的人都能伪造
+任意 `operator_id` 的 session cookie）。取不到就 `raise RuntimeError` 拒绝启动。
+测试环境由 `tests/conftest.py` 的 `os.environ.setdefault('SECRET_KEY', ...)` 兜底
+（CI 没有 `.env`）。
+
+### E. 单工作目录（`D:\worklog-app`）
+
+⚠️ 历史上 `setup_startup.ps1` 指向 `C:\Users\Administrator\worklog-app`（12-13 的
+批量拷贝快照，落后 202 个文件、缺 79 个文件，包括整个库存模块），导致**开机自启跑的是旧代码**。
+已于 2026-12-14 改指 `D:\worklog-app`；C 盘副本已加 `ARCHIVE-NOTICE.md` 标注只读。
+**改代码前先确认路径是 `D:\worklog-app`。**
+
+---
+
+## 匹配判定正确性（2026-12-15 第 2 批正确性收口）
+
+> 起因：2026-12-14 全面体检发现的 3 处高危 —— ①规格只加分不扣分，「品名对、规格错」
+> 照样判绿牌（生产库已有 5 条错绿牌）；②DeepSeek 失败**静默**降级到本地兜底，
+> 兜底结论仍落绿牌；③摆放图的计数类端点绕过 `is_locked` 且完全不留痕。
+> 本节是整改后的**现行口径**。
+
+### A. 绿牌 = 有核对者（判定口径总原则）
+
+| 判定来源 | 结论上限 | 说明 |
+|---|---|---|
+| DeepSeek 语义比对 | 绿 / 黄 / 红 | 有核对者，AI 语义判定，可出绿牌 |
+| 本地 RapidFuzz **降级兜底** | **黄** | AI 配了 key 但本次失败 → 没人核对过 |
+| 本地 RapidFuzz（**未配** key） | 绿 / 黄 / 红 | 用户主动不用 AI，本地匹配是唯一判定源 |
+| 人工 ✓ 确认 | 前端按绿 ✓ 显示 | `human_verified=1` + yellow/red → `_record_image_script.html` 按绿牌渲染 |
+
+⭐ `ocr_pipeline.classify()` 里 `deepseek_failed=True`（AI 参与但失败）时，
+本地兜底结论**最高只到黄牌**，reason 追加 `[AI 比对不可用,已降级本地模糊匹配,未获最终确认]`；
+未配 key 的用户不受影响（`deepseek_failed=False`）。
+
+⭐ **`deepseek_failed` 必须回传前端**：出货 `/match-status` 与 `/ai-judge`、
+入库上传响应都带这个字段 —— 前端 `_record_image_script.html` 的降级提示就靠它
+（2026-12-15 之前后端从没返回过，那段提示是死代码）。
+
+⭐ `classify()` 读 DeepSeek 分数的键是 **`match_score`**（引擎契约），不是 `score` ——
+旧代码读错键导致 2,224 条 deepseek 比对里 2,149 条 `match_score` 落库为 NULL。
+
+### B. 规格闸门（`blueprints/_helpers.py:match_label_to_row`）
+
+规格存在且未命中（`spec_score < 60`）→ **不得判绿**，reason 追加 `[规格不符,不予判绿]`。
+
+⚠️ **别再用"规格相似度阈值"做更严的判定**（生产库实测过的坑）：
+记录规格是**归一代码**（`0.8黑中纯胶`），OCR 是**标签原句**（`规格：0.8黑色中性`）——
+语义相等但字面不同。按 `spec_score < 60` 扫全库得 854 条候选，**绝大多数是语义正确的
+假阳性**（`0.6中性` vs `0.6mm ... 中性`）。要真正判"规格对不对"得把规格拆成
+颜色/手感/克重逐项做语义比对 —— 那是自适应提示词体系的事，不在字符匹配器的能力范围内。
+
+### C. 摆放图：锁的边界 + 留痕（`models/order_placements.py`）
+
+**为什么不是"一刀切加锁"**：生产库实测 **12,420 个计数点里 10,328 个发生在已锁定订单上**
+（83%）—— 锁单后的现场点数、录散码、勾卸载是**发货流程的一部分**，
+一刀切拦截会直接打断现场作业。所以口径是按动作性质分开：
+
+| 动作 | 锁单后 | 理由 |
+|---|---|---|
+| 上传 / **删除**摆放图 | **禁止**（403） | 改单据内容；删图 = 删证据（连带清掉计数点）。入库页本来就有这道校验，出货/装柜 2026-12-15 补齐 |
+| 点数 / 撤点 / 手动支数 / 散码 / 卸载 | **允许，但必须留痕** | 现场清点与物流动作；能改绿框结论，所以写 `audit_log` |
+
+留痕在**模型层**做（`models/order_placements.py` 的 `_audit()`，三单共用一份实现）：
+`placement_manual_count` / `placement_loose_count` / `placement_unload` /
+`placement_mark_undo` / `placement_image_delete`。
+逐点「加计数点」**不记**（高频，且点在图上肉眼可数；任何能把它改小/改掉的动作都留了痕）。
+
+⚠️ `/re-ocr` 会改写 `match_status`（核查结论），锁单后同样 403 ——
+与同页 `/fuzzy-match` 的既有校验对齐（此前只有它有）。
+
+### D. 错绿牌回填（只读工具，默认不改数据）
+
+```
+python -X utf8 tools/backfill_local_green_cards.py            # dry-run 出清单
+python -X utf8 tools/backfill_local_green_cards.py --apply    # 真改(先备份旧值)
+```
+
+只扫 `match_source='local_fuzzy'` 的绿牌（DeepSeek 判的绿牌是语义结论，不该被
+字符匹配器复判）。2026-12-15 dry-run 结果：**5 条待降级，正好是已知的 5 条错绿牌**
+（image 2785/3156/3832/3887/10448），另外 8 张本地绿牌规格确实匹配、无误伤。
+
+---
+
+## 同构收敛（2026-12-16 第 3 批）
+
+> 起因：全面评价的量化取证 —— 三单（出货/入库/装柜）共 **53 个「路径×方法」同构形状**，
+> 其中 33 个三单齐全、合计 **3,752 行**，但 AST 归一化后**逐字相同的只有 0 个**。
+> placement 家族一个就是 11 端点 × 3 单 = **33 份副本、约 690 行**：
+> 改一条规则要同步改三处 —— 出货/装柜漏掉「锁单不许删摆放图」就是这么来的
+> （第 2 批正确性收口才补齐）。本批是**纯结构重构**：零行为变化，行为由快照证明。
+
+### A. 本批只收「真复制」档
+
+AST 归一化后逐路由比对，53 个形状按差异大小分两档：
+
+| 档 | 判定 | 代表 | 本批处理 |
+|---|---|---|---|
+| 真复制 | 归一化后差异 ≤ 15 行 | placement 家族 11 端点、records/images CRUD 等约 20 个形状 | **本批收敛** |
+| 业务已漂移 | 差异 40–190 行 | PATCH orders 187 行 / ai-recognize 159 行 / records/batch 131 行 / ai-judge 103 行 | **单列，不碰** |
+
+业务已漂移的那几个**不在本批** —— 收敛它们会顺手改业务，得单列为「正确性」批次，
+由人裁决后再动。
+
+### B. 摆放图家族已收敛（33 个函数 → 1 份实现 + 3 个 Spec）
+
+```
+blueprints/_placement_common.py    ← 共享实现：11 个端点 + 2 个共用算法
+  ├── detect_cylinder_circles()   ← 原三份 OpenCV HoughCircles 副本
+  ├── compute_placement_match()   ← 原三份支数/散码比对副本
+  ├── PlacementApiSpec             ← 差异白名单（dataclass，frozen）
+  └── register_placement_endpoints(bp, spec)
+blueprints/shipping.py             ← 只剩 SHIPPING_PLACEMENT_SPEC
+blueprints/inbound.py              ← 只剩 INBOUND_PLACEMENT_SPEC
+blueprints/loading.py              ← 只剩 LOADING_PLACEMENT_SPEC
+```
+
+- **端点名与路由逐字不变**（`api_v1_<kind>_orders_placement_*`，33/33 齐全）；
+  全仓 `url_for` 引用为 0，收敛后不需要改任何调用方。
+- 落点范式与 `models/order_placements.py` 的 `PlacementSpec` + `_build_class()` 同构，
+  与 `blueprints/_record_page_common.py` 的「只收逐字相同的部分」一致。
+
+### C. 差异白名单（刻意不统一）
+
+共享层**不做任何「顺手统一」**，差异全部显式写进 `PlacementApiSpec`：
+
+| # | 差异点 | 出货 / 装柜 | 入库 |
+|---|---|---|---|
+| 1 | 错误文案 | 中文（`摆放图不存在`） | 英文（`placement image not found`） |
+| 2 | `/mark-scale` 回传 `placement_match` | 回传 | **不回传** |
+| 3 | `/loose-count` 计数字段名 | `count` | `loose_count` |
+| 4 | `/loose-count` 非法入参 | 400 | 模型层兜底成 0，200 |
+| 5 | `/unload` 的 `is_unload` 取值 | 整数 0/1 | 布尔 |
+| 6 | base64 粘贴上传 | 支持 | **不支持**（只收 multipart） |
+
+第 1 条尤其不能「顺手统一」—— 前端入库页按这些英文文案提示用户，改了就是改用户可见文案。
+第 2 条入库前端只读 `d.scale`，不回传也一直没问题。
+
+### D. 护栏：行为快照（141 个用例）
+
+```
+python -m pytest tests/test_order_placement_contract.py tests/test_order_api_contract.py -q
+```
+
+`tests/fixtures/order_placement_snapshot.json`（60 个）与
+`tests/fixtures/order_api_snapshot.json`（81 个）录的是**收敛前**三单的实际响应
+（20 场景 + 27 场景，各 × 3 单，含状态码、错误文案、计数字段名、匹配结论）。
+收敛后逐字段比对 —— **不靠人眼，靠数据**。只在**故意**改行为时才重新生成：
+
+```
+set UPDATE_SNAPSHOT=1 && python -m pytest tests/test_order_placement_contract.py tests/test_order_api_contract.py -q
+```
+
+### B3. 本批完成情况（2026-12-16）
+
+| 项 | 收敛前 | 收敛后 |
+|---|---|---|
+| 三单蓝图合计行数 | 6,505 | 4,838（−1,667） |
+| 新增共享模块 | — | `_placement_common.py` 464 + `_order_api_common.py` 466 = 930 |
+| 净行数 | — | **−737** |
+| 端点函数体 | 19 形状 × 3 单 = **57 份** | **19 份**共享实现 + 3 个 Spec |
+| 行为快照用例 | 0 | **141**（60 + 81） |
+
+未收敛的部分：22 个三单齐全的形状里，本批收了 **19 个**；
+剩下 **3 个业务已漂移档**（PATCH orders 187 行 / ai-recognize 159 行 /
+records/batch 131 行 / ai-judge 103 行那一组）语义已分叉，
+收敛它们会顺手改业务，得单列并由人裁决。
+
+### B2. 订单/明细/行级图家族已收敛（第二轮，8 个形状 × 3 单 = 24 个函数）
+
+    blueprints/_order_api_common.py   ← 共享实现：8 个端点 + as_bool
+      ├── OrderApiSpec                 ← 差异白名单（dataclass，frozen）
+      ├── as_bool()                    ← 布尔解析（出货/装柜那版「强版」）
+      └── register_order_api_endpoints(bp, spec)
+
+收敛的 8 个形状：改明细(PUT) / 删订单 / 删行级图 / 人工核查 / 单条警告核查 /
+合并图片区 / OCR-AI 详情 / 拷贝纸标签图 —— 三份合计约 620 行 → 共享约 300 行。
+
+### C2. 第二轮的差异白名单
+
+| # | 差异点 | 出货 | 入库 | 装柜 |
+|---|---|---|---|---|
+| 1 | 改明细的锁单文案 | 该订单已锁定，无法修改 | 订单已锁定，无法修改 | 订单已锁定，无法修改 |
+| 2 | 删订单审计 detail 键名 | customer | supplier | customer |
+| 3 | 人工核查的布尔解析 | 强版 `_as_bool` | **弱版**（只做 `bool(val)`） | 强版 `_as_bool` |
+
+### D2. ✅ 五个历史缺陷（收敛时挖出来的，2026-12-16 已全部修掉）
+
+同构收敛把三单并排一读，就看出**三单在同一件事上行为不一致**，
+而且不一致的那一方几乎都是错的一方。收敛批次本身不动业务，
+但这五条**同一天**（2026-12-16，用户拍板）一并修掉了：
+
+| # | 缺陷 | 修法 |
+|---|---|---|
+| ① | **装柜「明细下移」一次下移两格** | 删掉重复调用的那一行 `move_down`（`blueprints/loading.py`） |
+| ② | **装柜从倒数第二格下移返回 400「无法移动」但记录已被移到末位** | 同 ① —— 根因就是第二次调用 |
+| ③ | **装柜明细排序不写审计日志**（出货/入库都写 `move_record`） | 补 `AuditLog.log('move_record', 'loading_order', ...)` |
+| ④ | **装柜删明细不清行级图** → 孤儿图（页面不显示、订单又因「仍有图片」删不掉） | 删明细前先 `LoadingOrderImage.delete_by_record(record_id)`；模型层新增该方法（镜像出货版） |
+| ⑤ | **入库人工核查：字符串 `'false'` 被当成「确认」**（弱版 `_as_bool` 只做 `bool(val)`） | 删掉入库的弱版 `_as_bool`，统一走共享层强版 `as_bool`（显式识别 `'false'/'0'/'no'/'off'`） |
+
+⭐ **还顺带挖出第 6 个（更严重）**：入库删「摆放图带计数点」的明细 → **500，明细根本删不掉**。
+根因：`inbound_placement_marks.image_id REFERENCES inbound_images(id)`，
+而 app 连接开了 `PRAGMA foreign_keys = ON`（`models/_db.py`），
+`InboundImage.delete_by_record` 没先清计数点 → `IntegrityError`。
+出货早就清了 `placement_marks`（`ShippingImage.delete_by_record`），入库/装柜都漏了。
+修法：模型层 `delete_by_record` 先删计数点再删图片行（装柜新增同名方法，一并对齐）。
+生产库实测：**有 3 条入库明细**处于「摆放图带计数点」状态，删它们必 500。
+
+回归护栏：`tests/test_correctness_batch3.py`（10 条用例，把 5+1 个缺陷全钉住）。
+
+### E. 同构收敛的通用套路（下一批照抄）
+1. **先量化取证**：AST 归一化后逐路由比对，按差异大小分档，**只收「真复制」档**；
+2. **先录行为快照再动代码**：`tests/fixtures/*.json` + `UPDATE_SNAPSHOT=1` 开关；
+3. **差异全部进 Spec 白名单**（frozen dataclass），共享层不做隐式统一；
+4. **端点名 / 路由 / 响应字段名一律逐字不变**（改名的成本远高于白名单的成本）；
+5. 收敛完跑**全量回归 + 文档守门 + 实机探活**，三样都过才算完成。
+
+---
+
 ## 库存业务现行口径（原 §34–§37，阶段 6–9）
 
 > 阶段 6–9 的完整过程（文件清单 / 浏览器实测 / 踩坑 / 回归基线）已逐字下沉到 [`docs/history/库存阶段6-9.md`](docs/history/库存阶段6-9.md)。
@@ -1069,7 +1340,7 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 
 ### 应用入口
 
-- `app.py` — **249 行**（2026-11-26 实测；`create_app()` 工厂 + 缓存控制 + 登录闸门 + 26 个 Blueprint 实例注册 + 操作员上下文 + 日志初始化 + log context 清理）
+- `app.py` — **343 行**（2026-12-14 实测；`create_app()` 工厂 + 缓存控制 + **登录闸门（三层，含 `/api/v1/` 全方法鉴权）** + 26 个 Blueprint 实例注册 + 操作员上下文 + 日志初始化 + log context 清理 + **启动安全开关** `FLASK_DEBUG` / `WORKLOG_HOST` / `WORKLOG_PORT` / `WORKLOG_INTERACTIVE_DEBUGGER`）
 
 ### 蓝图（22 个蓝图 .py 文件 → 26 个 Blueprint 实例，按行数排序；⚠️ 行数 2026-11-26 已重刷，路由数仍是 2026-11-20 快照）
 

@@ -231,6 +231,11 @@ class RecordImageProcessor:
                                           # (超时/网络/非合法状态),已 fallback 到本地;
                                           # False = DeepSeek 成功 或 未配置(/永远走本地)
             }
+
+        ⚠️ 2026-12-15 正确性收口(第 2 批)——**降级不得出绿牌**:
+            deepseek_failed=True 时,本地 RapidFuzz 的结论最高只到黄牌。
+            绿牌 =「已核对无误」;AI 挂了的降级结果没人核对过,不能替用户确认。
+            未配 DeepSeek key 的用户不受影响(deepseek_failed=False)。
         """
         empty = {
             'status': '', 'score': None, 'reason': '', 'source': '',
@@ -243,6 +248,9 @@ class RecordImageProcessor:
             return empty
 
         # 1. 优先 DeepSeek(有 key 才联网)
+        # deepseek_failed: DeepSeek **配了 key 但本次没给出可用结论**(抛异常 / 返回非法状态)。
+        #   False = DeepSeek 成功,或用户压根没配 key(此时本地模糊匹配是唯一判定源)。
+        deepseek_failed = False
         try:
             ds = self._get_ocr_engine('deepseek')
             if getattr(ds, 'API_KEY', ''):
@@ -254,55 +262,54 @@ class RecordImageProcessor:
                 if ms in ('green', 'yellow', 'red'):
                     return {
                         'status': ms,
-                        'score': res.get('score'),
+                        # 2026-12-15 修正:引擎返回的键是 **match_score**
+                        # (DeepSeekEngine.compare_single_record 的契约),旧代码读的是
+                        # 'score' → 取到 None → 所有 DeepSeek 判定的分数被丢掉
+                        # (生产库实测 2,224 条 deepseek 比对里 2,149 条 match_score 为 NULL)。
+                        # 兼容两种键名。
+                        'score': res.get('match_score', res.get('score')),
                         'reason': res.get('reason') or '',
                         'source': 'deepseek',
                         'prompt_text': res.get('prompt_text', ''),
                         'raw_response': res.get('raw_response', ''),
                         'deepseek_failed': False,
                     }
-                # 非合法状态:fallback 本地
+                # 非合法状态:AI 参与了却没给出可用结论 → 记为失败(2026-12-15 收口:
+                # 旧代码这里落到下方 fallback 且 deepseek_failed=False,与"未配 key"混为一谈)
+                deepseek_failed = True
                 logger.warning('DeepSeek 返回非合法状态: %r, 改走本地', ms)
             else:
                 # 未配置 key 不算"失败"——用户没启用 AI,deepseek_failed=False
                 logger.info('DeepSeek API key 未配置, 行级图走本地 RapidFuzz')
         except Exception as e:
             # 联网但调用失败(超时/网络/配额):fallback 本地,deepseek_failed=True
+            deepseek_failed = True
             logger.warning('DeepSeek 单 record 比对失败, fall back 本地: %s', e)
-            try:
-                status, score, reason = match_label_to_row(
-                    ocr_text,
-                    record.get('product_name', ''),
-                    record.get('specification', ''),
-                )
-                return {
-                    'status': status or '', 'score': score, 'reason': reason or '',
-                    'source': 'local_fuzzy', 'prompt_text': '', 'raw_response': '',
-                    'deepseek_failed': True,
-                }
-            except Exception:
-                logger.exception('本地匹配失败')
-                return {
-                    'status': '', 'score': None, 'reason': '', 'source': '',
-                    'prompt_text': '', 'raw_response': '',
-                    'deepseek_failed': True,
-                }
 
-        # 2. fallback: 本地 RapidFuzz(走这条分支 = DeepSeek 未配置 / 返回非合法状态)
+        # 2. fallback: 本地 RapidFuzz(走这条分支 = DeepSeek 未配置 / 调用失败 / 返回非法状态)
+        #    ⚠️ 2026-12-15 正确性收口(第 2 批):DeepSeek 配了 key 但本次失败时,
+        #    本地 RapidFuzz 只是**兜底**,不得直接出绿牌 ——
+        #    绿牌 =「已核对无误」,而此时 AI 挂了,根本没有核对者。
+        #    → 降级为黄牌(待确认),由人工 ✓ 确认后再生效。
+        #    未配 key 的用户不受影响(deepseek_failed=False,本地匹配就是唯一判定源)。
         try:
             status, score, reason = match_label_to_row(
                 ocr_text,
                 record.get('product_name', ''),
                 record.get('specification', ''),
             )
+            if deepseek_failed and status == 'green':
+                status = 'yellow'
+                reason = ((reason or '')
+                          + ' [AI 比对不可用,已降级本地模糊匹配,未获最终确认]')
             return {
                 'status': status or '', 'score': score, 'reason': reason or '',
                 'source': 'local_fuzzy', 'prompt_text': '', 'raw_response': '',
-                'deepseek_failed': False,
+                'deepseek_failed': deepseek_failed,
             }
         except Exception:
             logger.exception('本地匹配失败')
-            return empty
+            return {**empty, 'deepseek_failed': deepseek_failed}
 
     # ── 核心方法 3:写库 + 写事件 ─────────────────────────────
     def persist_match(self, *, image_id, ocr_text, result, record,

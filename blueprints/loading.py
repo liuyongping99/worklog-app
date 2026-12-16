@@ -36,6 +36,12 @@ from blueprints._record_page_common import (
     build_piece_conv_list, backfill_product_codes, build_record_by_pk,
     eff_zhi,
 )
+from blueprints._placement_common import (
+    PlacementApiSpec, register_placement_endpoints,
+)
+from blueprints._order_api_common import (
+    OrderApiSpec, register_order_api_endpoints,
+)
 from blueprints.ocr_engine import (
     PaddleOCREngine, get_ocr_engine, OCR_MATCH_PROMPT_VERSION, ocr_preprocess_kind,
     _VALID_ENGINES, VALID_ENGINES_HINT,
@@ -53,6 +59,24 @@ from blueprints.shipping import (
 )
 
 bp = Blueprint('loading', __name__)
+
+
+# ── 2026-12-16 第 3 批「同构收敛」:8 个订单/明细/行级图端点已收敛到
+# blueprints/_order_api_common.py(出货/入库/装柜共用一份),此处只留差异白名单 Spec。
+# 端点名与路由逐字不变;行为快照护栏见 tests/test_order_api_contract.py。
+LOADING_ORDER_API_SPEC = OrderApiSpec(
+    kind='loading',
+    url_prefix='/api/v1/loading-orders',
+    biz='loading',
+    audit_order_entity='loading_order',
+    audit_record_entity='loading_record',
+    order_model=LoadingOrder,
+    record_model=LoadingOrderRecord,
+    image_model=LoadingOrderImage,
+    err_locked_update_record='订单已锁定，无法修改',
+    order_detail_key='customer',
+)
+register_order_api_endpoints(bp, LOADING_ORDER_API_SPEC)
 
 
 # 2026-10-09: 散码解析统一调 _helpers.parse_loose_yards(先抠掉「X支*Yy」乘法项)。
@@ -102,83 +126,9 @@ def _spawn_loading_record_image_processing(image_id, filepath, record, order_id,
     }
 
 
-def _as_bool(value, default=True):
-    """把 JSON 里可能出现的多种"假值写法"统一成 bool。
-
-    坑:bool('false') / bool('0') 在 Python 里都是 True —— 前端只要把布尔序列化成字符串
-    (常见于 FormData、某些 fetch 封装、手写 JSON),取消操作就会被反向解读成"确认"。
-    这里显式识别字符串假值,数字 0 与 None 也算假。
-    """
-    if value is None:
-        return default
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, (int, float)):
-        return value != 0
-    if isinstance(value, str):
-        return value.strip().lower() not in ('false', '0', 'no', 'off', '')
-    return bool(value)
-
-
 def _get_upload_dir():
     """薄包装，返回 (upload_dir, month_str)。"""
     return get_helpers_upload_dir()
-
-
-def _detect_cylinder_circles(image_path):
-    """用 OpenCV HoughCircles 检测圆柱端面(正圆),返回归一化圆列表。
-
-    每个圆: {x, y, rx, ry},其中 (x, y) 为圆心(相对宽/高 0~1),
-    rx = 半径/宽, ry = 半径/高。检测不到或出错返回 []。
-    仅适用于圆柱端面正对镜头(圆形可见)的摆放照。
-    (对齐 shipping.py:_detect_cylinder_circles)
-    """
-    try:
-        import cv2
-        import math
-        img = cv2.imread(image_path)
-        if img is None:
-            return []
-        h, w = img.shape[:2]
-        scale = min(1.0, 1000.0 / max(w, h))
-        small = cv2.resize(img, None, fx=scale, fy=scale) if scale < 1 else img
-        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-        gray = cv2.medianBlur(gray, 5)
-        min_r = max(6, int(min(small.shape[:2]) * 0.02))
-        max_r = int(max(small.shape[:2]) * 0.48)
-        found = []
-        # 多次尝试不同累加阈值,提升召回(避免漏检),最后去重
-        for p2 in (18, 28, 42):
-            circles = cv2.HoughCircles(
-                gray, cv2.HOUGH_GRADIENT, dp=1.2,
-                minDist=int(min_r * 1.6), param1=50, param2=p2,
-                minRadius=min_r, maxRadius=max_r,
-            )
-            if circles is None:
-                continue
-            for c in circles[0]:
-                found.append((float(c[0]), float(c[1]), float(c[2])))
-        uniq = []
-        for (cx, cy, r) in found:
-            dup = False
-            for (ox, oy, or_) in uniq:
-                if math.hypot(cx - ox, cy - oy) < (r + or_) * 0.5:
-                    dup = True
-                    break
-            if not dup:
-                uniq.append((cx, cy, r))
-        result = []
-        for (cx, cy, r) in uniq:
-            result.append({
-                'x': round(cx / (w * scale), 4),
-                'y': round(cy / (h * scale), 4),
-                'rx': round(r / (w * scale), 4),
-                'ry': round(r / (h * scale), 4),
-            })
-        return result
-    except Exception:
-        current_app.logger.exception('圆柱端面检测失败: %s', image_path)
-        return []
 
 
 def _build_suggestion_text(img: dict, record: dict | None) -> str:
@@ -409,21 +359,6 @@ def api_v1_loading_orders_create():
         from flask import current_app
         current_app.logger.exception('loading create 失败')
         return jsonify({'success': False, 'error': '服务异常，请稍后重试'}), 500
-
-
-@bp.route('/api/v1/loading-orders/<int:order_id>', methods=['DELETE'])
-def api_v1_loading_orders_delete(order_id):
-    """删除装柜订单 → 200（有明细或图片时拒绝）"""
-    order = LoadingOrder.get_by_id(order_id)
-    if not order:
-        return jsonify({'success': False, 'error': '订单不存在'}), 404
-    if order.get('is_locked'):
-        return jsonify({'success': False, 'error': '订单已锁定，无法删除'}), 403
-    result = LoadingOrder.delete(order_id)
-    if not result.get('success'):
-        return jsonify(result), 400
-    AuditLog.log('delete_order', 'loading_order', order_id, detail={'customer': order.get('customer')})
-    return jsonify({'success': True})
 
 
 @bp.route('/api/v1/loading-orders/<int:order_id>', methods=['PATCH'])
@@ -669,55 +604,6 @@ def api_v1_loading_orders_add_records_batch(order_id):
         conn.close()
 
 
-@bp.route('/api/v1/loading-orders/records/<int:record_id>', methods=['PUT'])
-def api_v1_loading_orders_update_record(record_id):
-    """更新明细 → 200"""
-    record = LoadingOrderRecord.get_by_id(record_id)
-    if not record:
-        return jsonify({'success': False, 'error': '记录不存在'}), 404
-    order = LoadingOrder.get_by_id(record['order_pk'])
-    if order and order.get('is_locked'):
-        return jsonify({'success': False, 'error': '订单已锁定，无法修改'}), 403
-
-    data = request.get_json()
-    if not data:
-        return jsonify({'success': False, 'error': '请求体不能为空'}), 400
-
-    if data.get('unit') == '码':
-        data['unit'] = 'y'
-
-    # 2026-10-13:按重量类别硬校验 —— 仅在 user 改 unit 时拦截
-    if 'unit' in data:
-        wc = validate_weight_unit({
-            'product_name': record.get('product_name', ''),
-            'specification': record.get('specification', ''),
-            'unit': data.get('unit', ''),
-        })
-        if wc['weight_unit_invalid'] and wc.get('weight_source'):
-            AuditLog.log('weight_unit_reject_update', 'loading_order',
-                         record.get('order_pk'),
-                         detail={'record_id': record_id,
-                                 'product': record.get('product_name', ''),
-                                 'unit': data.get('unit'),
-                                 'allowed': wc['allowed_units']})
-            return jsonify({
-                'success': False,
-                'error': (f"商品《{record.get('product_name', '')}》按重量计价"
-                          f"只允许单位 {'/'.join(wc['allowed_units'])},"
-                          f"不允许改为 {data.get('unit')!r}"),
-                'error_code': 'WEIGHT_UNIT_INVALID',
-                'allowed_units': wc['allowed_units'],
-            }), 400
-
-    LoadingOrderRecord.update(record_id, data)
-    updated = LoadingOrderRecord.get_by_id(record_id)
-    updated['product_code'] = Product.match_code(
-        updated.get('product_name', ''), updated.get('specification', ''))
-    updated['product_aux_unit'] = Product.get_aux_unit_by_code(updated['product_code'])
-    AuditLog.log('update_record', 'loading_order', updated['order_pk'], detail={'record_id': record_id})
-    return jsonify({'success': True, 'record': updated})
-
-
 @bp.route('/api/v1/loading-orders/records/<int:record_id>', methods=['DELETE'])
 def api_v1_loading_orders_delete_record(record_id):
     """删除明细 → 200"""
@@ -727,36 +613,13 @@ def api_v1_loading_orders_delete_record(record_id):
     order = LoadingOrder.get_by_id(record['order_pk'])
     if order and order.get('is_locked'):
         return jsonify({'success': False, 'error': '订单已锁定，无法删除'}), 403
+    # 先清该明细的行级图片,再删明细 —— 顺序不能反(对齐出货/入库):
+    # 明细一旦删掉,其 record_pk 图片就成孤儿(页面按现存 record 循环取图不再显示它们,
+    # 而订单又因"仍有图片"删不掉)。
+    LoadingOrderImage.delete_by_record(record_id)
     LoadingOrderRecord.delete(record_id)
     AuditLog.log('delete_record', 'loading_order', record['order_pk'], detail={'record_id': record_id, 'product': record.get('product_name', '')})
     return jsonify({'success': True})
-
-
-@bp.route('/api/v1/loading-orders/records/<int:record_id>/verify-warning', methods=['POST'])
-def api_v1_loading_orders_record_verify_warning(record_id):
-    """切换某条校验规则的核查状态（与出货 /api/v1/shipping-orders/... 同语义）。
-
-    Body: {rule_id, verified}
-    2026-07-30 新增:共享模板原来把这个请求硬编码发到出货端点,装柜页点「✓ 核查」
-    会拿装柜 record_id 去改 shipping_records（串表脏写）。现在共享模板走 _smartAddApi,
-    装柜必须有自己的端点。
-    """
-    record = LoadingOrderRecord.get_by_id(record_id)
-    if not record:
-        return jsonify({'success': False, 'error': '记录不存在'}), 404
-    data = request.get_json() or {}
-    rule_id = (data.get('rule_id') or '').strip()
-    verified = bool(data.get('verified'))
-    if not rule_id:
-        return jsonify({'success': False, 'error': 'rule_id 不能为空'}), 400
-    current = LoadingOrderRecord.set_verified_warning(record_id, rule_id, verified)
-    AuditLog.log(
-        'verify_warning' if verified else 'unverify_warning',
-        'loading_record',
-        record_id,
-        detail={'rule_id': rule_id}
-    )
-    return jsonify({'success': True, 'verified_warnings': current, 'rule_id': rule_id, 'verified': verified})
 
 
 @bp.route('/api/v1/loading-orders/records/<int:record_id>/move', methods=['PATCH'])
@@ -777,12 +640,17 @@ def api_v1_loading_orders_move_record(record_id):
     if direction == 'up':
         ok = LoadingOrderRecord.move_up(record_id)
     elif direction == 'down':
-        ok = LoadingOrderRecord.move_down(record_id)
+        # 2026-12-16 修：原来这里连着调了两次 move_down(一行重复的拷贝),
+        # 结果是「下移」一次下移两格,且从倒数第二格下移时第二次调用失败 →
+        # 返回 400「无法移动」但记录其实已经被移到了最后一位。
         ok = LoadingOrderRecord.move_down(record_id)
     else:
         return jsonify({'success': False, 'error': 'direction 必须为 up 或 down'}), 400
 
     if ok:
+        # 2026-12-16 修：装柜原来不写审计日志(出货/入库都写)→ 挪了谁没留痕。
+        AuditLog.log('move_record', 'loading_order', record['order_pk'],
+                     detail={'record_id': record_id, 'direction': direction})
         return jsonify({'success': True})
     return jsonify({'success': False, 'error': '无法移动（已是首条/末条）'}), 400
 
@@ -939,23 +807,6 @@ def api_v1_loading_orders_upload_image(order_id):
     return jsonify({'success': True, 'image_id': image_id, 'image': relative_path}), 201
 
 
-@bp.route('/api/v1/loading-orders/images/<int:image_id>', methods=['DELETE'])
-def api_v1_loading_orders_delete_image(image_id):
-    """删除图片 → 200"""
-    img = LoadingOrderImage.get_by_id(image_id)
-    if not img:
-        return jsonify({'success': False, 'error': '图片不存在'}), 404
-    order = LoadingOrder.get_by_id(img['order_pk'])
-    if order and order.get('is_locked'):
-        return jsonify({'success': False, 'error': '订单已锁定，无法删除图片'}), 403
-    if LoadingOrderImage.delete(image_id):
-        AuditLog.log('delete_image', 'loading_order', img['order_pk'], detail={'image_id': image_id})
-        return jsonify({'success': True})
-    return jsonify({'success': False, 'error': '图片不存在'}), 404
-
-
-
-
 @bp.route('/api/v1/loading-orders/records/<int:record_id>/images', methods=['POST'])
 def api_v1_loading_orders_record_upload_images(record_id):
     """上传装柜商品行图片(多文件),按上传顺序赋 sort_order → 201"""
@@ -1037,49 +888,6 @@ def api_v1_loading_orders_record_upload_images(record_id):
         return jsonify({'success': True, 'images': [saved_item], 'count': 1, 'async': True}), 201
 
     return jsonify({'success': False, 'error': '未提供图片'}), 400
-
-
-@bp.route('/api/v1/loading-orders/images/<int:image_id>/manual-verify', methods=['POST'])
-def api_v1_loading_orders_manual_verify_image(image_id):
-    """人工覆盖 AI 比对结果(把红牌标记为已确认)→ 200
-
-    Body (可选): {"verified": true|false}，默认 true。
-    副作用:写 loading_order_images.human_verified + 写审计日志。
-    """
-    img = LoadingOrderImage.get_by_id(image_id)
-    if not img:
-        return jsonify({'success': False, 'error': '图片不存在'}), 404
-    order = LoadingOrder.get_by_id(img['order_pk'])
-    if order and order.get('is_locked'):
-        return jsonify({'success': False, 'error': '订单已锁定，无法操作'}), 403
-    data = request.get_json(silent=True) or {}
-    verified = _as_bool(data.get('verified'), default=True)
-
-    # 新增:append-only human_verify 事件(先读 AI 当前状态快照)
-    # 写入失败不阻断主流程 — 与 AuditLog 哲学一致
-    try:
-        ai_snapshot = LoadingOrderImage.get_by_id(image_id)
-        ai_status = ai_snapshot.get('match_status') if ai_snapshot else None
-        ai_reason = ai_snapshot.get('reason') if ai_snapshot else None
-        OcrMatchEvent.create(
-            'human_verify',
-            record_id=img.get('record_pk'),  # 行级图才有 record_pk,订单级共享图为 None
-            order_id=img['order_pk'],
-            image_id=image_id,
-            ai_match_status=ai_status,
-            ai_match_reason=ai_reason,
-            human_status='green' if verified else None,  # 取消核查不写状态
-            human_verified_by=session.get('operator_id'),
-        )
-    except Exception:
-        current_app.logger.exception('human_verify 事件写库失败(不阻断)')
-
-    LoadingOrderImage.set_human_verified(image_id, verified)
-    AuditLog.log(
-        'manual_verify_image', 'loading_order', img['order_pk'],
-        detail={'image_id': image_id, 'human_verified': 1 if verified else 0},
-    )
-    return jsonify({'success': True, 'image_id': image_id, 'human_verified': verified})
 
 
 @bp.route('/api/v1/loading-orders/images/<int:image_id>/fuzzy-match', methods=['POST'])
@@ -1231,100 +1039,6 @@ def api_v1_loading_orders_generate_prompt_suggestion(image_id):
     })
 
 
-@bp.route('/api/v1/loading-orders/images/<int:image_id>/ocr-detail', methods=['GET'])
-def api_v1_loading_orders_image_ocr_detail(image_id):
-    """图片 AI 比对详情:返回 OCR 原文 + 提示词 + 推理结果(给前端「详情」按钮用)。
-
-    Returns:
-      {
-        'success': True,
-        'detail': {
-          'image_id', 'record_id', 'order_id',
-          'product_name', 'specification',
-          'match_status', 'match_reason',
-          'human_verified',
-          'ocr':  {ocr_text, ocr_engine, ai_match_status, ai_match_reason, created_at} | None,
-          'ai':   {prompt_payload, ai_raw_response, ai_match_reason, ai_match_status,
-                    ai_engine, prompt_version, created_at} | None,
-          'human':{human_status, human_reason, operator_name, created_at} | None,
-        }
-      }
-
-    - ocr 段取自最新 record_ocr 事件(同 image_id);
-    - ai 段取自最新 ai_match 事件(同 record_id, 跨 image 共享);DeepSeek 调用过才有
-    - human 段取自最新 human_verify 事件(同 image_id);有人点过才有
-    """
-    img = LoadingOrderImage.get_by_id(image_id)
-    if not img:
-        return jsonify({'success': False, 'error': '图片不存在'}), 404
-    record = None
-    if img.get('record_pk'):
-        record = LoadingOrderRecord.get_by_id(img['record_pk'])
-
-    def _latest_event(event_type: str, image_id_arg=None, record_id_arg=None):
-        """取某类型下对应 image/record 的最新事件(没事件返回 None)。"""
-        from models import OcrMatchEvent
-        if image_id_arg is not None:
-            return OcrMatchEvent.get_latest_by_image(image_id_arg, event_type=event_type)
-        if record_id_arg is not None:
-            return OcrMatchEvent.get_latest_by_record(record_id_arg, event_type=event_type)
-        return None
-
-    ocr_event = _latest_event('record_ocr', image_id_arg=image_id)
-    ai_event = _latest_event('ai_match', record_id_arg=img.get('record_pk'))
-    human_event = _latest_event('human_verify', image_id_arg=image_id)
-
-    def _staff_name(staff_id):
-        if not staff_id:
-            return None
-        conn = get_db()
-        cur = conn.cursor()
-        cur.execute('SELECT name FROM staff WHERE id=?', (staff_id,))
-        row = cur.fetchone()
-        conn.close()
-        return row['name'] if row else None
-
-    return jsonify({
-        'success': True,
-        'detail': {
-            'image_id': image_id,
-            'record_id': img.get('record_pk'),
-            'order_id': img.get('order_pk'),
-            'product_name': (record or {}).get('product_name', '') or '',
-            'specification': (record or {}).get('specification', '') or '',
-            'match_status': img.get('match_status') or '',
-            'match_reason': img.get('reason') or '',
-            'human_verified': bool(img.get('human_verified')),
-            # 2026-07-30 UX 一致性:与 refreshRowMatchBadge 升级逻辑对齐
-            #   - yellow/red + human_verified=1 → green (人工覆盖)
-            #   - 其他情况 → 透传 match_status
-            'effective_match_status': (
-                'green'
-                if img.get('human_verified') and img.get('match_status') in ('yellow', 'red')
-                else (img.get('match_status') or '')
-            ),
-            'ocr': (dict(ocr_event) if ocr_event else None),
-            'ai': (dict(ai_event) if ai_event else None),
-            'human': ({
-                **dict(human_event),
-                'operator_name': _staff_name(human_event.get('human_verified_by')),
-            } if human_event else None),
-        }
-    })
-
-
-@bp.route('/api/v1/loading-orders/records/<int:record_id>/images-area', methods=['GET'])
-def api_v1_loading_orders_record_images_area(record_id):
-    """某 record 的合并图片区:该 record 专属图 + 订单共享图,统一排序"""
-    record = LoadingOrderRecord.get_by_id(record_id)
-    if not record:
-        return jsonify({'success': False, 'error': '记录不存在'}), 404
-    items = LoadingOrderImage.get_combined_for_record(record['order_pk'], record_id)
-    for it in items:
-        it['scope'] = 'order' if it.get('record_pk') is None else 'record'
-    return jsonify({'success': True, 'images': items, 'count': len(items)})
-
-
 # ── 移动端（参照 mobile_shipping 的 /m/shipping-today 布局）──────────────
 _BOARD_KEYWORDS = ("皮革", "木板")
 
@@ -1359,301 +1073,36 @@ def _summarize_loading_group(group: dict) -> dict:
 
 
 # ── 摆放图 + 交互式点数清点(对齐出货页 placement 体系,库表用 loading_placement_marks) ──
-def _compute_loading_placement_match(record_pk):
-    """按装柜记录已上传的所有摆放图,计算支数+散码累计与目标是否吻合(供端点 mutation 即时回传)。"""
-    rec = LoadingOrderRecord.get_by_id(record_pk)
-    if not rec:
-        return False
-    images = LoadingPlacementImage.get_by_record(record_pk)
-    total = 0
-    loose = 0
-    for im in images:
-        total += eff_zhi(im)
-        loose += im.get('loose_count') or 0
-    remark = rec.get('remark') or ''
-    exp_zhi, has_zhi = compute_placement_expected_zhi(
-        remark, rec.get('quantity') or '', rec.get('unit') or ''
-    )
-    exp_san, has_san = parse_loose_yards(remark)
-    matched_zhi = (not has_zhi) or (abs(total - exp_zhi) <= 0.01)
-    matched_san = (not has_san) or (abs(loose - exp_san) <= 0.01)
-    return (has_zhi or has_san) and matched_zhi and matched_san
-
-
-def _placement_match_response(img: dict):
-    """placement 端点 mutation 后的标准回报字段(供 5 个端点末尾调用)。
-
-    返回 dict,直接 merge 进 jsonify({...})。
-    """
-    record_pk = img.get('record_pk')
-    return {
-        'record_id': record_pk,
-        'placement_match': _compute_loading_placement_match(record_pk) if record_pk else False,
-    }
-
-
-@bp.route('/api/v1/loading-orders/records/<int:record_id>/placement-images', methods=['POST'])
-def api_v1_loading_orders_record_placement_upload(record_id):
-    """上传装柜商品行的摆放图(多文件/单 base64),不触发 OCR,source='placement' → 201"""
-    set_log_context(biz='loading', record_id=record_id)
-    record = LoadingOrderRecord.get_by_id(record_id)
-    if not record:
-        return jsonify({'success': False, 'error': '记录不存在'}), 404
-    order = LoadingOrder.get_by_id(record['order_pk'])
-    if order and order.get('is_locked'):
-        return jsonify({'success': False, 'error': '该订单已锁定，无法上传摆放图'}), 403
-
-    upload_dir, month_str = _get_upload_dir()
-    saved = []
-    files = request.files.getlist('image')
-    if files:
-        for f in files:
-            try:
-                filepath, original_name = _save_one_uploaded_file(f, upload_dir)
-            except ValueError as e:
-                return jsonify({'success': False, 'error': str(e)}), 400
-            rotate_deg = request.form.get('rotate_deg')
-            try:
-                filepath = apply_user_rotation(filepath, rotate_deg)
-            except ValueError as e:
-                return jsonify({'success': False, 'error': str(e)}), 400
-            image_id = LoadingPlacementImage.create(
-                order_pk=record['order_pk'], record_pk=record_id,
-                file_path=filepath, original_name=original_name,
-            )
-            rel_path = os.path.join(month_str, os.path.basename(filepath)).replace('\\', '/')
-            img = LoadingPlacementImage.get_by_id(image_id)
-            saved.append({
-                'image_id': image_id, 'image': rel_path, 'original_name': original_name,
-                'sort_order': img['sort_order'], 'circles': [],
-            })
-    elif request.is_json:
-        data = request.get_json() or {}
-        try:
-            filepath, original_name = _save_one_base64_image(data.get('image', ''), upload_dir)
-        except ValueError as e:
-            return jsonify({'success': False, 'error': str(e)}), 400
-        rotate_deg = data.get('rotate_deg')
-        try:
-            filepath = apply_user_rotation(filepath, rotate_deg)
-        except ValueError as e:
-            return jsonify({'success': False, 'error': str(e)}), 400
-        image_id = LoadingPlacementImage.create(
-            order_pk=record['order_pk'], record_pk=record_id,
-            file_path=filepath, original_name=original_name,
-        )
-        rel_path = os.path.join(month_str, os.path.basename(filepath)).replace('\\', '/')
-        saved.append({
-            'image_id': image_id, 'image': rel_path, 'original_name': original_name,
-            'circles': [],
-        })
-    else:
-        return jsonify({'success': False, 'error': '未提供图片'}), 400
-
-    for s in saved:
-        AuditLog.log('upload_placement_image', 'loading_order', record['order_pk'],
-                     detail={'filename': s['image'], 'record_id': record_id})
-    return jsonify({'success': True, 'images': saved, 'count': len(saved)}), 201
-
-
-@bp.route('/api/v1/loading-orders/records/<int:record_id>/placement-images', methods=['GET'])
-def api_v1_loading_orders_record_placement_list(record_id):
-    """列出某装柜商品行所有摆放图(含计数点)。"""
-    images = LoadingPlacementImage.get_by_record(record_id)
-    return jsonify({'success': True, 'images': images})
-
-
-@bp.route('/api/v1/loading-orders/placement-images/<int:image_id>', methods=['DELETE'])
-def api_v1_loading_orders_placement_delete(image_id):
-    """删除一张摆放图(连带计数点 + 物理文件)。"""
-    ok = LoadingPlacementImage.delete(image_id)
-    if not ok:
-        return jsonify({'success': False, 'error': '摆放图不存在'}), 404
-    return jsonify({'success': True})
-
-
-@bp.route('/api/v1/loading-orders/placement-images/<int:image_id>', methods=['GET'])
-def api_v1_loading_orders_placement_get(image_id):
-    """获取单张摆放图(含计数点)。"""
-    img = LoadingPlacementImage.get_by_id(image_id)
-    if not img:
-        return jsonify({'success': False, 'error': '摆放图不存在'}), 404
-    return jsonify({'success': True, 'image': img})
-
-
-@bp.route('/api/v1/loading-orders/placement-images/<int:image_id>/detect', methods=['POST'])
-def api_v1_loading_orders_placement_detect(image_id):
-    """重新用 OpenCV 检测圆柱端面(可反复重试以提高召回)。返回 circles。"""
-    img = LoadingPlacementImage.get_by_id(image_id)
-    if not img:
-        return jsonify({'success': False, 'error': '摆放图不存在'}), 404
-    circles = _detect_cylinder_circles(img['file_path'])
-    LoadingPlacementImage.set_circles(image_id, circles)
-    return jsonify({'success': True, 'circles': circles})
-
-
-@bp.route('/api/v1/loading-orders/placement-images/<int:image_id>/mark-scale', methods=['POST'])
-def api_v1_loading_orders_placement_mark_scale(image_id):
-    """设置该摆放图计数数字的整体系缩放比例(弹框放大/缩小按钮)。body: {scale}。"""
-    img = LoadingPlacementImage.get_by_id(image_id)
-    if not img:
-        return jsonify({'success': False, 'error': '摆放图不存在'}), 404
-    data = request.get_json() or {}
-    try:
-        scale = float(data.get('scale', 1))
-    except (TypeError, ValueError):
-        return jsonify({'success': False, 'error': 'scale 必须是数字'}), 400
-    scale = LoadingPlacementImage.set_mark_scale(image_id, scale)
-    return jsonify({'success': True, 'scale': scale, 'marks': LoadingPlacementImage.get_marks(image_id), **_placement_match_response(img)})
-
-
-@bp.route('/api/v1/loading-orders/placement-images/<int:image_id>/loose-count', methods=['POST'])
-def api_v1_loading_orders_placement_loose_count(image_id):
-    """设置该摆放图的散码数量(点数弹框内「散码」按钮录入)。body: {count}。"""
-    img = LoadingPlacementImage.get_by_id(image_id)
-    if not img:
-        return jsonify({'success': False, 'error': '摆放图不存在'}), 404
-    data = request.get_json() or {}
-    try:
-        count = int(round(float(data.get('count', 0))))
-    except (TypeError, ValueError):
-        return jsonify({'success': False, 'error': 'count 必须是数字'}), 400
-    count = LoadingPlacementImage.set_loose_count(image_id, count)
-    return jsonify({'success': True, 'count': count, **_placement_match_response(img)})
-
-
-@bp.route('/api/v1/loading-orders/placement-images/<int:image_id>/manual-count', methods=['POST'])
-def api_v1_loading_orders_placement_manual_count(image_id):
-    """设置该摆放图直接输入的支数(点数弹框内「输入支数」按钮录入)。body: {count}。
-
-    count 为 null / 空字符串 → 清除直接输入,回退到点击计数(n_marks);
-    为整数(含 0) → 以该值为准,并清空点击计数点(二者互斥)。
-    """
-    img = LoadingPlacementImage.get_by_id(image_id)
-    if not img:
-        return jsonify({'success': False, 'error': '摆放图不存在'}), 404
-    data = request.get_json() or {}
-    raw = data.get('count')
-    if raw is None or raw == '':
-        count = None
-    else:
-        try:
-            count = int(round(float(raw)))
-        except (TypeError, ValueError):
-            return jsonify({'success': False, 'error': 'count 必须是数字'}), 400
-    count = LoadingPlacementImage.set_manual_count(image_id, count)
-    return jsonify({'success': True, 'manual_count': count, **_placement_match_response(img)})
-
-
-@bp.route('/api/v1/loading-orders/placement-images/<int:image_id>/marks', methods=['POST'])
-def api_v1_loading_orders_placement_mark_add(image_id):
-    """在摆放图上点一枚计数点。body: {x_ratio, y_ratio, r}(0~1)。返回最新计数点列表。"""
-    img = LoadingPlacementImage.get_by_id(image_id)
-    if not img:
-        return jsonify({'success': False, 'error': '摆放图不存在'}), 404
-    data = request.get_json() or {}
-    try:
-        x = float(data.get('x_ratio'))
-        y = float(data.get('y_ratio'))
-    except (TypeError, ValueError):
-        return jsonify({'success': False, 'error': 'x_ratio/y_ratio 必须是数字'}), 400
-    if not (0 <= x <= 1) or not (0 <= y <= 1):
-        return jsonify({'success': False, 'error': 'x_ratio/y_ratio 需在 0~1 区间'}), 400
-    r = data.get('r')
-    if r is not None:
-        try:
-            r = float(r)
-        except (TypeError, ValueError):
-            r = 0.0
-        if not (0 <= r <= 1):
-            r = 0.0
-    else:
-        r = 0.0
-    LoadingPlacementImage.add_mark(image_id, x, y, mark_r=r)
-    return jsonify({'success': True, 'marks': LoadingPlacementImage.get_marks(image_id), **_placement_match_response(img)})
-
-
-@bp.route('/api/v1/loading-orders/placement-images/<int:image_id>/marks/last', methods=['DELETE'])
-def api_v1_loading_orders_placement_mark_undo(image_id):
-    """撤销最近一枚计数点(连续可撤销)。返回剩余计数点列表。"""
-    img = LoadingPlacementImage.get_by_id(image_id)
-    if not img:
-        return jsonify({'success': False, 'error': '摆放图不存在'}), 404
-    marks = LoadingPlacementImage.delete_last_mark(image_id)
-    return jsonify({'success': True, 'marks': marks, **_placement_match_response(img)})
+#
+# 2026-12-16 第 3 批「同构收敛」:11 个端点的实现已收敛到
+# blueprints/_placement_common.py(出货/入库/装柜共用一份),此处只留差异白名单 Spec。
+# 端点名与路由逐字不变;行为快照护栏见 tests/test_order_placement_contract.py。
+LOADING_PLACEMENT_SPEC = PlacementApiSpec(
+    kind='loading',
+    url_prefix='/api/v1/loading-orders',
+    biz='loading',
+    audit_entity='loading_order',
+    placement_model=LoadingPlacementImage,
+    record_model=LoadingOrderRecord,
+    order_model=LoadingOrder,
+    save_upload=_save_one_uploaded_file,
+    err_image_not_found='摆放图不存在',
+    err_record_not_found='记录不存在',
+    err_locked_upload='该订单已锁定，无法上传摆放图',
+    err_locked_delete='该订单已锁定，无法删除摆放图',
+    err_no_image='未提供图片',
+    err_scale_not_number='scale 必须是数字',
+    err_count_not_number='count 必须是数字',
+    err_xy_not_number='x_ratio/y_ratio 必须是数字',
+    err_xy_out_of_range='x_ratio/y_ratio 需在 0~1 区间',
+    unload_return_int=False,
+)
+register_placement_endpoints(bp, LOADING_PLACEMENT_SPEC)
 
 
 # ─────────────────────────────────────────────────────────
 # Task 4 (2026-09-09): 装柜 record 级别拷贝纸/日本纸 上传端点(对齐出货 9/9)
 # ─────────────────────────────────────────────────────────
-
-@bp.route('/api/v1/loading-orders/records/<int:rid>/copy-paper-images', methods=['POST'])
-def api_v1_loading_orders_record_no_ai_label_upload(rid):
-    """上传装柜商品行的拷贝纸/日本纸 标签照 → 写 loading_order_images(source='copy_paper_label')。
-
-    完全跳过 OCR pipeline(不做 OCR/AI 比对,仅供人工留档)。
-    支持 multipart(字段名 `image`)与 JSON base64(`image` 字段)。
-    锁单 → 403;记录不存在 → 404;无图 → 400。
-    """
-    set_log_context(biz='loading', record_id=rid, evt_src='copy_paper_upload')
-    record = LoadingOrderRecord.get_by_id(rid)
-    if not record:
-        return jsonify({'success': False, 'error': '记录不存在'}), 404
-    order = LoadingOrder.get_by_id(record['order_pk'])
-    if order and order.get('is_locked'):
-        return jsonify({'success': False, 'error': '该订单已锁定,无法上传拷贝纸/日本纸'}), 403
-
-    upload_dir, month_str = _get_upload_dir()
-
-    if request.is_json:
-        _payload = request.get_json(silent=True) or {}
-        source = (_payload.get('source') or '').strip()
-    else:
-        source = (request.form.get('source') or '').strip()
-    if source not in ('', 'label'):
-        return jsonify({'success': False, 'error': 'source 只支持 label'}), 400
-
-    files = request.files.getlist('image') or request.files.getlist('file')
-    if files:
-        try:
-            filepath, original_name = _save_one_uploaded_file(files[0], upload_dir)
-        except ValueError as e:
-            return jsonify({'success': False, 'error': str(e)}), 400
-    elif request.is_json:
-        _payload = request.get_json(silent=True) or {}
-        try:
-            filepath, original_name = _save_one_base64_image(
-                _payload.get('image', ''), upload_dir)
-        except ValueError as e:
-            return jsonify({'success': False, 'error': str(e)}), 400
-    else:
-        return jsonify({'success': False, 'error': '未提供图片(image)'}), 400
-
-    new_id = LoadingOrderImage.create(
-        record['order_pk'], filepath, original_name,
-        source=NO_AI_LABEL_SOURCE, record_pk=rid)
-    img = LoadingOrderImage.get_by_id(new_id)
-    rel_path = os.path.join(month_str, os.path.basename(filepath)).replace('\\', '/')
-    img['file_path'] = filepath
-    img['relative_path'] = rel_path
-    AuditLog.log('upload_copy_paper_image', 'loading_order', record['order_pk'],
-                 detail={'filename': rel_path,
-                         'source': NO_AI_LABEL_SOURCE, 'record_id': rid})
-    return jsonify({'success': True, 'image': img})
-
-
-@bp.route('/api/v1/loading-orders/placement-images/<int:image_id>/unload', methods=['POST'])
-def api_v1_loading_orders_placement_unload(image_id):
-    """勾选/取消「卸载货物」:持久化到库并即时重算该记录的比对角标。body: {unload}。"""
-    img = LoadingPlacementImage.get_by_id(image_id)
-    if not img:
-        return jsonify({'success': False, 'error': '摆放图不存在'}), 404
-    data = request.get_json() or {}
-    flag = bool(data.get('unload', False))
-    LoadingPlacementImage.set_unload(image_id, flag)
-    record_pk = img.get('record_pk')
-    pm = _compute_loading_placement_match(record_pk) if record_pk is not None else False
-    return jsonify({'success': True, 'is_unload': flag, 'placement_match': pm, 'record_id': record_pk})
 
 
 @bp.route("/m/loading")

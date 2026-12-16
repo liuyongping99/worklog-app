@@ -1,0 +1,728 @@
+{
+  "inbound::copy_paper_404": {
+    "body": {
+      "error": "记录不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "inbound::copy_paper_locked": {
+    "body": {
+      "error": "该订单已锁定,无法上传拷贝纸/日本纸",
+      "success": false
+    },
+    "status": 403
+  },
+  "inbound::copy_paper_no_image": {
+    "body": {
+      "error": "未提供图片(image)",
+      "success": false
+    },
+    "status": 400
+  },
+  "inbound::copy_paper_ok": {
+    "body": {
+      "image": {
+        "circles": null,
+        "human_verified": 0,
+        "is_unload": 0,
+        "loose_count": 0,
+        "manual_count": null,
+        "mark_scale": 1,
+        "source": "copy_paper_label"
+      },
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::image_delete_404": {
+    "body": {
+      "error": "图片不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "inbound::image_delete_locked": {
+    "body": {
+      "error": "订单已锁定，无法删除图片",
+      "success": false
+    },
+    "status": 403
+  },
+  "inbound::image_delete_ok": {
+    "body": {
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::images_area_404": {
+    "body": {
+      "error": "记录不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "inbound::images_area_ok": {
+    "body": {
+      "count": 1,
+      "images": [
+        {
+          "circles": null,
+          "human_verified": 0,
+          "is_unload": 0,
+          "loose_count": 0,
+          "manual_count": null,
+          "mark_scale": 1,
+          "scope": "record",
+          "source": "upload"
+        }
+      ],
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::manual_verify_404": {
+    "body": {
+      "error": "图片不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "inbound::manual_verify_locked": {
+    "body": {
+      "error": "订单已锁定，无法操作",
+      "success": false
+    },
+    "status": 403
+  },
+  "inbound::manual_verify_off": {
+    "body": {
+      "human_verified": false,
+      "image_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::manual_verify_ok": {
+    "body": {
+      "human_verified": true,
+      "image_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::ocr_detail_404": {
+    "body": {
+      "error": "图片不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "inbound::ocr_detail_ok": {
+    "body": {
+      "detail": {
+        "ai": null,
+        "effective_match_status": "",
+        "human": {
+          "ai_engine": null,
+          "ai_match_reason": null,
+          "ai_match_score": null,
+          "ai_match_status": null,
+          "event_type": "human_verify",
+          "human_reason": null,
+          "human_status": null,
+          "human_verified_by": 1,
+          "image_id": 1,
+          "ocr_engine": null,
+          "ocr_text": null,
+          "product_name": null,
+          "prompt_version": null,
+          "record_id": 1,
+          "specification": null
+        },
+        "human_verified": false,
+        "image_id": 1,
+        "match_reason": "",
+        "ocr": null,
+        "product_name": "新商品名",
+        "record_id": 1,
+        "specification": "黑色"
+      },
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::order_delete_404": {
+    "body": {
+      "error": "订单不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "inbound::order_delete_has_content": {
+    "body": {
+      "error": "该订单下还有 1 条明细和 1 张图片，请先删除所有明细和图片后再删除订单",
+      "success": false
+    },
+    "status": 400
+  },
+  "inbound::order_delete_locked": {
+    "body": {
+      "error": "订单已锁定，无法删除",
+      "success": false
+    },
+    "status": 403
+  },
+  "inbound::order_delete_ok": {
+    "body": {
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::record_put_404": {
+    "body": {
+      "error": "记录不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "inbound::record_put_empty_body": {
+    "body": null,
+    "status": 415
+  },
+  "inbound::record_put_locked": {
+    "body": {
+      "error": "订单已锁定，无法修改",
+      "success": false
+    },
+    "status": 403
+  },
+  "inbound::record_put_ok": {
+    "body": {
+      "record": {
+        "product_name": "新商品名",
+        "quantity": "10",
+        "remark": "5支",
+        "specification": "黑色",
+        "unit": "y",
+        "verified": 0
+      },
+      "success": true
+    },
+    "status": 200
+  },
+  "inbound::verify_warning_404": {
+    "body": {
+      "error": "记录不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "inbound::verify_warning_no_rule": {
+    "body": {
+      "error": "rule_id 不能为空",
+      "success": false
+    },
+    "status": 400
+  },
+  "inbound::verify_warning_off": {
+    "body": {
+      "rule_id": "b_white_300g",
+      "success": true,
+      "verified": false
+    },
+    "status": 200
+  },
+  "inbound::verify_warning_ok": {
+    "body": {
+      "rule_id": "b_white_300g",
+      "success": true,
+      "verified": true
+    },
+    "status": 200
+  },
+  "loading::copy_paper_404": {
+    "body": {
+      "error": "记录不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "loading::copy_paper_locked": {
+    "body": {
+      "error": "该订单已锁定,无法上传拷贝纸/日本纸",
+      "success": false
+    },
+    "status": 403
+  },
+  "loading::copy_paper_no_image": {
+    "body": {
+      "error": "未提供图片(image)",
+      "success": false
+    },
+    "status": 400
+  },
+  "loading::copy_paper_ok": {
+    "body": {
+      "image": {
+        "circles": null,
+        "human_verified": 0,
+        "is_unload": 0,
+        "loose_count": 0,
+        "manual_count": null,
+        "mark_scale": 1,
+        "source": "copy_paper_label"
+      },
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::image_delete_404": {
+    "body": {
+      "error": "图片不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "loading::image_delete_locked": {
+    "body": {
+      "error": "订单已锁定，无法删除图片",
+      "success": false
+    },
+    "status": 403
+  },
+  "loading::image_delete_ok": {
+    "body": {
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::images_area_404": {
+    "body": {
+      "error": "记录不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "loading::images_area_ok": {
+    "body": {
+      "count": 1,
+      "images": [
+        {
+          "circles": null,
+          "human_verified": 0,
+          "is_unload": 0,
+          "loose_count": 0,
+          "manual_count": null,
+          "mark_scale": 1,
+          "scope": "record",
+          "source": "upload"
+        }
+      ],
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::manual_verify_404": {
+    "body": {
+      "error": "图片不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "loading::manual_verify_locked": {
+    "body": {
+      "error": "订单已锁定，无法操作",
+      "success": false
+    },
+    "status": 403
+  },
+  "loading::manual_verify_off": {
+    "body": {
+      "human_verified": false,
+      "image_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::manual_verify_ok": {
+    "body": {
+      "human_verified": true,
+      "image_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::ocr_detail_404": {
+    "body": {
+      "error": "图片不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "loading::ocr_detail_ok": {
+    "body": {
+      "detail": {
+        "ai": null,
+        "effective_match_status": "",
+        "human": {
+          "ai_engine": null,
+          "ai_match_reason": null,
+          "ai_match_score": null,
+          "ai_match_status": null,
+          "event_type": "human_verify",
+          "human_reason": null,
+          "human_status": null,
+          "human_verified_by": 1,
+          "image_id": 1,
+          "ocr_engine": null,
+          "ocr_text": null,
+          "product_name": null,
+          "prompt_version": null,
+          "record_id": 1,
+          "specification": null
+        },
+        "human_verified": false,
+        "image_id": 1,
+        "match_reason": "",
+        "ocr": null,
+        "product_name": "新商品名",
+        "record_id": 1,
+        "specification": "黑色"
+      },
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::order_delete_404": {
+    "body": {
+      "error": "订单不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "loading::order_delete_has_content": {
+    "body": {
+      "error": "该订单下还有 1 条明细和 1 张图片，请先删除所有明细和图片后再删除订单",
+      "success": false
+    },
+    "status": 400
+  },
+  "loading::order_delete_locked": {
+    "body": {
+      "error": "订单已锁定，无法删除",
+      "success": false
+    },
+    "status": 403
+  },
+  "loading::order_delete_ok": {
+    "body": {
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::record_put_404": {
+    "body": {
+      "error": "记录不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "loading::record_put_empty_body": {
+    "body": null,
+    "status": 415
+  },
+  "loading::record_put_locked": {
+    "body": {
+      "error": "订单已锁定，无法修改",
+      "success": false
+    },
+    "status": 403
+  },
+  "loading::record_put_ok": {
+    "body": {
+      "record": {
+        "product_name": "新商品名",
+        "quantity": "10",
+        "remark": "5支",
+        "specification": "黑色",
+        "unit": "y",
+        "verified": 0
+      },
+      "success": true
+    },
+    "status": 200
+  },
+  "loading::verify_warning_404": {
+    "body": {
+      "error": "记录不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "loading::verify_warning_no_rule": {
+    "body": {
+      "error": "rule_id 不能为空",
+      "success": false
+    },
+    "status": 400
+  },
+  "loading::verify_warning_off": {
+    "body": {
+      "rule_id": "b_white_300g",
+      "success": true,
+      "verified": false
+    },
+    "status": 200
+  },
+  "loading::verify_warning_ok": {
+    "body": {
+      "rule_id": "b_white_300g",
+      "success": true,
+      "verified": true
+    },
+    "status": 200
+  },
+  "shipping::copy_paper_404": {
+    "body": {
+      "error": "记录不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "shipping::copy_paper_locked": {
+    "body": {
+      "error": "该订单已锁定,无法上传拷贝纸/日本纸",
+      "success": false
+    },
+    "status": 403
+  },
+  "shipping::copy_paper_no_image": {
+    "body": {
+      "error": "未提供图片(image)",
+      "success": false
+    },
+    "status": 400
+  },
+  "shipping::copy_paper_ok": {
+    "body": {
+      "image": {
+        "circles": null,
+        "human_verified": 0,
+        "is_unload": 0,
+        "loose_count": 0,
+        "manual_count": null,
+        "mark_scale": 1,
+        "source": "copy_paper_label"
+      },
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::image_delete_404": {
+    "body": {
+      "error": "图片不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "shipping::image_delete_locked": {
+    "body": {
+      "error": "订单已锁定，无法删除图片",
+      "success": false
+    },
+    "status": 403
+  },
+  "shipping::image_delete_ok": {
+    "body": {
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::images_area_404": {
+    "body": {
+      "error": "记录不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "shipping::images_area_ok": {
+    "body": {
+      "count": 1,
+      "images": [
+        {
+          "circles": null,
+          "human_verified": 0,
+          "is_unload": 0,
+          "loose_count": 0,
+          "manual_count": null,
+          "mark_scale": 1,
+          "scope": "record",
+          "source": "upload"
+        }
+      ],
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::manual_verify_404": {
+    "body": {
+      "error": "图片不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "shipping::manual_verify_locked": {
+    "body": {
+      "error": "订单已锁定，无法操作",
+      "success": false
+    },
+    "status": 403
+  },
+  "shipping::manual_verify_off": {
+    "body": {
+      "human_verified": false,
+      "image_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::manual_verify_ok": {
+    "body": {
+      "human_verified": true,
+      "image_id": 1,
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::ocr_detail_404": {
+    "body": {
+      "error": "图片不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "shipping::ocr_detail_ok": {
+    "body": {
+      "detail": {
+        "ai": null,
+        "effective_match_status": "",
+        "human": {
+          "ai_engine": null,
+          "ai_match_reason": null,
+          "ai_match_score": null,
+          "ai_match_status": null,
+          "event_type": "human_verify",
+          "human_reason": null,
+          "human_status": null,
+          "human_verified_by": 1,
+          "image_id": 1,
+          "ocr_engine": null,
+          "ocr_text": null,
+          "product_name": null,
+          "prompt_version": null,
+          "record_id": 1,
+          "specification": null
+        },
+        "human_verified": false,
+        "image_id": 1,
+        "match_reason": "",
+        "ocr": null,
+        "product_name": "新商品名",
+        "record_id": 1,
+        "specification": "黑色"
+      },
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::order_delete_404": {
+    "body": {
+      "error": "订单不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "shipping::order_delete_has_content": {
+    "body": {
+      "error": "该订单下还有 1 条明细和 1 张图片，请先删除所有明细和图片后再删除订单",
+      "success": false
+    },
+    "status": 400
+  },
+  "shipping::order_delete_locked": {
+    "body": {
+      "error": "订单已锁定，无法删除",
+      "success": false
+    },
+    "status": 403
+  },
+  "shipping::order_delete_ok": {
+    "body": {
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::record_put_404": {
+    "body": {
+      "error": "记录不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "shipping::record_put_empty_body": {
+    "body": null,
+    "status": 415
+  },
+  "shipping::record_put_locked": {
+    "body": {
+      "error": "该订单已锁定，无法修改",
+      "success": false
+    },
+    "status": 403
+  },
+  "shipping::record_put_ok": {
+    "body": {
+      "record": {
+        "product_name": "新商品名",
+        "quantity": "10",
+        "remark": "5支",
+        "specification": "黑色",
+        "unit": "y",
+        "verified": 0
+      },
+      "success": true
+    },
+    "status": 200
+  },
+  "shipping::verify_warning_404": {
+    "body": {
+      "error": "记录不存在",
+      "success": false
+    },
+    "status": 404
+  },
+  "shipping::verify_warning_no_rule": {
+    "body": {
+      "error": "rule_id 不能为空",
+      "success": false
+    },
+    "status": 400
+  },
+  "shipping::verify_warning_off": {
+    "body": {
+      "rule_id": "b_white_300g",
+      "success": true,
+      "verified": false
+    },
+    "status": 200
+  },
+  "shipping::verify_warning_ok": {
+    "body": {
+      "rule_id": "b_white_300g",
+      "success": true,
+      "verified": true
+    },
+    "status": 200
+  }
+}

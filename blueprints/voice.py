@@ -104,11 +104,16 @@ def _convert_to_baidu_format(audio_bytes: bytes, filename: str) -> tuple[bytes |
                     len(audio_bytes), len(pcm_bytes), len(pcm_bytes) / 32000)
 
         # Debug:保留原始录音 + 转码结果
+        #
+        # 2026-12-14 安全:原来落在 `upload/voice-debug/` —— upload/ 是**对外公开**
+        # 的静态目录(blueprints/upload.py 直接 send_from_directory),而子目录名是
+        # 可猜的时间戳,等于「任何人猜得到时间就能下载原始录音(含客户口述内容)」。
+        # 改到 log/ 下 —— log/ 不对外提供访问,且已在 .gitignore 里。
         if debug_save:
             try:
                 save_dir = os.path.join(
                     BASE_DIR,
-                    'upload', 'voice-debug',
+                    'log', 'voice-debug',
                     datetime.now().strftime('%Y%m%d_%H%M%S_%f')[:-3]
                 )
                 os.makedirs(save_dir, exist_ok=True)
