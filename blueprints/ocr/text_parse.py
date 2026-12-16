@@ -184,6 +184,19 @@ def _classify_line_value(val, prefix=''):
         return None  # ambiguous, 由 D3 按长度决定
     return None
 
+def _is_prefix_junk_value(val):
+    """识别竖向列粘连产物(如「名度感布」「度感布」「品厚手底」)。
+
+    2026-12-16(事件 5337/1144):标签左列竖排「品厚手底」与右列首字竖列
+    「名度感布」被整图 OCR 识别成独立行时,会被 D3 当作底布候选;它含行
+    前缀特征字(名/厚/度/手/感/底)≥2 个,而合法品名/底布(磅布/磅布三文治/
+    HA猪皮纹等)最多含 0~1 个(布不在此集合)。
+    """
+    if not val:
+        return False
+    return sum(1 for ch in val if ch in '名厚度手感底') >= 2
+
+
 def _reorder_by_value(lines, nrows=4):
     """D3: 按值分类后, 按 _FORM_ROW_PREFIXES 顺序输出 4 行。
 
@@ -202,6 +215,9 @@ def _reorder_by_value(lines, nrows=4):
                 break
         else:
             val = ln.lstrip('：:').strip()
+        # 2026-12-16: 丢弃「名度感布」类竖向列粘连噪声,避免它按长度抢走底布
+        if val and _is_prefix_junk_value(val):
+            continue
         f = _classify_line_value(val, prefix=pre)
         if f and f in by_field:
             by_field[f].append(val)

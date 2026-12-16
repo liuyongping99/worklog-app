@@ -637,6 +637,31 @@ class PaddleOCREngine(BaseOCREngine):
     @staticmethod
     def _merge_form_candidates(row_lines, row_confs, full_lines, full_confs):
         """逐行合并分行与整图 OCR 结果，优先选择信息更完整的字段。"""
+        def _known_product_name(val):
+            """品名 value 是否命中已知品名词典(去色字后完全相等或后缀匹配)。"""
+            try:
+                _v = (val or '').strip()
+                if len(_v) < 2:
+                    return False
+                _colors = ('黑', '白', '红', '蓝', '黄', '灰', '绿', '紫', '棕')
+                for _c in _colors:
+                    if _v.startswith(_c) and len(_v) > 2:
+                        _v = _v[1:]
+                        break
+                for _name, _freq in (
+                        _PRODUCT_NAME_FREQ
+                        or [(_n, 0) for _n in _load_product_names()]):
+                    _n = _name
+                    for _c in _colors:
+                        if _n.startswith(_c) and len(_n) > 2:
+                            _n = _n[1:]
+                            break
+                    if _n == _v or _n.endswith(_v):
+                        return True
+            except Exception:
+                pass
+            return False
+
         def score(line, confidence):
             if not (line or '').strip():
                 return -1.0
@@ -645,7 +670,19 @@ class PaddleOCREngine(BaseOCREngine):
             if any(value.startswith(prefix + '：') or value.startswith(prefix + ':')
                    for prefix in _FORM_ROW_PREFIXES):
                 score += 20.0
-            if re.search(r'\b\d+(?:\.\d+)?\s*m?m\b', value, re.IGNORECASE):
+            # 2026-12-16: 品名候选命中业务词典 +6,压过带噪声的长串(如
+            # `品名：崂州二文石磅布三文治` / `…防佛三文治`),优先干净的
+            # `品名：磅布三文治`。
+            for _sep in ('：', ':'):
+                if _sep in value:
+                    _pre, _, _val = value.partition(_sep)
+                    if _pre.strip() == '品名' and _known_product_name(_val):
+                        score += 6.0
+                    break
+            # 2026-12-16: 厚度加分要求小数(1.2mm/0.8mm),旧式
+            # `\d+(?:\.\d+)?\s*m?m` 会把 `2m` 当厚度加 8 分,在 5337 中把
+            # 正确的 `1.2mm` 顶掉(glare 畸形值胜出)。整数+单位不加分。
+            if re.search(r'\d+\.\d+\s*m{1,2}\b', value, re.IGNORECASE):
                 score += 8.0
             score += min(len(value), 30) * 0.05
             return score
@@ -1132,6 +1169,40 @@ class PaddleOCREngine(BaseOCREngine):
             logger.debug('自动回正失败,沿用原图: %s', e)
         return resized, 0.0
 
+    def _form_nolines_undeskew_fallback(self, lines, confs, raw_resized,
+                                        skew, ocr):
+        """【2026-12-16】回正后厚度行仍无小数 → 退回未回正原图重跑(窄兜底)。
+
+        背景(事件 5337):回正后若结果没有任何「厚度：小数」形态,可能是回正
+        角度/带边界变化反而把小数弄丢;退回未回正原图再跑一次,只有原图结果
+        命中小数厚度才替换,避免无谓回退。
+        返回 (lines, confs, raw_np, raw_bg):raw_np/raw_bg 为 None 表示未替换,
+        调用方继续用回正图做后续 glare 合并;替换时须同步换图/背景色。
+        """
+        try:
+            if not skew:
+                return lines, confs, None, None
+            if any(self._THICK_ROW_RE.search(_l or '') for _l in (lines or [])):
+                return lines, confs, None, None
+            if isinstance(raw_resized, (bytes, bytearray)):
+                raw_np = np.array(
+                    Image.open(io.BytesIO(raw_resized)).convert('RGB'))
+            elif isinstance(raw_resized, np.ndarray):
+                raw_np = raw_resized
+            else:
+                return lines, confs, None, None
+            raw_bg = _detect_bg_color_from_np(raw_np)
+            raw_lines, raw_confs = self._extract_form_lines(
+                raw_np, ocr, bg_color=raw_bg)
+            if any(self._THICK_ROW_RE.search(_l or '')
+                   for _l in (raw_lines or [])):
+                logger.info('回正后厚度行缺小数,回退未回正原图命中: %r -> %r',
+                            lines, raw_lines)
+                return raw_lines, raw_confs, raw_np, raw_bg
+        except Exception as e:
+            logger.debug('回正回退原图失败: %s', e)
+        return lines, confs, None, None
+
     def _confirm_redstamp_kind(self, kind, resized, product_name):
         """红章白名单命中后的图像确认(2026-12-14)。
 
@@ -1195,6 +1266,8 @@ class PaddleOCREngine(BaseOCREngine):
         try:
             self._ensure_model()
             resized = self._resize_if_needed(image_bytes)
+            # 【2026-12-16】保留未回正原图,供回正后仍缺厚度小数时窄兜底回退
+            raw_resized = resized
             # 【2026-12-15】倾斜拍摄自动回正（两出口同构；未达阈值原样返回）
             resized, _skew = self._deskew_resized(resized, kind)
             # 【2026-12-14】红章白名单命中 → 图像确认,无红章降级走其他路径
@@ -1211,6 +1284,12 @@ class PaddleOCREngine(BaseOCREngine):
                 # 一次性算 bg_color, 传入分行 OCR 内部用于色字补全 (D5)。
                 bg_color = _detect_bg_color_from_np(img_np)
                 lines, confs = self._extract_form_lines(img_np, ocr, bg_color=bg_color)
+                # 【2026-12-16】回正后仍无小数厚度 → 退回未回正原图窄兜底
+                lines, confs, _raw_np, _raw_bg = (
+                    self._form_nolines_undeskew_fallback(
+                        lines, confs, raw_resized, _skew, ocr))
+                if _raw_np is not None:
+                    img_np, bg_color = _raw_np, _raw_bg
                 # 【2026-09-02】form_nolines glare 兜底(必须与 extract_text_with_conf
                 # 的 KIND_FORM_NOLINES 分支保持严格同构 — /re-ocr 按钮走后者)。
                 # ─────────────────────────────────────────────────────────
@@ -1326,6 +1405,8 @@ class PaddleOCREngine(BaseOCREngine):
         try:
             self._ensure_model()
             resized = self._resize_if_needed(image_bytes)
+            # 【2026-12-16】保留未回正原图,供回正后仍缺厚度小数时窄兜底回退
+            raw_resized = resized
             # 【2026-12-15】与 extract_text 同构:倾斜拍摄自动回正
             resized, _skew = self._deskew_resized(resized, kind)
             # 【2026-12-14】与 extract_text 同构:红章白名单命中 → 图像确认降级
@@ -1339,6 +1420,12 @@ class PaddleOCREngine(BaseOCREngine):
                 ocr = (self._wrinkle_ocr or self._ocr)
                 bg_color = _detect_bg_color_from_np(img_np)
                 lines, confs = self._extract_form_lines(img_np, ocr, bg_color=bg_color)
+                # 【2026-12-16】与 extract_text 同构:回正后仍无小数厚度 → 退回原图
+                lines, confs, _raw_np, _raw_bg = (
+                    self._form_nolines_undeskew_fallback(
+                        lines, confs, raw_resized, _skew, ocr))
+                if _raw_np is not None:
+                    img_np, bg_color = _raw_np, _raw_bg
                 # 【2026-09-02】form_nolines glare 兜底(出货页 ↻重 OCR 按钮路径)。
                 # ─────────────────────────────────────────────────────────
                 # 必须与 extract_text 的 KIND_FORM_NOLINES 分支严格同构 ——

@@ -22,7 +22,7 @@ Flask 单用户本地工作台，围绕「事后记账 → 任务流实时管控
 | 2 | **库存逐个 SKU 上线** | 2,119 个 SKU 中 646 个进了库存账本、617 个已启用；上线只有「盘点」和「归零」两个入口，**没有「改开关就上线」的后门**；「未启用」和「真 0」在界面上是两回事 |
 | 3 | **知道 AI 的边界在哪** | 手写标签走「免 AI 比对标签图」、汇总行有安全网、糊图自动提示、判错能人工覆盖 |
 | 4 | **流程合规靠系统拦** | 7 态状态机 + 证据闸门 + 13 动作 × 6 角色权限，缺证据不推进 |
-| 5 | **脏标签的工程化处理** | 红章 / 反光 / 无表格线三档预处理 + 四遍 OCR 取优，真机反复调出来的 |
+| 5 | **脏标签的工程化处理** | 红章 / 反光 / 无表格线三档预处理（红章纯 R 通道分离 / 反光抑制 / 无表格线厚度两段修补）+ golden set 20 条门禁锁回归，真机反复调出来的 |
 | 6 | **调提示词靠数据不靠感觉** | 215 条自适应提示词 + 按版本聚合绿黄红，能回答「这次改动提升了多少」 |
 | 7 | **降低使用门槛** | 单据截图进明细 / 移动端免登录 / 拍照预填（只预填不过账）/ 日终纸单对账 / 📘 使用手册页（统计实时查库） |
 | 8 | **主数据严谨** | 匹配不到就不给编号；改主数据要先在副本上演练下游命中率差值 |
@@ -378,13 +378,20 @@ worklog-app/
 
 **兜底链**：Paddle 失败 → MiniMax 看图兜底；Paddle 成功 → MiniMax 文本 → DeepSeek 文本；DeepSeek 截断 → MiniMax 看图。OCR 文本喂给 MiniMax / DeepSeek 的提示词是**同一份并集**（md5 `458694ae88946701e26e5c9247a58346`），单一来源不复制。
 
-**三档退化预处理**（`ocr_preprocess_kind(product_name)` 判定）：
+**三档退化预处理**（`ocr_preprocess_kind(product_name)` 判定；2026-12-15 优化，详见 `docs/guide/关键实现细节.md` §17）：
 
 | kind | 触发品名 | 处理 |
 |------|---------|------|
-| `KIND_FORM_NOLINES` | 磅布三文治 | 固定 4 行分段 + 逐行 OCR（低阈值 `_wrinkle_ocr`） |
-| `KIND_GLARE` | 无纺布 | 透明膜反光抑制 |
-| `KIND_REDSTAMP` | 杂胶/纯胶/鱼鳞布/HA猪皮纹 | 红章掩膜 + 擦除，四遍 OCR 取优 |
+| `KIND_FORM_NOLINES` | 磅布三文治（plain 普通族） | 固定 4 行分段 + 逐行 OCR（低阈值 `_wrinkle_ocr`）+ 倾斜自动回正 + **厚度行两段修补**（文字 ROI 裁剪 → 放大 2× → 锐化 / 锐化兜底，命中即停、只回填厚度行） |
+| `KIND_GLARE` | 无纺布 / 环保族（无红章） | 透明膜反光抑制（多尺度 Retinex）；环保族走「原图 + glare」两遍取优 |
+| `KIND_REDSTAMP` | 杂胶/纯胶/鱼鳞布/HA猪皮纹/环保磅布三文治 | **纯 R 通道单遍**（红章墨在 R 通道淡出、章下黑字保留；不再是四遍取优）；缺厚度 → 锐化兜底 / 环保族 glare 兜底 / 厚度吞色号粘连 glare 兜底 |
+
+**2026-12-15 红章与无表格线优化要点**：
+- **红章（redstamp）**：四遍 OCR 取优（原图/擦除/锐化/灰度）+ orig 首行修补 → **纯 R 通道单遍**（`_r_channel_for_redstamp`，单遍 ~1.7s vs 旧 ~7.5s）。旧取优首键 `\d+\.\d+` 不查边界把 `10.8`/`6.6` 当有效厚度、字符更长反而胜出（#5778 真值 0.6 被读成 6.6）；49 张白名单实测 R 单遍 47/49 vs 四遍取优 43/49、0 例「四遍对 R 错」。红章确认加**深红核心双条件**（占比 ≥0.3% 且深红核心 ≥0.00002，防反光/粉红底纸误判，#3350）；缺厚度锐化窄兜底 `_redstamp_sharp_fallback`（只手写厚度场景）。
+- **无表格线（form_nolines）**：磅布两族分流（eco 环保族→redstamp/glare，plain 普通族→form_nolines）；仅此分支启用**倾斜自动回正**（`|角|≥1.5°` 才转，11–16ms/张）；**厚度行两段修补** `_extract_form_lines`——第一段 `_upscale_for_form_ocr`（裁剪 → bicubic 放大 2× → 轻量锐化，三段缺一不可，#4768）、第二段 `_sharpen_for_ocr` 锐化兜底（褶皱截断 `厚度：1`），只回填厚度行。
+- **窄触发兜底**：环保族 glare 双遍/缺厚度补 glare（#3350）、厚度吞色号粘连补 glare（#4810，`0.64014色`→`0.6-014色`）、None 分支小数点丢失补灰度（#5614，`80`→`0.8`）——正常样本零额外开销。
+- **2026-12-16 补强（#5337）**：深色背景照片先定位**白标签纸面/纸面内暗字 ROI**（旧 `gray<80` 会把深色塑料膜当文字导致 ROI 全图），倾角估计改用纸面内文字掩膜（避免高光把 3.1° 估成 1.5°）；合并评分厚度必须有小数（`2m` 不再顶掉 `1.2mm`）且品名命中产品词典加分；回正后仍缺小数厚度时退回未回正原图重跑窄兜底。
+- **回归门禁**：golden set 20 条全 `gate`（`tests/ocr_golden_set.json`，只锁结果不锁路径），改 OCR 路由/预处理后跑 `python -X utf8 scratchtools/_run_ocr_gate.py`。
 
 ⚠️ **紧凑表格单据不要走 `KIND_FORM_NOLINES`**——那是给无表格线磅布标签用的；装车单行距 8–12px，`_adaptive_y_threshold` clamp 已收紧到 `[5, 20]`。
 
@@ -613,9 +620,11 @@ python -m pytest tests/ -v
 ```python
 # OCR
 OCR_MATCH_PROMPT_VERSION = 'compare_rows_v2'   # 实际数据已有 v3
-KIND_FORM_NOLINES = 'form_nolines'   # 磅布三文治
-KIND_GLARE = 'glare'                 # 无纺布
-KIND_REDSTAMP = 'redstamp'           # 杂胶/纯胶
+KIND_FORM_NOLINES = 'form_nolines'   # 磅布三文治（plain 普通族）
+KIND_GLARE = 'glare'                 # 无纺布 / 环保族（无红章）
+KIND_REDSTAMP = 'redstamp'           # 杂胶/纯胶 / 环保磅布三文治
+SKEW_MIN_ANGLE = 1.5                 # form_nolines 自动回正最小倾斜角（°）
+RED_STAMP_MIN_RATIO / RED_STAMP_CORE_MIN_RATIO  # 红章双条件阈值（占比 ≥0.3% 且深红核心 ≥0.00002）
 PROMPT_HR / PROMPT_RULE_UNIT_ALIAS / PROMPT_RULE_SKIP_SUMMARY_ROWS  # 提示词共享规则（单一来源）
 
 # 库存

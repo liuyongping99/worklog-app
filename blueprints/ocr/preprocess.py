@@ -204,11 +204,159 @@ SKEW_MAX_ANGLE = 15.0
 _SKEW_MAX_W = 420
 
 
+def _detect_label_region(gray: np.ndarray, margin: int = 10):
+    """定位白色标签纸面:返回 ((y0, y1, x0, x1), blob_mask) 或 (None, None)。
+
+    2026-12-16(事件 5337):深色塑料膜背景的照片里,旧 `_text_roi` 用固定暗阈值
+    `gray<80` 会把大片深色背景当「文字」→ 返回全图;旧倾角掩膜同样被深色背景
+    反转成「亮像素」、被塑料膜高光条带偏(5337 实倾 3.1° 估成 1.5°)。
+    本函数改为找「大面积高亮纸面」:Otsu(下限 140)取亮区 → 开运算去细高光条 →
+    取最大外轮廓(面积≥3%、外接框填充度≥0.5、且非近乎铺满全图)→ 填充成 blob。
+    """
+    try:
+        import cv2
+        h, w = gray.shape[:2]
+        if h < 32 or w < 32:
+            return None, None
+        otsu, _ = cv2.threshold(gray, 0, 255,
+                                cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        thr = max(float(otsu), 140.0)
+        bright = (gray > thr).astype(np.uint8)
+        k = max(9, int(round(min(h, w) * 0.015)) | 1)
+        opened = cv2.morphologyEx(
+            bright, cv2.MORPH_OPEN,
+            cv2.getStructuringElement(cv2.MORPH_RECT, (k, k)))
+        cnts, _ = cv2.findContours(opened, cv2.RETR_EXTERNAL,
+                                   cv2.CHAIN_APPROX_SIMPLE)
+        if not cnts:
+            return None, None
+        img_area = float(h * w)
+        best = None
+        for c in cnts:
+            area = cv2.contourArea(c)
+            if area < img_area * 0.03:
+                continue
+            x, y, bw, bh = cv2.boundingRect(c)
+            # 标签纸面近似矩形;填充度过低(不规则反光)或几乎铺满整图则放弃
+            if area / float(max(1, bw * bh)) < 0.5:
+                continue
+            if bw * bh >= img_area * 0.95:
+                continue
+            if best is None or area > best[0]:
+                best = (area, c, x, y, bw, bh)
+        if best is None:
+            return None, None
+        _, contour, x, y, bw, bh = best
+        # 用凸包填充纸面:标签局部阴影/反光会让亮掩膜在纸面内出现缺口
+        # (事件 10 右侧阴影区被切掉导致「文治」两个字符出 ROI),凸包把缺口补回;
+        # 凸包外多圈的深色背景/塑料空隙由 _label_text_mask 的连通域尺寸过滤剔除。
+        hull = cv2.convexHull(contour)
+        blob = np.zeros(gray.shape, np.uint8)
+        cv2.drawContours(blob, [hull], -1, 1, thickness=-1)
+        y0 = max(0, y - margin)
+        y1 = min(h, y + bh + margin)
+        x0 = max(0, x - margin)
+        x1 = min(w, x + bw + margin)
+        return (y0, y1, x0, x1), blob
+    except Exception:
+        return None, None
+
+
+def _label_text_mask(gray: np.ndarray, blob: np.ndarray):
+    """在白标签纸面 blob 内提取暗字掩膜(纸面内缩 5px 排除边缘暗袋)。
+
+    Otsu(仅纸面像素参与) + 绝对阈值上限 160,排除高光/阴影,并按连通域
+    尺寸过滤掉被 blob 圈进来的大块深色背景空隙;文字占比异常
+    (过少或 >50%)或像素不足时返回 None,由调用方回退。
+    """
+    try:
+        import cv2
+        paper = cv2.erode(blob, np.ones((5, 5), np.uint8))
+        if not paper.any():
+            return None
+        ys, xs = np.where(blob > 0)
+        y0, y1 = int(ys.min()), int(ys.max()) + 1
+        x0, x1 = int(xs.min()), int(xs.max()) + 1
+        crop = gray[y0:y1, x0:x1]
+        pb = paper[y0:y1, x0:x1] > 0
+        vals = crop[pb]
+        if not vals.size:
+            return None
+        med = int(np.median(vals))
+        tmp = crop.copy()
+        tmp[~pb] = med
+        thr, _ = cv2.threshold(tmp, 0, 255,
+                               cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        # 上限 160:纸面阴影处字墨约 110~130,旧上限 110 会丢掉暗部一侧的字;
+        # 下限 med-70:字块占比极小时 Otsu 会贴到字块亮度上(如纯白底+纯黑块
+        # 合成图 Otsu=20 会漏掉灰=20 的字),用相对纸面亮度兜底。
+        # 高光/背景杂质由下方连通域尺寸过滤兜住。
+        thr = max(float(thr), float(med) - 70.0)
+        thr = min(float(thr), 160.0)
+        m_local = ((crop < thr) & pb).astype(np.uint8)
+        # 纸面 blob 可能把反光下的深色塑料空隙圈进来(760/10),按连通域尺寸
+        # 过滤:只留字符级小块,剔除跨行大暗块/宽条(高度>20%纸面或宽度>30%)。
+        ch, cw = m_local.shape[:2]
+        _n, _lab, _st, _ = cv2.connectedComponentsWithStats(m_local, 8)
+        keep = np.zeros_like(m_local)
+        max_h = max(12, int(round(ch * 0.20)))
+        max_w = max(12, int(round(cw * 0.30)))
+        min_h = max(4, int(round(ch * 0.015)))
+        max_area = max(200, int(ch * cw * 0.01))
+        for _i in range(1, _n):
+            _x, _y, _w, _h, _a = _st[_i]
+            if _a < 8 or _h < min_h or _h > max_h or _w > max_w or _a > max_area:
+                continue
+            # 局部背景亮度：真文字周围是白纸(环带中位亮度>=150);
+            # 凸包误圈的塑料阴影/反光缝隙周围偏暗(<140),剔除。
+            _m = max(10, _h // 2)
+            _yy0 = max(0, _y - _m)
+            _yy1 = min(ch, _y + _h + _m)
+            _xx0 = max(0, _x - _m)
+            _xx1 = min(cw, _x + _w + _m)
+            _ring = crop[_yy0:_yy1, _xx0:_xx1][
+                _lab[_yy0:_yy1, _xx0:_xx1] != _i]
+            if _ring.size and float(np.median(_ring)) < 150.0:
+                continue
+            keep[_lab == _i] = 1
+        m_local = keep
+        frac = float(m_local.mean())
+        if frac < 0.002 or frac > 0.5 or int(m_local.sum()) < 50:
+            return None
+        mask = np.zeros(gray.shape, np.uint8)
+        mask[y0:y1, x0:x1] = m_local
+        return mask
+    except Exception:
+        return None
+
+
+def _build_skew_mask(gray: np.ndarray) -> np.ndarray:
+    """倾角投影用文字掩膜(2026-12-16):优先在白色标签纸面内取暗字。
+
+    排除深色背景、塑料膜高光与纸面阴影;找不到纸面时回退旧的
+    「暗像素占多数则反相」逻辑(兼容白底黑字/深底浅字合成图)。
+    """
+    try:
+        _roi, blob = _detect_label_region(gray, margin=0)
+        if blob is not None:
+            tmask = _label_text_mask(gray, blob)
+            if tmask is not None:
+                return tmask.astype(np.float32)
+    except Exception:
+        pass
+    m = (gray < 80).astype(np.float32)
+    if float(m.mean()) > 0.5:
+        m = 1.0 - m
+    return m
+
+
 def estimate_skew_angle(gray_np, max_angle: float = SKEW_MAX_ANGLE,
                         step: float = 1.0, max_w: int = _SKEW_MAX_W) -> float:
     """估计文字行倾斜角，返回**回正所需**的旋转角（cv2 约定，逆时针为正）。
 
-    在缩到长边 <= max_w 的灰度图上，取暗像素掩膜（灰度<80；深底浅字反转），
+    掩膜构建：先在白标签纸面内取暗字（`_build_skew_mask`，2026-12-16），
+    避免深色背景/高光把估计带偏；无纸面时回退暗像素掩膜（深底浅字反相）。
+    掩膜先阈值后缩放（缩到长边 <= max_w），避免细笔画在缩小后消失。
     逐角度旋转掩膜并算水平投影平方和，先 1° 粗扫再 ±0.75° 内 0.25° 精扫。
     无文字 / 尺寸过小 / 失败返回 0.0（调用方视为不回正）。
     """
@@ -222,14 +370,13 @@ def estimate_skew_angle(gray_np, max_angle: float = SKEW_MAX_ANGLE,
         h, w = g.shape[:2]
         if h < 16 or w < 16:
             return 0.0
+        mask = np.asarray(_build_skew_mask(g), dtype=np.float32)
         if w > max_w:
             ratio = max_w / float(w)
-            g = cv2.resize(g, (max_w, max(1, int(round(h * ratio)))),
-                           interpolation=cv2.INTER_AREA)
-        mask = g < 80
-        if float(mask.mean()) > 0.5:   # 深色底浅色字 → 反转
-            mask = ~mask
-        mask = mask.astype(np.float32)
+            mask = cv2.resize(mask, (max_w, max(1, int(round(h * ratio)))),
+                              interpolation=cv2.INTER_AREA)
+            # 与旧版「先缩小再阈值」不同:二值掩膜缩小后压暗,按 >0.15 收回细笔画
+            mask = (mask > 0.15).astype(np.float32)
         if float(mask.sum()) < 50:
             return 0.0
         mh, mw = mask.shape
@@ -293,16 +440,35 @@ def deskew_image(image_rgb, min_angle: float = SKEW_MIN_ANGLE,
 
 
 def _text_roi(gray: np.ndarray, margin: int = 10) -> tuple:
-    """据文字暗像素投影估计标签文字区域,返回 (y0, y1, x0, x1)。
+    """估计标签文字区域,返回 (y0, y1, x0, x1)。
 
-    对无表格线表单,原图可能包含大面积背景(如整袋货物照片),导致
-    `_form_row_bands` 按整张图切分而错过标签。本函数用固定亮度阈值
+    2026-12-16(事件 5337):优先用 `_detect_label_region` 定位白色标签纸面,
+    再只取纸面内暗字的外接框作为 ROI。深色塑料膜背景时,下面「固定暗阈值
+    gray<80」会把整片深色背景当成文字,ROI 退化为全图,`_form_row_bands`
+    在全图等分切带,带边界与标签实际 4 行文字错位(实测 5337 标签仅占画面
+    ~38%、厚度行被带边界切掉小数)。同时纸面内暗字框不受纸面外高光/反光
+    泄漏影响(760 的纸面 blob 会粘到下方高光,按暗字框裁才稳定)。
+
+    回退逻辑(无白纸面,如白底黑字/深底浅字):用固定亮度阈值
     (白底黑字标签的文字一般<80)把暗像素视为文字,再取水平和垂直投影
     超过峰值 5% 的范围作为 ROI。若 ROI 过小(<5%)或过大(>95%)则返回全图,
     避免误裁。异常时亦返回全图。
     """
     try:
         h, w = gray.shape
+        _lbl_roi, _blob = _detect_label_region(gray, margin=0)
+        if _blob is not None:
+            _tmask = _label_text_mask(gray, _blob)
+            if _tmask is not None:
+                tys, txs = np.where(_tmask > 0)
+                if tys.size:
+                    ty0 = max(0, int(tys.min()) - margin)
+                    ty1 = min(h, int(tys.max()) + 1 + margin)
+                    tx0 = max(0, int(txs.min()) - margin)
+                    tx1 = min(w, int(txs.max()) + 1 + margin)
+                    _ratio = (ty1 - ty0) * (tx1 - tx0) / float(h * w)
+                    if 0.02 <= _ratio <= 0.95:
+                        return (ty0, ty1, tx0, tx1)
         # 固定阈值:黑字印刷字亮度一般显著低于标签白底,80 是稳健经验值
         text = (gray < 80).astype(np.uint8)
         proj_y = text.sum(axis=1)
