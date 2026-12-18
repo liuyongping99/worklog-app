@@ -34,6 +34,7 @@
 .search-page .type-badge.shipping { background: #d4f5e9; color: #00b894; }
 .search-page .type-badge.inbound { background: #e3f2fd; color: #0984e3; }
 .search-page .type-badge.loading { background: #fff3e0; color: #e67e22; }
+.search-page .type-badge.adjust { background: #ede9fe; color: #7c3aed; }
 .search-page .empty-state { text-align: center; padding: 3rem; color: var(--gray-500); }
 .search-page .empty-state .icon { font-size: 3rem; margin-bottom: 1rem; opacity: 0.5; }
 .search-page .no-results { text-align: center; padding: 2rem; color: var(--gray-600); background: var(--gray-50); border-radius: var(--radius-lg); margin-top: var(--space-lg); }
@@ -45,6 +46,9 @@
 .search-page .ps-reversed { background:#fcebeb; color:#a32d2d; border:1px solid #e24b4a; }
 .search-page .ps-posted { background:#e1f5ee; color:#0f6e56; }
 .search-page .ps-none { background:var(--gray-100); color:var(--gray-500); }
+.search-page .ps-adjust { background:#ede9fe; color:#6d28d9; }
+.search-page .qty-up { color:#0f6e56; }
+.search-page .qty-down { color:#a32d2d; }
 .search-page tr.row-reversed td { background:#fff5f5; }
 .search-page tr.row-reversed:hover td { background:#ffeaea; }
 .search-page .qty-void { color:#a32d2d; text-decoration:line-through; }
@@ -62,6 +66,7 @@
                     <label><input type="checkbox" name="scope" value="shipping" checked> <span>出货</span></label>
                     <label><input type="checkbox" name="scope" value="inbound" checked> <span>入库</span></label>
                     <label><input type="checkbox" name="scope" value="loading" checked> <span>装柜</span></label>
+                    <label title="对应规格商品的盘点调整与清零流水，按业务日期参与汇总"><input type="checkbox" name="scope" value="adjust" checked> <span>盘点/清零</span></label>
                 </div>
             </div>
             <div class="form-group">
@@ -183,7 +188,7 @@ function renderResults(results, count) {
         return;
     }
 
-    const typeLabels = { shipping: '出货', inbound: '入库', loading: '装柜' };
+    const typeLabels = { shipping: '出货', inbound: '入库', loading: '装柜', adjust: '盘点/清零' };
     const typeLink = {
         shipping: '/shipping-records',
         inbound: '/inbound-records',
@@ -210,26 +215,45 @@ function renderResults(results, count) {
     };
     for (const row of results) {
         const type = row.type;
-        const label = typeLabels[type] || type;
-        const link = typeLink[type] || '#';
+        const isAdjust = type === 'adjust';
+        const label = isAdjust
+            ? (row.bill_type === 'count' ? '盘点' : row.bill_type === 'zero' ? '清零' : '调整')
+            : (typeLabels[type] || type);
         const lockIcon = row.is_locked ? ' <span class="is-locked">🔒</span>' : '';
         const st = row.posting_status || 'none';
         const reversed = st === 'reversed';
-        const qtyHtml = reversed
-            ? `<span class="qty-void" title="已冲销，数量作废">${escapeHtml(row.quantity || '')}</span>`
-            : escapeHtml(row.quantity || '');
+        let qtyHtml;
+        if (isAdjust) {
+            const v = Number(row.quantity || 0);
+            const sign = v > 0 ? '+' : (v < 0 ? '−' : '');
+            const cls = v > 0 ? 'qty-up' : (v < 0 ? 'qty-down' : '');
+            qtyHtml = `<span class="${cls}">${sign}${escapeHtml(Math.abs(v))}</span>`;
+        } else if (reversed) {
+            qtyHtml = `<span class="qty-void" title="已冲销，数量作废">${escapeHtml(row.quantity || '')}</span>`;
+        } else {
+            qtyHtml = escapeHtml(row.quantity || '');
+        }
         const revTitle = reversed && row.reversed_at ? ` title="冲销于 ${escapeHtml(row.reversed_at)}"` : '';
         html += `<tr class="${reversed ? 'row-reversed' : ''}">`;
-        html += `<td><span class="type-badge ${type}">${label}</span></td>`;
+        html += `<td><span class="type-badge ${isAdjust ? 'adjust' : type}">${label}</span></td>`;
         html += `<td>${escapeHtml(row.date)}</td>`;
-        html += `<td>${escapeHtml(row.customer || '')}${lockIcon}</td>`;
-        html += `<td><a href="${link}?start_date=${encodeURIComponent(row.date)}&end_date=${encodeURIComponent(row.date)}" class="link-order">#${row.order_num}</a></td>`;
+        html += `<td>${isAdjust ? '—' : escapeHtml(row.customer || '')}${lockIcon}</td>`;
+        if (isAdjust) {
+            html += `<td><a href="${row.bill_link || '#'}" class="link-order">${escapeHtml(row.bill_label || '库存调整')}</a></td>`;
+        } else {
+            const link = typeLink[type] || '#';
+            html += `<td><a href="${link}?start_date=${encodeURIComponent(row.date)}&end_date=${encodeURIComponent(row.date)}" class="link-order">#${row.order_num}</a></td>`;
+        }
         html += `<td>${escapeHtml(row.product_name || '')}</td>`;
         html += `<td>${escapeHtml(row.specification || '')}</td>`;
         html += `<td>${qtyHtml}</td>`;
         html += `<td>${escapeHtml(row.unit || '')}</td>`;
-        html += `<td${revTitle}>${statusMap[st] || statusMap.none}</td>`;
-        html += `<td>${escapeHtml(row.remark || '')}</td>`;
+        if (isAdjust) {
+            html += `<td><span class="ps-badge ps-adjust" title="已写入库存流水">已入账</span></td>`;
+        } else {
+            html += `<td${revTitle}>${statusMap[st] || statusMap.none}</td>`;
+        }
+        html += `<td title="${escapeHtml(row.remark || '')}">${escapeHtml(row.remark || '')}</td>`;
         html += '</tr>';
     }
 
@@ -254,7 +278,7 @@ document.querySelectorAll('.search-form input').forEach(input => {
     });
 });
 
-// 重置表单：清空输入条件，保留3个库勾选
+// 重置表单：清空输入条件，保留查找范围（含盘点/清零）勾选
 function resetForm() {
     document.getElementById('start_date').value = '';
     document.getElementById('end_date').value = '';

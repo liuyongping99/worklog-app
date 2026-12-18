@@ -187,7 +187,7 @@ worklog-app/
 │   ├── shipping.py         # 蓝图：出货页 + YPP 核查 + REST + AI/OCR + 自适应提示词 + placement + copy-paper + _is_no_ai_match_item + ⭐A6 解锁守卫（2,552 行）
 │   ├── inbound.py          # 蓝图：入库页 + 行级图片 + placement + align 复制至出货（1,891 行）
 │   ├── loading.py          # 蓝图：装柜页 + 行级图片 + placement + img_cols + copy-paper 后端 + ⭐A6 解锁守卫（1,763 行）
-│   ├── search.py           # 蓝图：/unified-search 综合查找（80 行）
+│   ├── search.py           # 蓝图：/unified-search 综合查找（82 行）
 │   ├── staff.py            # 蓝图：/staff 人员档案（177 行）
 │   ├── vehicles.py         # 蓝图：/vehicles 车辆档案（140 行）
 │   ├── task_flow.py        # 蓝图：任务流 REST + 状态机（617 行）
@@ -1503,7 +1503,7 @@ records/batch 131 行 / ai-judge 103 行那一组）语义已分叉，
 | `blueprints/category_prompts_manage.py` | 117   | 分类提示词管理页 + REST ★                                                                                                                                                                                                                 |
 | `blueprints/voice_baidu.py`             | 90    | 语音辅助：百度语音 API ★                                                                                                                                                                                                                   |
 | `blueprints/info_pages.py`              | 87    | 信息展示页                                                                                                                                                                                                                             |
-| `blueprints/search.py`                  | 80    | 综合查找                                                                                                                                                                                                                              |
+| `blueprints/search.py`                  | 82    | 综合查找                                                                                                                                                                                                                              |
 | `blueprints/auth.py`                    | 67    | 登录/登出                                                                                                                                                                                                                             |
 | `blueprints/upload.py`                  | 17    | 静态文件服务                                                                                                                                                                                                                            |
 | `blueprints/__init__.py`                | 1     | 包标记                                                                                                                                                                                                                               |
@@ -1562,7 +1562,7 @@ records/batch 131 行 / ai-judge 103 行那一组）语义已分叉，
 | `staff.html`                   | 309   | 人员档案                                                                                                   |
 | `task-detail.html`             | 301   | 任务详情                                                                                                   |
 | `vehicles.html`                | 255   | 车辆档案                                                                                                   |
-| `unified-search.html`          | 235   | 综合查找                                                                                                   |
+| `unified-search.html`          | 294   | 综合查找                                                                                                   |
 | `audit-ocr-events.html`        | 233   | OCR 事件审计页                                                                                              |
 | `product-units.html`           | 273   | 商品单位                                                                                                   |
 | `stockout.html`                | 220   | 当前缺货                                                                                                   |

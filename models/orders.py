@@ -2413,10 +2413,12 @@ class UnifiedSearch:
           同键 ':rev' 流水存在 → 已冲销（即使正向流水仍在）。
         批量一次查完，避免逐行 N+1。不写库、不改任何业务字段。
         """
-        if not results:
+        # adjust（盘点/清零）流水本身就是已入账凭证，不走订单过账判据
+        targets = [r for r in results if r['type'] != 'adjust']
+        if not targets:
             return
         keys = set()
-        for r in results:
+        for r in targets:
             biz = UnifiedSearch._BIZ_BY_TYPE.get(r['type'])
             if biz:
                 keys.add(f"{biz}:{r['record_id']}")
@@ -2436,7 +2438,7 @@ class UnifiedSearch:
                 rev[k[:-4]] = row['created_at']
             else:
                 fwd.add(k)
-        for r in results:
+        for r in targets:
             biz = UnifiedSearch._BIZ_BY_TYPE.get(r['type'])
             key = f"{biz}:{r['record_id']}" if biz else None
             if key in rev:
@@ -2456,15 +2458,17 @@ class UnifiedSearch:
         跨表搜索订单明细。
 
         Args:
-            scope: list[str] — 包含 'shipping' / 'inbound' / 'loading' 中的一个或多个
+            scope: list[str] — 'shipping' / 'inbound' / 'loading' / 'adjust'(盘点/清零流水)
             start_date, end_date: str 'YYYY-MM-DD'
             customer, product_name, specification: str — 支持 % 模糊匹配
-            only_reversed: bool — 只返回已冲销的明细
+                         （customer 仅对三类订单生效；adjust 流水无客户字段）
+            only_reversed: bool — 只返回已冲销的明细（adjust 流水恒为 posted，不会被选出）
 
         Returns:
             list[dict] — 每条记录包含统一字段：type, order_id, date, customer, order_num,
                          is_locked, record_id, product_name, specification, quantity, unit, remark, sort_order
                          + posting_status ('none'/'posted'/'reversed'), reversed_at
+                         adjust 类型额外带 bill_type / bill_label / bill_link（指向盘点单或库存流水）
         """
         conn = get_db()
         cursor = conn.cursor()
@@ -2518,6 +2522,70 @@ class UnifiedSearch:
             ''', params)
             results.extend([dict(row) for row in cursor.fetchall()])
 
+        # ── 盘点 / 清零（库存 adjust 流水，按商品规格关联）──
+        if 'adjust' in scope:
+            # 业务日期取 occurred_at（盘点基准日 / 归零当天），空串回退到建账时间
+            adj_date = ("COALESCE(NULLIF(substr(l.occurred_at,1,10),''), "
+                        "substr(l.created_at,1,10))")
+            adj_conditions = ["l.biz_type = 'adjust'"]
+            adj_params = []
+            if start_date:
+                adj_conditions.append(f"{adj_date} >= ?")
+                adj_params.append(start_date)
+            if end_date:
+                adj_conditions.append(f"{adj_date} <= ?")
+                adj_params.append(end_date)
+            if product_name:
+                adj_conditions.append("p.product_name LIKE ?")
+                adj_params.append(f"%{product_name}%")
+            if specification:
+                # 口径与订单明细一致：规格 + 型号都匹配
+                adj_conditions.append("(p.specification LIKE ? OR p.model LIKE ?)")
+                adj_params.append(f"%{specification}%")
+                adj_params.append(f"%{specification}%")
+            # 流水没有客户/供应商字段 → customer 条件对它不适用
+            cursor.execute(f'''
+                SELECT 'adjust' AS type,
+                       l.order_pk AS order_id,
+                       {adj_date} AS date,
+                       '' AS customer,
+                       l.uniq_key AS order_num,
+                       0 AS is_locked,
+                       l.id AS record_id,
+                       p.product_name, p.specification,
+                       l.quantity, l.unit, l.memo AS remark,
+                       0 AS sort_order,
+                       l.uniq_key, l.operator_id, l.occurred_at,
+                       'posted' AS posting_status,
+                       NULL AS reversed_at
+                FROM stock_ledger l
+                LEFT JOIN product p ON p.product_id = l.product_id
+                WHERE {' AND '.join(adj_conditions)}
+                ORDER BY {adj_date} DESC, l.id DESC
+            ''', adj_params)
+            for row in cursor.fetchall():
+                r = dict(row)
+                uk = r['uniq_key'] or ''
+                parts = uk.split(':')
+                sub = parts[1] if len(parts) >= 2 else ''
+                if sub == 'count' and len(parts) >= 3:
+                    r['bill_type'] = 'count'
+                    r['bill_label'] = f'盘点单 #{parts[2]}'
+                    r['bill_link'] = f'/stock-count/{parts[2]}'
+                elif sub == 'zero':
+                    r['bill_type'] = 'zero'
+                    r['bill_label'] = '清零批次'
+                    r['bill_link'] = '/stock-ledger'
+                elif sub == 'enable':
+                    r['bill_type'] = 'enable'
+                    r['bill_label'] = '启用校准'
+                    r['bill_link'] = '/stock-ledger'
+                else:
+                    r['bill_type'] = 'other'
+                    r['bill_label'] = '库存调整'
+                    r['bill_link'] = '/stock-ledger'
+                results.append(r)
+
         # 标注过账状态（必须在 conn.close() 前，要查流水）
         UnifiedSearch._annotate_posting_status(conn, results)
         conn.close()
@@ -2528,7 +2596,9 @@ class UnifiedSearch:
 
         # 全局排序：日期倒序 → 类型 → 客户 → 订单号 → 明细排序
         results.sort(
-            key=lambda x: (x['date'], x['type'], x['customer'], x['order_num'], x['sort_order']),
+            key=lambda x: (x['date'] or '', x['type'],
+                           x.get('customer') or '', x.get('order_num') or '',
+                           x.get('sort_order') or 0),
             reverse=True
         )
         return results

@@ -1,7 +1,7 @@
 """综合查找蓝图。
 
 包含：
-- /unified-search 页面（跨出货/入库/装柜的搜索）
+- /unified-search 页面（跨出货/入库/装柜 + 盘点/清零流水的搜索）
 - POST /api/v1/unified-search REST API
 """
 from datetime import date as date_cls, timedelta
@@ -35,7 +35,7 @@ def unified_search_api():
     综合搜索 API。
     请求 JSON：
     {
-        "scope": ["shipping", "inbound", "loading"],
+        "scope": ["shipping", "inbound", "loading", "adjust"],
         "start_date": "2026-06-01",
         "end_date": "2026-07-06",
         "customer": "",
@@ -50,7 +50,7 @@ def unified_search_api():
         return jsonify({'success': False, 'error': '请至少选择一个查找范围'}), 400
 
     # 过滤非法 scope
-    valid_scopes = {'shipping', 'inbound', 'loading'}
+    valid_scopes = {'shipping', 'inbound', 'loading', 'adjust'}
     scope = [s for s in scope if s in valid_scopes]
     if not scope:
         return jsonify({'success': False, 'error': '查找范围无效'}), 400
