@@ -30,10 +30,10 @@ jobs:
           python-version: '3.12'
           cache: pip
 
-      - name: 1/4 语法编译（compileall）
+      - name: 1/5 语法编译（compileall）
         run: python -m compileall -q app.py blueprints models tools tests
 
-      - name: 2/4 diff 卫生（行尾空格 / 冲突残留）
+      - name: 2/5 diff 卫生（行尾空格 / 冲突残留）
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             git fetch origin ${{ github.base_ref }} --depth=1
@@ -45,8 +45,15 @@ jobs:
           echo "检查范围: $BASE..HEAD"
           git diff --check "$BASE" HEAD
 
-      - name: 3/4 文档守门（CLAUDE.md 26 项落点）
+      - name: 3/5 文档守门（CLAUDE.md 26 项落点）
         run: python tools/audit_claude_md_section_f.py
 
-      - name: 4/4 依赖版本可解析（只查直接依赖，不递归）
+      # L2 清单（tests/ci_manifest.txt）里每条 nodeid 都必须真实存在。
+      # 背景：2026-12-15 的 commit 345fdcc 改了用例名没同步清单，
+      # pytest 遇不存在的 nodeid 会 abort 整场收集 → 627 条一条都没跑，
+      # L2 却以"红"呈现（连续 9 次 push 空转）。这里提前 30 秒拦下来。
+      - name: 4/5 L2 清单条目存在性
+        run: python tools/check_ci_manifest.py
+
+      - name: 5/5 依赖版本可解析（只查直接依赖，不递归）
         run: python -m pip install --dry-run --no-deps -r requirements.txt

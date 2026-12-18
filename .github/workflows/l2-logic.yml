@@ -29,6 +29,16 @@ jobs:
           python-version: '3.12'
           cache: pip
 
+      # 开跑前的静态预检（纯标准库，秒级）。
+      # ⚠️ 必须放在 pytest 之前：pytest 遇到清单里不存在的 nodeid 会
+      #    abort 整场收集（ERROR: not found → no tests ran → 退出码 4），
+      #    于是 600+ 条清单一条都没跑，闸门却只显示"红"。
+      #    2026-12-15 的 commit 345fdcc 改名用例没同步清单，
+      #    连续 9 次 push 就是这个状态（每次只报一句 not found，看不出真相）。
+      #    这里先把漂移抓出来，报"哪一行、哪个类、哪个方法没了 + 候选名"。
+      - name: 预检：L2 清单条目存在性
+        run: python tools/check_ci_manifest.py
+
       # 只装清单用例需要的轻依赖；不装 paddleocr/torch/cv2/playwright
       - name: 安装最小依赖
         run: |
