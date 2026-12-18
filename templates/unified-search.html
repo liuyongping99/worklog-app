@@ -27,20 +27,21 @@
 .search-page .results-area { margin-top: var(--space-2xl); }
 .search-page .results-summary { color: var(--gray-600); font-size: var(--font-sm); margin-bottom: var(--space-md); }
 .search-page #resultsTableContainer { overflow-x: auto; }
-.search-page .record-table { width: 100%; min-width: 1100px; table-layout: fixed; border-collapse: collapse; font-size: var(--font-base); }
+.search-page .record-table { width: 100%; min-width: 1180px; table-layout: fixed; border-collapse: collapse; font-size: var(--font-base); }
 .search-page .record-table th { background: var(--gray-100); padding: 0.6rem 0.65rem; text-align: left; font-weight: 600; color: var(--gray-700); border-bottom: 2px solid var(--gray-300); white-space: nowrap; }
 .search-page .record-table td { padding: 0.55rem 0.65rem; border-bottom: 1px solid var(--gray-200); color: var(--gray-800); overflow-wrap: break-word; }
-/* 列宽固定分配（2026-12-18）：短内容列收紧并禁止折行，长内容列给足空间 */
+/* 列宽固定分配（2026-12-18）：短内容列收紧并禁止折行，长内容列给足空间；12-18 新增「换算支数」列 */
 .search-page .record-table th:nth-child(1), .search-page .record-table td:nth-child(1) { width: 5%; white-space: nowrap; }
-.search-page .record-table th:nth-child(2), .search-page .record-table td:nth-child(2) { width: 10%; white-space: nowrap; }
-.search-page .record-table th:nth-child(3), .search-page .record-table td:nth-child(3) { width: 14%; }
-.search-page .record-table th:nth-child(4), .search-page .record-table td:nth-child(4) { width: 9%; white-space: nowrap; }
+.search-page .record-table th:nth-child(2), .search-page .record-table td:nth-child(2) { width: 9%; white-space: nowrap; }
+.search-page .record-table th:nth-child(3), .search-page .record-table td:nth-child(3) { width: 12%; }
+.search-page .record-table th:nth-child(4), .search-page .record-table td:nth-child(4) { width: 8%; white-space: nowrap; }
 .search-page .record-table th:nth-child(5), .search-page .record-table td:nth-child(5) { width: 10%; }
-.search-page .record-table th:nth-child(6), .search-page .record-table td:nth-child(6) { width: 11%; }
-.search-page .record-table th:nth-child(7), .search-page .record-table td:nth-child(7) { width: 8%; white-space: nowrap; }
+.search-page .record-table th:nth-child(6), .search-page .record-table td:nth-child(6) { width: 10%; }
+.search-page .record-table th:nth-child(7), .search-page .record-table td:nth-child(7) { width: 7%; white-space: nowrap; }
 .search-page .record-table th:nth-child(8), .search-page .record-table td:nth-child(8) { width: 5%; white-space: nowrap; }
-.search-page .record-table th:nth-child(9), .search-page .record-table td:nth-child(9) { width: 8%; white-space: nowrap; }
-.search-page .record-table th:nth-child(10), .search-page .record-table td:nth-child(10) { width: 20%; }
+.search-page .record-table th:nth-child(9), .search-page .record-table td:nth-child(9) { width: 10%; white-space: nowrap; }
+.search-page .record-table th:nth-child(10), .search-page .record-table td:nth-child(10) { width: 7%; white-space: nowrap; }
+.search-page .record-table th:nth-child(11), .search-page .record-table td:nth-child(11) { width: 17%; }
 .search-page .record-table tr:hover td { background: #f8f6ff; }
 .search-page .type-badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: var(--radius-sm); font-size: var(--font-xs); font-weight: 600; text-transform: uppercase; }
 .search-page .type-badge.shipping { background: #d4f5e9; color: #00b894; }
@@ -59,8 +60,12 @@
 .search-page .ps-posted { background:#e1f5ee; color:#0f6e56; }
 .search-page .ps-none { background:var(--gray-100); color:var(--gray-500); }
 .search-page .ps-adjust { background:#ede9fe; color:#6d28d9; }
+.search-page .ps-nochange { background:var(--gray-100); color:var(--gray-500); }
 .search-page .qty-up { color:#0f6e56; }
 .search-page .qty-down { color:#a32d2d; }
+/* 换算支数（2026-12-18）：与库存页同口径的支数文本，空值弱化显示 */
+.search-page .pieces-hint { color: var(--color-purple); font-weight: 600; cursor: help; }
+.search-page .pieces-none { color: var(--gray-400); }
 .search-page tr.row-reversed td { background:#fff5f5; }
 .search-page tr.row-reversed:hover td { background:#ffeaea; }
 .search-page .qty-void { color:#a32d2d; text-decoration:line-through; }
@@ -216,6 +221,7 @@ function renderResults(results, count) {
     html += '<th>规格</th>';
     html += '<th>数量</th>';
     html += '<th>单位</th>';
+    html += '<th title="按 y 卖：码数 ÷ 每支码数（优先 YPP 配置，兜底商品档案的「1支=N码」）；按支卖：数量即支数；无依据显示 —">换算支数</th>';
     html += '<th>状态</th>';
     html += '<th>备注</th>';
     html += '</tr></thead><tbody>';
@@ -228,18 +234,24 @@ function renderResults(results, count) {
     for (const row of results) {
         const type = row.type;
         const isAdjust = type === 'adjust';
+        const isNoChange = row.bill_type === 'count-nochange';
         const label = isAdjust
-            ? (row.bill_type === 'count' ? '盘点' : row.bill_type === 'zero' ? '清零' : '调整')
+            ? (row.bill_type === 'count' || isNoChange ? '盘点' : row.bill_type === 'zero' ? '清零' : '调整')
             : (typeLabels[type] || type);
         const lockIcon = row.is_locked ? ' <span class="is-locked">🔒</span>' : '';
         const st = row.posting_status || 'none';
         const reversed = st === 'reversed';
         let qtyHtml;
         if (isAdjust) {
-            const v = Number(row.quantity || 0);
-            const sign = v > 0 ? '+' : (v < 0 ? '−' : '');
-            const cls = v > 0 ? 'qty-up' : (v < 0 ? 'qty-down' : '');
-            qtyHtml = `<span class="${cls}">${sign}${escapeHtml(Math.abs(v))}</span>`;
+            if ((row.bill_type === 'count' || isNoChange) && row.raw_quantity != null) {
+                // 盘点行显示实盘原始数（非差额），恒为非负 → 不带符号/红绿；差额见备注
+                qtyHtml = `<span title="实盘原始数；差额见备注">${escapeHtml(row.raw_quantity)}</span>`;
+            } else {
+                const v = Number(row.quantity || 0);
+                const sign = v > 0 ? '+' : (v < 0 ? '−' : '');
+                const cls = v > 0 ? 'qty-up' : (v < 0 ? 'qty-down' : '');
+                qtyHtml = `<span class="${cls}">${sign}${escapeHtml(Math.abs(v))}</span>`;
+            }
         } else if (reversed) {
             qtyHtml = `<span class="qty-void" title="已冲销，数量作废">${escapeHtml(row.quantity || '')}</span>`;
         } else {
@@ -260,7 +272,13 @@ function renderResults(results, count) {
         html += `<td>${escapeHtml(row.specification || '')}</td>`;
         html += `<td>${qtyHtml}</td>`;
         html += `<td>${escapeHtml(row.unit || '')}</td>`;
-        if (isAdjust) {
+        const pieces = (row.pieces_hint || '').trim();
+        html += pieces
+            ? `<td><span class="pieces-hint" title="换算支数">${escapeHtml(pieces)}</span></td>`
+            : `<td class="pieces-none" title="无换算依据（需配 YPP 或商品档案「1支=N码」）">—</td>`;
+        if (isNoChange) {
+            html += `<td><span class="ps-badge ps-nochange" title="实盘=账面，差额0，未生成库存流水">无变化</span></td>`;
+        } else if (isAdjust) {
             html += `<td><span class="ps-badge ps-adjust" title="已写入库存流水">已入账</span></td>`;
         } else {
             html += `<td${revTitle}>${statusMap[st] || statusMap.none}</td>`;
@@ -277,7 +295,7 @@ function renderResults(results, count) {
 }
 
 function escapeHtml(text) {
-    if (!text) return '';
+    if (text === null || text === undefined) return '';
     const div = document.createElement('div');
     div.textContent = text;
     return div.innerHTML;

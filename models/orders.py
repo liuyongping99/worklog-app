@@ -1,4 +1,5 @@
 """订单：出货 / 入库 / 装柜（单据、明细、图片、审计与统一搜索）"""
+import re
 from datetime import datetime
 from ._db import get_db
 from ._files import _safe_remove_file
@@ -2451,6 +2452,59 @@ class UnifiedSearch:
                 r['posting_status'] = 'none'
                 r['reversed_at'] = None
 
+    # 严格整串匹配「1支=N码」——与 stock.py::_aux_unit_yards_per_piece 同口径，脏格式不猜
+    _AUX_UNIT_PIECE_RE = re.compile(r'^\s*1\s*支\s*=\s*(\d+(?:\.\d+)?)\s*码\s*$')
+
+    @staticmethod
+    def _aux_unit_yards_per_piece(aux_unit):
+        m = UnifiedSearch._AUX_UNIT_PIECE_RE.match(aux_unit or '')
+        if not m:
+            return 0.0
+        value = float(m.group(1))
+        return value if value > 0 else 0.0
+
+    @staticmethod
+    def _annotate_pieces(results):
+        """给每条明细补 pieces_hint（换算支数），口径与库存页「换算支数」列一致。
+
+        规则（按明细 unit 分流，明细 quantity 是录入原始值）：
+          - unit='支'（按支卖）：数量本身即支数，直接取整数值；不走 YPP
+          - unit='y'/'码'（按 y 卖）：数量是码数 ÷ 每支码数 → pieces_equivalent
+              每支码数优先 product_units 码基(YPP)，未命中兜底 product.aux_unit「1支=N码」
+          - 其它单位 / 无换算依据：pieces_hint 留空（前端显示「—」）
+
+        纯只读：units 一次预加载，不逐行查库。延迟 import 避免 models→blueprints 循环依赖。
+        """
+        if not results:
+            return
+        from blueprints._helpers import get_ypp, pieces_equivalent
+        from models.products import ProductUnit
+        units_cache = ProductUnit.get_all() or []
+        for r in results:
+            unit = (r.get('unit') or '').strip()
+            # 盘点行：数量列显示实盘原始数（raw_quantity），换算支数随之按原始数算；
+            # 其余行（三类订单 / 清零 / 其它 adjust）仍按 quantity。
+            qty_value = r.get('quantity')
+            if (r.get('bill_type') in ('count', 'count-nochange')
+                    and r.get('raw_quantity') is not None):
+                qty_value = r['raw_quantity']
+            hint = ''
+            if unit == '支':
+                # 按支卖：数量即支数（明细里 unit='支' 的行 0 条配 YPP，不踩库存页那个坑）
+                try:
+                    qty = float(qty_value)
+                    hint = f'{int(qty)}支' if qty == int(qty) else f'{qty}支'
+                except (TypeError, ValueError):
+                    hint = ''
+            elif unit in ('y', '码'):
+                ypp = get_ypp(r.get('product_name'), r.get('specification') or '',
+                              units_cache=units_cache)
+                basis = ypp if ypp > 0 else UnifiedSearch._aux_unit_yards_per_piece(
+                    r.get('aux_unit'))
+                if basis > 0:
+                    hint = pieces_equivalent(qty_value, basis)
+            r['pieces_hint'] = hint
+
     @staticmethod
     def search(scope, start_date=None, end_date=None, customer=None, product_name=None,
                specification=None, only_reversed=False):
@@ -2468,7 +2522,13 @@ class UnifiedSearch:
             list[dict] — 每条记录包含统一字段：type, order_id, date, customer, order_num,
                          is_locked, record_id, product_name, specification, quantity, unit, remark, sort_order
                          + posting_status ('none'/'posted'/'reversed'), reversed_at
+                         + pieces_hint（换算支数文本，如 '10支' / '5支+30码' / '59支'；无依据为空）
                          adjust 类型额外带 bill_type / bill_label / bill_link（指向盘点单或库存流水）
+                         adjust 盘点行额外带 raw_quantity（实盘原始数）；quantity 仍是差额，
+                         pieces_hint 对盘点行按 raw_quantity 换算（与展示的数量列一致）
+                         adjust 差额=0 的盘点行从 stock_count_items 只读补出（无流水），
+                         bill_type='count-nochange'、posting_status='nochange'、quantity=0、
+                         raw_quantity=实盘数；仅已提交(status=closed)且有实盘数的行
         """
         conn = get_db()
         cursor = conn.cursor()
@@ -2481,7 +2541,8 @@ class UnifiedSearch:
             )
             cursor.execute(f'''
                 SELECT 'shipping' as type, so.id as order_id, so.date, so.customer, so.order_num, so.is_locked,
-                       r.id as record_id, r.product_name, r.specification, r.quantity, r.unit, r.remark, r.sort_order
+                       r.id as record_id, r.product_name, r.specification, r.quantity, r.unit, r.remark, r.sort_order,
+                       p.category_id, p.base_unit, p.aux_unit
                 FROM shipping_records r
                 JOIN shipping_orders so ON r.order_pk = so.id
                 LEFT JOIN product p ON r.product_name = p.product_name AND r.specification = p.specification
@@ -2497,7 +2558,8 @@ class UnifiedSearch:
             )
             cursor.execute(f'''
                 SELECT 'inbound' as type, io.id as order_id, io.date, io.supplier as customer, io.order_num, io.is_locked,
-                       r.id as record_id, r.product_name, r.specification, r.quantity, r.unit, r.remark, r.sort_order
+                       r.id as record_id, r.product_name, r.specification, r.quantity, r.unit, r.remark, r.sort_order,
+                       p.category_id, p.base_unit, p.aux_unit
                 FROM inbound_records r
                 JOIN inbound_orders io ON r.order_pk = io.id
                 LEFT JOIN product p ON r.product_name = p.product_name AND r.specification = p.specification
@@ -2513,7 +2575,8 @@ class UnifiedSearch:
             )
             cursor.execute(f'''
                 SELECT 'loading' as type, lo.id as order_id, lo.date, lo.customer, lo.order_num, lo.is_locked,
-                       r.id as record_id, r.product_name, r.specification, r.quantity, r.unit, r.remark, r.sort_order
+                       r.id as record_id, r.product_name, r.specification, r.quantity, r.unit, r.remark, r.sort_order,
+                       p.category_id, p.base_unit, p.aux_unit
                 FROM loading_order_records r
                 JOIN loading_orders lo ON r.order_pk = lo.id
                 LEFT JOIN product p ON r.product_name = p.product_name AND r.specification = p.specification
@@ -2552,8 +2615,8 @@ class UnifiedSearch:
                        l.uniq_key AS order_num,
                        0 AS is_locked,
                        l.id AS record_id,
-                       p.product_name, p.specification,
-                       l.quantity, l.unit, l.memo AS remark,
+                       p.product_name, p.specification, p.category_id, p.base_unit, p.aux_unit,
+                       l.quantity, l.raw_quantity, l.unit, l.memo AS remark,
                        0 AS sort_order,
                        l.uniq_key, l.operator_id, l.occurred_at,
                        'posted' AS posting_status,
@@ -2586,9 +2649,74 @@ class UnifiedSearch:
                     r['bill_link'] = '/stock-ledger'
                 results.append(r)
 
+            # ── 盘点差额=0 的行（只读补出）──
+            # 盘点提交时只有 |delta|>TOL 才写 adjust 流水（stock_counting.submit_count），
+            # 差额为 0 的行没有流水，从流水表查不到。从盘点明细补出这些行以便一起汇总，
+            # 只读、不补写任何账本流水；NOT EXISTS 精确排除已写过流水的行（避免重复）。
+            nc_date = "substr(sc.as_of,1,10)"
+            nc_conditions = [
+                "sc.status = 'closed'",
+                "i.actual_quantity IS NOT NULL",
+                "NOT EXISTS (SELECT 1 FROM stock_ledger l "
+                "WHERE l.uniq_key = 'adjust:count:' || sc.id || ':' || i.product_id)",
+            ]
+            nc_params = []
+            if start_date:
+                nc_conditions.append(f"{nc_date} >= ?")
+                nc_params.append(start_date)
+            if end_date:
+                nc_conditions.append(f"{nc_date} <= ?")
+                nc_params.append(end_date)
+            if product_name:
+                nc_conditions.append("p.product_name LIKE ?")
+                nc_params.append(f"%{product_name}%")
+            if specification:
+                nc_conditions.append("(p.specification LIKE ? OR p.model LIKE ?)")
+                nc_params.append(f"%{specification}%")
+                nc_params.append(f"%{specification}%")
+            cursor.execute(f'''
+                SELECT 'adjust' AS type,
+                       sc.id AS order_id,
+                       {nc_date} AS date,
+                       '' AS customer,
+                       'adjust:count:' || sc.id || ':' || i.product_id AS order_num,
+                       0 AS is_locked,
+                       i.id AS record_id,
+                       p.product_name, p.specification, p.category_id, p.base_unit, p.aux_unit,
+                       0 AS quantity,
+                       i.actual_quantity AS raw_quantity,
+                       i.book_quantity AS book_quantity,
+                       COALESCE(NULLIF(p.base_unit,''), '码') AS unit,
+                       0 AS sort_order,
+                       sc.created_by AS operator_id,
+                       sc.as_of AS occurred_at,
+                       'nochange' AS posting_status,
+                       NULL AS reversed_at,
+                       'count-nochange' AS bill_type,
+                       '盘点单 #' || sc.id AS bill_label,
+                       '/stock-count/' || sc.id AS bill_link
+                FROM stock_count_items i
+                JOIN stock_counts sc ON sc.id = i.count_id
+                LEFT JOIN product p ON p.product_id = i.product_id
+                WHERE {' AND '.join(nc_conditions)}
+                ORDER BY {nc_date} DESC, sc.id DESC, i.id DESC
+            ''', nc_params)
+            for row in cursor.fetchall():
+                r = dict(row)
+                # 数量列显示实盘原始数（raw_quantity，QtyRow 已换算），差额恒 0；
+                # 备注写明三个数，便于事后看懂——这些行没有流水，状态标 nochange。
+                actual = r.get('raw_quantity') or 0
+                book = r.pop('book_quantity', None) or 0
+                r['remark'] = (f'实盘 {actual:g} / 账面 {book:g} / '
+                               f'差额 0（无变化，未生成流水）')
+                results.append(r)
+
         # 标注过账状态（必须在 conn.close() 前，要查流水）
         UnifiedSearch._annotate_posting_status(conn, results)
         conn.close()
+
+        # 换算支数（纯只读，units 一次预加载；在 close 后亦可，独立连接）
+        UnifiedSearch._annotate_pieces(results)
 
         # 「仅看已冲销」筛选（在状态标注之后）
         if only_reversed:

@@ -152,7 +152,7 @@ worklog-app/
 │   ├── basic.py            # WorkLog / ErrorLog / TodoItem / VehicleMaintenance（134 行）
 │   ├── fire_check.py       # FireCheck 消防检查记录 + FireCheckImage 记录图片：日期/部位/检查事项/遗留事项/状态（197 行）★
 │   ├── notice.py           # Notice / NoticeImage（144 行）
-│   ├── orders.py           # 三套订单 9 模型 + UnifiedSearch + OcrMatchEvent（2,383 行，2026-11-26 从 3,096 行拆出 order_placements / _files）
+│   ├── orders.py           # 三套订单 9 模型 + UnifiedSearch + OcrMatchEvent（2,733 行，2026-11-26 从 3,096 行拆出 order_placements / _files）
 │   ├── order_placements.py # ⭐摆放图相关模型（PlacementImage / InboundPlacementImage / LoadingPlacementImage + marks）（375 行）★ 2026-11-26 拆出
 │   ├── _files.py           # 图片文件白名单安全删除（safe-delete 系列）（55 行）★ 2026-11-26 拆出
 │   ├── stock.py            # StockOutItem（40 行）
@@ -216,7 +216,7 @@ worklog-app/
 │   ├── ⭐使用手册: help.html（684，30秒上手/功能地图/5条SOP/亮点/FAQ/快捷入口；统计实时查库）★ 2026-11-30
 │   ├── 基础记录: experience.html（48）/ errorlog.html（72）/ todolist.html（50）/ vehicle-maintenance.html（174）/ fire-checks.html（612）/ stockout.html（220）
 │   ├── 任务流: tasks.html（220）/ tasks-new.html（346）/ task-detail.html（301）/ coding-pool.html（101）
-│   ├── 管理: staff.html（309）/ vehicles.html（255）/ unified-search.html（306）/ audit-ocr-events.html（233）/ manage-category-prompts.html（817）
+│   ├── 管理: staff.html（309）/ vehicles.html（255）/ unified-search.html（324）/ audit-ocr-events.html（233）/ manage-category-prompts.html（817）
 │   ├── 独立点数: point-count.html（157） / point-count-session.html（124）
 │   ├── ⭐盘点: stock-count.html（385，盘点单列表 + 新建弹框 4 种范围）/ stock-count-session.html（575，详情 + 失焦即存 + 粘贴 + A5 提交确认 + 「⭕ 一键归零」）★ 2026-11-18 / 2026-11-20
 │   ├── 库存: stock.html（497，库存查询页 + 分类树 + 导出 + 勾选列 + 「📋 加入盘点单」/「⭕ 归零所选」+ 行级停用按钮）★
@@ -1512,7 +1512,7 @@ records/batch 131 行 / ai-judge 103 行那一组）语义已分叉，
 
 | 文件                           | 行数    | 模型数 | 关键类                                                                                                                                                                                                                                                   |
 | ---------------------------- | ----- | --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `models/orders.py`           | 2,383 | 14  | ShippingOrder / ShippingRecord / InboundOrder / InboundRecord / InboundImage / ShippingImage / PlacementImage / LoadingPlacementImage / InboundPlacementImage / OcrMatchEvent / LoadingOrder / LoadingOrderRecord / LoadingOrderImage / UnifiedSearch |
+| `models/orders.py`           | 2,733 | 14  | ShippingOrder / ShippingRecord / InboundOrder / InboundRecord / InboundImage / ShippingImage / PlacementImage / LoadingPlacementImage / InboundPlacementImage / OcrMatchEvent / LoadingOrder / LoadingOrderRecord / LoadingOrderImage / UnifiedSearch |
 | `models/_init.py`            | 1,067 | —   | 38 张业务表 DDL（41 段 `CREATE TABLE` 含已废弃留档）+ 48 段 try/except ALTER 增量迁移                                                                                                                                                                                   |
 | `models/category_prompt.py`  | 647   | 1   | CategoryPrompt + compose_for_record + classify_record：自适应提示词★                                                                                                                                                                                         |
 | `models/tasks_flow.py`       | 492   | 11  | Staff/StaffDB/Task/TaskItem/TaskImage/TaskEvent 等                                                                                                                                                                                                     |
@@ -1562,7 +1562,7 @@ records/batch 131 行 / ai-judge 103 行那一组）语义已分叉，
 | `staff.html`                   | 309   | 人员档案                                                                                                   |
 | `task-detail.html`             | 301   | 任务详情                                                                                                   |
 | `vehicles.html`                | 255   | 车辆档案                                                                                                   |
-| `unified-search.html`          | 306   | 综合查找                                                                                                   |
+| `unified-search.html`          | 324   | 综合查找                                                                                                   |
 | `audit-ocr-events.html`        | 233   | OCR 事件审计页                                                                                              |
 | `product-units.html`           | 273   | 商品单位                                                                                                   |
 | `stockout.html`                | 220   | 当前缺货                                                                                                   |
