@@ -872,6 +872,10 @@ window.STOCK_BIZ = {
     <div class="note-dialog" data-page-node-id="OfYxK5aWo1euvossdfOrbG">
         <h3 id="noteModalTitle" data-page-node-id="ZGAd6GaEqCwvh8dvHAn40E">📝 订单备注</h3>
         <p id="noteModalOrderInfo" class="order-info" data-page-node-id="hDFpA2HzDtFIJAMvmxHCpH"></p>
+        <div style="margin-bottom:0.6rem;">
+            <label style="display:block; font-size:0.85rem; color:#636e72; margin-bottom:0.25rem; font-weight:600;">装柜日期</label>
+            <input type="date" id="noteDateInput" style="width:100%; padding:0.5rem; border:1px solid #dfe6e9; border-radius:6px; font-size:0.9rem; box-sizing:border-box;">
+        </div>
         <div style="margin-bottom:0.6rem;" data-page-node-id="tLjtSzCf0xd7hEsmSfidFc">
             <label style="display:block; font-size:0.85rem; color:#636e72; margin-bottom:0.25rem; font-weight:600;" data-page-node-id="jSREqzWcZpISqjKCwiJ8dv">客户</label>
             <input type="text" id="noteCustomerInput" placeholder="客户名称" style="width:100%; padding:0.5rem; border:1px solid #dfe6e9; border-radius:6px; font-size:0.9rem; box-sizing:border-box;" data-page-node-id="9XUg9eQ0B2mKFihEdMDGzE">
@@ -924,38 +928,19 @@ window.productCodeBadgeHtml = function(code, auxUnit) {
     return loadingCodeBadgeHtml(code, auxUnit);
 };
 
-// 商品行明细功能委托给共享工具 (static/js/product_row_utils.js)
-// 三个页面共用同一份实现, 减少重复维护; 下方包装函数保持原页面调用方式不变
-function findPieceConversion(productName, spec) {
-    return ProductRowUtils.findPieceConversion(productName, spec);
-}
-function extractPiecesFromRemark(remark) {
-    return ProductRowUtils.extractPiecesFromRemark(remark);
-}
-function getPieceHint(productName, spec) {
-    return ProductRowUtils.getPieceHint(productName, spec);
-}
-function calcPieceQuantity(remark, productName, spec) {
-    return ProductRowUtils.calcPieceQuantity(remark, productName, spec);
-}
-function checkPieceMismatch(remark, qty, productName, spec) {
-    return ProductRowUtils.checkPieceMismatch(remark, qty, productName, spec);
-}
-function getLoadingUnitHint(productName, spec, quantity, unit, remark) {
-    return ProductRowUtils.getUnitHint(LOADING_UNIT_LIST, productName, spec, quantity, unit, remark);
-}
-function checkLoadingMismatch(remark, quantity, productName, spec) {
-    return ProductRowUtils.checkMismatch(LOADING_UNIT_LIST, remark, quantity, productName, spec);
-}
-function loadingMismatchIcon(level) {
-    return ProductRowUtils.mismatchIcon(level);
-}
-function applyLoadingMismatch(tr, level) {
-    return ProductRowUtils.applyMismatchClass(tr, level);
-}
-function autoFillQtyFromRemark(inputEl) {
-    return ProductRowUtils.autoFillQtyFromRemark(inputEl);
-}
+// 2026-12-17: 薄包装/图标工具抽为共享安装器(static/js/product_row_utils.js)。
+// 装柜页多个函数用 Loading 后缀裸名，靠 names 映射；图标统一为 ⚠️/ℹ️。
+ProductRowUtils.installPageHelpers({
+    unitList: LOADING_UNIT_LIST,
+    summaryMode: 'tbody-tr',
+    names: {
+        getUnitHint: 'getLoadingUnitHint',
+        checkMismatch: 'checkLoadingMismatch',
+        mismatchIcon: 'loadingMismatchIcon',
+        applyMismatchClass: 'applyLoadingMismatch',
+        refreshRemarkSummary: 'recalcLoadingSummary'
+    }
+});
 document.addEventListener('input', function(e) {
     if (e.target.name === 'qty') {
         e.target.dataset.userEdited = '1';
@@ -1188,29 +1173,15 @@ document.addEventListener('DOMContentLoaded', function() {
     };
 
     // === 其他功能 ===
-    // ── 「✓ 已核查」只读徽章 —— 与服务端渲染保持一致 ──────────────────
-    // 服务端模板给已核查行渲染 <span class="status-badge verified-badge lock-show">✓ 已核查</span>。
-    // lock-show 语义:锁定时可见(只读状态标识),解锁时隐藏(改由 JS 的 ✅ toggle 承担交互)。
-    // 本函数补齐"本次会话内才核查"的行 —— 它们在首屏 DOM 里没有这个元素。
-    // 挂 window:本页 script 整体在 DOMContentLoaded 回调里,普通 function 声明出不来全局。
-    window.syncVerifiedBadge = function(tr, verified) {
-        if (!tr) return;
-        var opCell = tr.querySelector('td.actions-cell');
-        if (!opCell) return;
-        var existing = opCell.querySelector('.verified-badge');
-        if (!verified) {
-            if (existing) existing.remove();
-            return;
-        }
-        if (existing) return;   // 已有(服务端渲染的)则不重复加
-        var badge = document.createElement('span');
-        badge.className = 'status-badge verified-badge lock-show';
-        badge.title = '该行已核查';
-        badge.textContent = '✓ 已核查';
-        // 插在「✓ 点数」徽章之前,和模板的渲染顺序一致
-        var placementBadge = opCell.querySelector('.placement-badge');
-        if (placementBadge) opCell.insertBefore(badge, placementBadge);
-        else opCell.appendChild(badge);
+    // 2026-12-18: syncVerifiedBadge / submitAiResults / buildRecordInfoMap / findRecordInfoById
+    // 已抽入共享模块 static/js/ai_batch_add.js（三页 JS 共享第 3 块）。
+    // 本页 script 主体在 DOMContentLoaded 回调内，配置在此注入；共享模块惰性读取配置。
+    window.AI_BATCH_CFG = {
+        groupAttr: 'data-order-pk',
+        buildRow: function(item, orderPk, tbody) { return buildLoadingRecordRow(item, tbody); },
+        recalcSummary: function(dateGroup) { recalcLoadingSummary(dateGroup); },
+        recordInfoSelector: '.loading-page .record-table tr[data-record-id]',
+        cacheRecordInfo: false
     };
 
     window.toggleLock = function(orderPk) {
@@ -1627,80 +1598,11 @@ document.addEventListener('DOMContentLoaded', function() {
         if (isEco) tr.classList.add('row-eco');
         return tr;
     }
-    // 重新计算装柜备注汇总 —— 委托给共享工具 (tbody-tr 模式)
-    function recalcLoadingSummary(dateGroup) {
-        ProductRowUtils.refreshRemarkSummary(dateGroup, 'tbody-tr');
-    }
-    // ── 覆盖共享 _smart_add_modal.html 的 submitAiResults ──
-    // 原因：共享模板发送 {items} 但装柜 API 需要 {records}；行格式也需匹配装柜页面
-    window.submitAiResults = function() {
-        if (_smartFillOrderPk === null) { pageToast('缺少订单信息', 'warn'); return; }
-        var rows = document.querySelectorAll('#aiResultBody tr'), items = [], i, row, pn, sp, qt, un, rm;
-        for (i = 0; i < rows.length; i++) {
-            row = rows[i];
-            pn = row.querySelector('[data-field="product_name"]').value.trim();
-            sp = row.querySelector('[data-field="specification"]').value.trim();
-            qt = row.querySelector('[data-field="quantity"]').value.trim();
-            un = row.querySelector('[data-field="unit"]').value;
-            rm = row.querySelector('[data-field="remark"]').value.trim();
-            if (pn && qt) items.push({product_name:pn, specification:sp, quantity:qt, unit:un, remark:rm});
-        }
-        if (items.length === 0) { pageToast('没有有效的数据可添加', 'warn'); return; }
-
-        var doBatchAdd = function(imgData) {
-            if (typeof showLoading === 'function') showLoading('批量添加中...');
-            fetch(_smartAddApi + '/' + _smartFillOrderPk + '/records/batch', {
-                method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({records: items})
-            }).then(function(r){return r.json();}).then(function(data){
-                if (typeof hideLoading === 'function') hideLoading();
-                if (data.success) {
-                    updateOrderDocNumber(); closeSmartFill();
-                    if (data.records && data.records.length > 0) {
-                        var dateGroup = document.querySelector('.date-group[data-order-pk="' + _smartFillOrderId + '"]');
-                        var tbody = dateGroup ? dateGroup.querySelector('.record-table tbody') : null;
-                        if (tbody) {
-                            data.records.forEach(function(item){
-                                var tr = buildLoadingRecordRow(item, tbody);
-                                tbody.appendChild(tr);
-                            });
-                            recalcLoadingSummary(dateGroup);
-                            if (imgData && imgData.success && imgData.image) insertAiImage(imgData, dateGroup);
-                            if (typeof notifyImportValidation === 'function') notifyImportValidation(data.validation);
-                        }
-                    }
-                } else { pageToast('添加失败：' + (data.error || '未知错误'), 'error'); }
-            }).catch(function(err){ pageToast('请求失败：'+err, 'error'); });
-        };
-
-        if (_smartAiImageFile) {
-            if (typeof showLoading === 'function') showLoading('上传图片中...');
-            var fd = new FormData(); fd.append('image', _smartAiImageFile); fd.append('source', 'ai');
-            fetch(_smartAddApi + '/' + _smartFillOrderPk + '/images', { method:'POST', body:fd })
-            .then(function(r){return r.json();}).then(function(d){doBatchAdd(d);}).catch(function(){doBatchAdd(null);});
-        } else { doBatchAdd(null); }
-    };
+    // 2026-12-17: recalcLoadingSummary 已由 installPageHelpers 以 names 映射挂载。
+    // 2026-12-18: submitAiResults 已抽入 static/js/ai_batch_add.js（覆盖逻辑由 AI_BATCH_CFG 注入）。
 });
 
-// ── buildRecordInfoMap: build record info map for overlay text ──
-window.buildRecordInfoMap = function() {
-    var map = {};
-    document.querySelectorAll('.loading-page .record-table tr[data-record-id]').forEach(function(tr) {
-        var id = tr.getAttribute('data-record-id');
-        var nameEl = tr.querySelector('.product-name-cell');
-        var specEl = tr.querySelector('.spec-cell');
-        if (id && nameEl) {
-            map[id] = {
-                record_pk: id,
-                product_name: nameEl.textContent.trim(),
-                specification: specEl ? specEl.textContent.trim() : ''
-            };
-        }
-    });
-    return map;
-};
-window.findRecordInfoById = function(recordId) {
-    return (window._recordInfoMap || buildRecordInfoMap())[recordId];
-};
+// 2026-12-18: buildRecordInfoMap / findRecordInfoById 已抽入 static/js/ai_batch_add.js。
 
 // ── loading-specific applyAllRecordImageOverlays ──
 function applyAllRecordImageOverlays() {
@@ -1807,166 +1709,29 @@ if (typeof initAllMatchColumns === 'function') initAllMatchColumns();  // 2026-1
 
 
 // === 订单备注功能 ===
-var currentNoteOrderPk = null;
-var currentNotePosted = false;   // 2026-12-02:该单是否「已扣减库存」(过账态)
-
-function openNoteModal(orderPk, orderDate, orderCustomer, currentNote) {
-    currentNoteOrderPk = orderPk;
-    // 2026-12-02 过账态:只允许改订单备注 —— 客户禁掉(它进账,改要红字冲销)
-    // ⚠️ 装柜页的 group 用 data-order-pk(不是 data-order-id),且弹框没有日期输入框。
-    var groupEl = document.querySelector('.date-group[data-order-pk="' + orderPk + '"]');
-    currentNotePosted = !!(groupEl && groupEl.getAttribute('data-posted') === '1');
-    document.getElementById('noteCustomerInput').disabled = currentNotePosted;
-    document.getElementById('noteModal').classList.add('show');
-    document.getElementById('noteTextarea').value = currentNote || '';
-    document.getElementById('noteCustomerInput').value = orderCustomer || '';
-    document.getElementById('noteModalOrderInfo').textContent = '📦 ' + (orderDate || '') + ' ' + (orderCustomer || '');
-    document.getElementById('noteModalTitle').textContent = currentNote ? '✏️ 修改订单' : '📝 订单详情';
-    // 过账态下客户是 disabled(对 disabled 元素 focus 是空操作)→ 光标改落备注框
-    setTimeout(function() {
-        (currentNotePosted ? document.getElementById('noteTextarea')
-                           : document.getElementById('noteCustomerInput')).focus();
-    }, 50);
-}
-
-function closeNoteModal() {
-    document.getElementById('noteModal').classList.remove('show');
-    currentNoteOrderPk = null;
-    currentNotePosted = false;
-    document.getElementById('noteCustomerInput').disabled = false;
-    document.getElementById('noteTextarea').value = '';
-    document.getElementById('noteCustomerInput').value = '';
-}
-
-function clearNote() {
-    document.getElementById('noteTextarea').value = '';
-}
-
-function saveNote() {
-    if (!currentNoteOrderPk) return;
-    var noteText = document.getElementById('noteTextarea').value.trim();
-    var customerText = document.getElementById('noteCustomerInput').value.trim();
-
-    var payload;
-    if (currentNotePosted) {
-        // 过账态:只发 order_note —— 装柜的「order_note+customer」复合分支保持 403
-        payload = {order_note: noteText};
-    } else {
-        payload = {order_note: noteText};
-        if (customerText) payload.customer = customerText;
-    }
-
-    fetch('/api/v1/loading-orders/' + currentNoteOrderPk, {
-        method: 'PATCH',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(payload)
-    })
-    .then(function(res) { return res.json(); })
-    .then(function(data) {
-        if (data.success) {
-            updateNoteRow(currentNoteOrderPk, noteText);
-            updateNoteBtn(currentNoteOrderPk, noteText);
-            if (data.customer) {
-                updateCustomerRow(currentNoteOrderPk, data.customer);
-            }
-            if (data.order_num) {
-                updateOrderNumRow(currentNoteOrderPk, data.order_num);
-            }
-            closeNoteModal();
-        } else {
-            pageToast('保存失败：' + (data.error || '未知错误'), 'error');
-        }
-    })
-    .catch(function(err) { pageToast('请求失败：' + err, 'error'); });
-}
-
-function updateCustomerRow(orderPk, newCustomer) {
-    var dateGroup = document.querySelector('.date-group[data-order-pk="' + orderPk + '"]');
-    if (!dateGroup) { location.reload(); return; }
-    var customerEl = dateGroup.querySelector('.group-customer');
-    if (customerEl) {
-        customerEl.textContent = newCustomer;
-    } else {
-        // 元素原本不存在（订单无 customer）—— 创建一个插在 group-date 后面
-        var dateEl = dateGroup.querySelector('.group-date');
-        if (dateEl) {
-            var newEl = document.createElement('span');
-            newEl.className = 'group-customer';
-            newEl.textContent = newCustomer;
-            dateEl.parentNode.insertBefore(newEl, dateEl.nextSibling);
-        }
-    }
-}
-
-function updateOrderNumRow(orderPk, newOrderNum) {
-    var dateGroup = document.querySelector('.date-group[data-order-pk="' + orderPk + '"]');
-    if (!dateGroup) { location.reload(); return; }
-    var numEl = dateGroup.querySelector('.order-num');
-    if (numEl) {
-        numEl.textContent = '订单 #' + newOrderNum;
-    }
-}
-
-function updateNoteRow(orderPk, noteText) {
-    var dateGroup = document.querySelector('.date-group[data-order-pk="' + orderPk + '"]');
-    if (!dateGroup) { location.reload(); return; }
-    var groupHeader = dateGroup.querySelector('.group-header');
-    var noteRow = dateGroup.querySelector('.order-note-row');
-    if (noteText) {
-        if (noteRow) {
-            noteRow.querySelector('.note-text').textContent = noteText;
-        } else {
-            var newRow = document.createElement('div');
-            newRow.className = 'order-note-row';
-            newRow.id = 'orderNote' + orderPk;
-            newRow.style.cssText = 'background:linear-gradient(90deg, #fff5e1 0%, #ffeaa7 100%); border-left:4px solid #fdcb6e; padding:0.5rem 0.75rem; margin:0.25rem 0; border-radius:6px; font-size:0.9rem; color:#2d3436; display:flex; align-items:flex-start; gap:0.5rem;';
-            newRow.innerHTML = '<span style="font-weight:600; flex-shrink:0;">📝 备注：</span><span class="note-text" style="flex:1; white-space:pre-wrap; word-break:break-word;"></span>';
-            newRow.querySelector('.note-text').textContent = noteText;
-            var table = dateGroup.querySelector('table.record-table');
-            if (table) {
-                groupHeader.parentNode.insertBefore(newRow, table);
-            } else {
-                groupHeader.parentNode.appendChild(newRow);
-            }
-        }
-    } else {
-        if (noteRow) noteRow.remove();
-    }
-}
-
-function updateNoteBtn(orderPk, noteText) {
-    var btn = document.querySelector('.note-btn[data-pk="' + orderPk + '"]');
-    if (!btn) return;
-    btn.setAttribute('data-note', noteText);
-    if (noteText) {
-        btn.style.boxShadow = '0 0 0 2px #6c5ce7';
-        btn.title = '修改备注';
-    } else {
-        btn.style.boxShadow = '';
-        btn.title = '添加备注';
-    }
-}
-
-// 备注按钮事件绑定
-document.querySelectorAll('.note-btn').forEach(function(btn) {
-    btn.addEventListener('click', function() {
-        var pk = this.getAttribute('data-pk');
-        var note = this.getAttribute('data-note') || '';
-        var orderInfo = this.closest('.group-header');
-        var date = orderInfo ? orderInfo.querySelector('.group-date').textContent.trim() : '';
-        var customer = orderInfo && orderInfo.querySelector('.group-customer') ? orderInfo.querySelector('.group-customer').textContent.trim() : '';
-        openNoteModal(pk, date, customer, note);
-    });
-});
-
-document.getElementById('noteModal').addEventListener('click', function(e) {
-    if (e.target === this) closeNoteModal();
-});
-document.addEventListener('keydown', function(e) {
-    if (e.key === 'Escape' && document.getElementById('noteModal').classList.contains('show')) {
-        closeNoteModal();
-    }
-});
+// 2026-12-17: 备注弹框逻辑抽为三页共享 static/js/record_note_modal.js
+// ⚠️ 装柜页 group 用 data-order-pk、客户可为空、单号格式不同 —— 全由配置注入
+// 2026-12-17: 日期框已补上（此前无日期框），dateEnabled=true，与出货/入库一致
+// 配置在此设好；共享脚本在本 script 块结束后引入，读取本配置并把全局函数挂到 window
+window.RECORD_NOTE_CFG = {
+    apiBase: '/api/v1/loading-orders',
+    groupAttr: 'data-order-pk',
+    postedAttr: 'data-posted',
+    dateEnabled: true,
+    dateLabel: '装柜日期',
+    dateRowPrefix: '',
+    customerLabel: '客户',
+    customerRequired: false,
+    dateRequired: true,
+    customerPayload: 'customer',
+    customerResponse: 'customer',
+    customerSelector: '.group-customer',
+    customerCreate: true,
+    numSelector: '.order-num',
+    numPrefix: '订单 #',
+    numSuffix: '',
+    bindNoteButtons: true     // 装柜页 note 按钮绑定与共享模块一致，由模块统一绑定
+};
 // ESC 关闭智能填充弹框 + 日期范围弹框
 document.addEventListener('keydown', function(e) {
     if (e.key !== 'Escape') return;
@@ -1982,4 +1747,9 @@ document.addEventListener('keydown', function(e) {
 // _smart_add_modal.html(走 _smartAddApi 拼 URL,三套订单共用一份),此处不再重复定义。
 
 </script>
+
+{# 2026-12-17: 订单备注弹框共享模块 —— 读取上方 RECORD_NOTE_CFG 配置 #}
+<script src="{{ url_for('static', filename='js/record_note_modal.js') }}"></script>
+{# 2026-12-18: AI 批量添加组共享模块 —— 读取上方 AI_BATCH_CFG 配置，覆盖共享弹窗的 submitAiResults #}
+<script src="{{ url_for('static', filename='js/ai_batch_add.js') }}"></script>
 {% endblock %}

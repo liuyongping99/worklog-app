@@ -662,4 +662,70 @@
         bindEditDeleteButtons: bindEditDeleteButtons
     };
 
+    // ====================================================================
+    // installPageHelpers —— 三页薄包装/图标工具的统一安装器 (2026-12-17)
+    // ====================================================================
+    // 三页模板原本各自内联一层薄包装（把 UNIT_LIST / summaryMode 塞进共享函数）
+    // 和各自的图标实现（视觉曾不一致）。本函数一次性把它们挂到 window，
+    // 模板只需在引入本脚本后调用一次即可，删掉所有内联包装。
+    //
+    // config:
+    //   unitList    : 该页 UNIT_LIST (数组) —— getUnitHint/findUnit/checkMismatch 用
+    //   summaryMode : 'row-after-table'(出货/入库) | 'tbody-tr'(装柜)
+    //   names       : { 逻辑键: 页面裸函数名 } —— 支持三页不同命名，缺省用标准名
+    //                 逻辑键: findPieceConversion/extractPiecesFromRemark/getPieceHint/
+    //                   calcPieceQuantity/checkPieceMismatch/autoFillQtyFromRemark/
+    //                   findUnit/getUnitHint/checkMismatch/refreshRemarkSummary/
+    //                   mismatchIcon/invalidQtyIcon/applyMismatchClass/applyInvalidQtyClass/isInvalidQty
+    //
+    // 图标统一口径 (2026-12-17 用户拍板): 三页都用共享实现 —— warn ⚠️ / info ℹ️ /
+    //   数量异常 ⚠️。出货原先 ❌/💡、入库 invalidQty ❌ 的差异就此收敛。
+    function installPageHelpers(config) {
+        config = config || {};
+        var unitList = config.unitList || [];
+        var summaryMode = config.summaryMode || 'row-after-table';
+        var names = config.names || {};
+
+        // 若 config 给了名字映射就用它，否则用键名本身（标准名）
+        function expose(key, fn) {
+            var glName = names[key] || key;
+            global[glName] = fn;
+        }
+
+        // 件数转换（纯转发，无页差异）
+        expose('findPieceConversion', findPieceConversion);
+        expose('extractPiecesFromRemark', extractPiecesFromRemark);
+        expose('getPieceHint', getPieceHint);
+        expose('calcPieceQuantity', calcPieceQuantity);
+        expose('checkPieceMismatch', checkPieceMismatch);
+        expose('autoFillQtyFromRemark', autoFillQtyFromRemark);
+
+        // 单位/数量（绑定该页 UNIT_LIST）
+        expose('findUnit', function (productName, spec) {
+            return findUnit(unitList, productName, spec);
+        });
+        expose('getUnitHint', function (productName, spec, quantity, unit, remark) {
+            return getUnitHint(unitList, productName, spec, quantity, unit, remark);
+        });
+        expose('checkMismatch', function (remark, quantity, productName, spec) {
+            return checkMismatch(unitList, remark, quantity, productName, spec);
+        });
+
+        // 汇总刷新（绑定该页布局模式）
+        expose('refreshRemarkSummary', function (dateGroup) {
+            return refreshRemarkSummary(dateGroup, summaryMode);
+        });
+
+        // 图标/视觉（统一走共享实现，三页一致）
+        expose('mismatchIcon', mismatchIcon);
+        expose('invalidQtyIcon', invalidQtyIcon);
+        expose('applyMismatchClass', applyMismatchClass);
+        expose('applyInvalidQtyClass', applyInvalidQtyClass);
+        expose('isInvalidQty', isInvalidQty);
+
+        return true;
+    }
+
+    global.ProductRowUtils.installPageHelpers = installPageHelpers;
+
 })(window);

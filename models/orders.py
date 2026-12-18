@@ -1873,6 +1873,47 @@ class LoadingOrder:
         return {'success': True, 'customer': customer, 'order_num': new_order_num}
 
     @staticmethod
+    def set_date(order_id: int, new_date: str):
+        """修改装柜订单日期（换组重排 order_num，同组不变）
+
+        2026-12-17: 备注弹框补日期框后新增，口径对齐 ShippingOrder.set_date。
+        成功：{'success': True, 'date': new_date, 'order_num': new_num, 'customer': customer}
+        失败：{'success': False, 'error': ...}
+        """
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute('SELECT date, customer, order_num FROM loading_orders WHERE id = ?', (order_id,))
+        row = cursor.fetchone()
+        if not row:
+            conn.close()
+            return {'success': False, 'error': '订单不存在'}
+        old_date, customer, old_order_num = row['date'], row['customer'], row['order_num']
+
+        # 同组（日期未变）直接返回：改备注时别把本单单号顶到组尾
+        if new_date == old_date:
+            conn.close()
+            return {'success': True, 'date': old_date, 'order_num': old_order_num,
+                    'customer': customer, 'unchanged': True}
+
+        cursor.execute(
+            'SELECT COALESCE(MAX(order_num), 0) + 1 FROM loading_orders WHERE date = ? AND customer = ?',
+            (new_date, customer)
+        )
+        new_order_num = cursor.fetchone()[0]
+        try:
+            cursor.execute(
+                'UPDATE loading_orders SET date = ?, order_num = ? WHERE id = ?',
+                (new_date, new_order_num, order_id)
+            )
+            conn.commit()
+        except Exception as e:
+            conn.rollback()
+            conn.close()
+            return {'success': False, 'error': str(e)}
+        conn.close()
+        return {'success': True, 'date': new_date, 'order_num': new_order_num, 'customer': customer}
+
+    @staticmethod
     def toggle_lock(order_id: int):
         conn = get_db()
         cursor = conn.cursor()

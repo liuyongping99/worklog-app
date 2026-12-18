@@ -28,24 +28,15 @@ const PAGES = [
     name: 'loading',
     file: 'loading-orders.html',
     groupAttr: 'data-order-pk',
-    counterpart: 'noteCustomerInput',   // 装柜页只有客户+备注（无日期）
-    nonPostedKeys: ['order_note', 'customer'],
+    counterpart: 'noteCustomerInput',
+    // 2026-12-17 装柜补日期框后，非过账态也要带 date
+    nonPostedKeys: ['order_note', 'customer', 'date'],
   },
 ];
 
-function extractFunc(src, name) {
-  const re = new RegExp('function\\s+' + name + '\\s*\\([^)]*\\)\\s*\\{');
-  const m = re.exec(src);
-  if (!m) return null;
-  let i = m.index + m[0].length;
-  let depth = 1;
-  while (i < src.length && depth > 0) {
-    if (src[i] === '{') depth++;
-    else if (src[i] === '}') depth--;
-    i++;
-  }
-  return src.substring(m.index, i);
-}
+// 2026-12-17 起备注逻辑已抽到共享模块；页面只剩 window.RECORD_NOTE_CFG 配置。
+const NOTE_MODULE = fs.readFileSync(
+  path.join(__dirname, '..', 'static', 'js', 'record_note_modal.js'), 'utf8');
 
 const errors = [];
 function check(cond, msg) { if (!cond) errors.push(msg); }
@@ -55,18 +46,14 @@ for (const page of PAGES) {
   const src = fs.readFileSync(
     path.join(__dirname, '..', 'templates', page.file), 'utf8');
 
-  const fnOpen = extractFunc(src, 'openNoteModal');
-  const fnSave = extractFunc(src, 'saveNote');
-  const fnClose = extractFunc(src, 'closeNoteModal');
-  check(fnOpen, `${page.name}: 找不到 openNoteModal`);
-  check(fnSave, `${page.name}: 找不到 saveNote`);
-  check(fnClose, `${page.name}: 找不到 closeNoteModal`);
-  if (!fnOpen || !fnSave || !fnClose) continue;
+  // 从页面提取配置块（页面差异全在这里），函数体统一从共享模块取
+  const cfgMatch = /window\.RECORD_NOTE_CFG\s*=\s*(\{[\s\S]*?\});/.exec(src);
+  check(cfgMatch, `${page.name}: 找不到 RECORD_NOTE_CFG 配置`);
+  if (!cfgMatch) continue;
+  const cfgSrc = 'window.RECORD_NOTE_CFG = ' + cfgMatch[1] + ';';
 
-  // 断言三处都涉及 currentNotePosted
-  check(/currentNotePosted/.test(fnOpen), `${page.name}: openNoteModal 必须读写 currentNotePosted`);
-  check(/currentNotePosted/.test(fnSave), `${page.name}: saveNote 必须用 currentNotePosted 决定 payload`);
-  check(/currentNotePosted/.test(fnClose), `${page.name}: closeNoteModal 必须复位 currentNotePosted`);
+  // 三处过账态判断仍在共享模块里（模块内是纯 function，挂 window 后可直接调）
+  check(/currentNotePosted/.test(NOTE_MODULE), `${page.name}: 共享模块缺少 currentNotePosted 口径`);
 
   // ── 搭最小 DOM ──
   const dom = new JSDOM(`<!DOCTYPE html><html><body>
@@ -98,18 +85,16 @@ for (const page of PAGES) {
     };
   `;
 
-  const code = stubs + '\n' + fnOpen + '\n' + fnSave + '\n' + fnClose;
-  window.eval(code);
+  window.eval(stubs + '\n' + cfgSrc + '\n' + NOTE_MODULE);
 
   // ── Case 1: 过账单 → 对手方输入框禁掉 ──
+  // 2026-12-17 起 currentNotePosted 是共享模块 IIFE 内的局部变量，
+  // 不再挂 window —— 过账态改由「输入框 disabled + payload 形状」两个外部可观测行为验证。
   window.openNoteModal(77, '2026-12-02', '测试客户', '旧备注');
-  check(window.currentNotePosted === true, `${page.name}: 过账单的 currentNotePosted 应为 true`);
   check(doc.getElementById(page.counterpart).disabled === true,
     `${page.name}: 过账单必须禁掉 ${page.counterpart}`);
-  if (page.name !== 'loading') {
-    check(doc.getElementById('noteDateInput').disabled === true,
-      `${page.name}: 过账单必须禁掉 noteDateInput`);
-  }
+  check(doc.getElementById('noteDateInput').disabled === true,
+    `${page.name}: 过账单必须禁掉 noteDateInput`);
 
   // ── Case 2: 过账单 → 只发 order_note ──
   // ⚠️ 对手方输入框必须填**非空**值:openNoteModal 本来就会把它填上,清空等于测了一个
@@ -126,14 +111,12 @@ for (const page of PAGES) {
 
   // ── Case 3: closeNoteModal 复位 ──
   window.closeNoteModal();
-  check(window.currentNotePosted === false, `${page.name}: closeNoteModal 必须复位 currentNotePosted`);
   check(doc.getElementById(page.counterpart).disabled === false,
     `${page.name}: closeNoteModal 必须复位输入框的 disabled`);
 
   // ── Case 4: 非过账单 → 行为不变 ──
   doc.querySelector('.date-group').setAttribute('data-posted', '0');
   window.openNoteModal(77, '2026-12-02', '测试客户', '旧备注');
-  check(window.currentNotePosted === false, `${page.name}: 非过账单的 currentNotePosted 应为 false`);
   check(doc.getElementById(page.counterpart).disabled === false,
     `${page.name}: 非过账单不该禁掉输入框`);
 
@@ -142,10 +125,8 @@ for (const page of PAGES) {
   // 只断言 Case 4 的话,else 分支里悄悄少发一个 date 也照样全绿。
   doc.getElementById('noteTextarea').value = '新备注';
   doc.getElementById(page.counterpart).value = '测试客户';
-  if (page.name !== 'loading') {
-    // 装柜页没有 noteDateInput,别去引用它
-    doc.getElementById('noteDateInput').value = '2026-12-02';
-  }
+  // 2026-12-17 装柜也补了日期框（dateRequired=true），三页都要填日期
+  doc.getElementById('noteDateInput').value = '2026-12-02';
   window.__lastFetch = null;
   window.saveNote();
   const body5 = window.__lastFetch ? window.__lastFetch.body : {};

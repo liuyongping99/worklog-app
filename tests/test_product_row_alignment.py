@@ -111,16 +111,16 @@ class TemplateAlignmentTests(unittest.TestCase):
             f'{name} 未引入共享工具 product_row_utils.js')
 
     def _assert_wrappers_exist(self, name, content):
-        """每个页面应该把原函数改写为薄包装, 调用 ProductRowUtils"""
-        wrappers = ['findPieceConversion', 'checkPieceMismatch']
-        for w in wrappers:
-            self.assertIn(f'ProductRowUtils.{w}', content,
-                f'{name} 缺少对 ProductRowUtils.{w} 的包装')
+        """2026-12-17 起改由 ProductRowUtils.installPageHelpers 集中挂载全局函数"""
+        self.assertIn('ProductRowUtils.installPageHelpers(', content,
+            f'{name} 未调用共享安装器 installPageHelpers')
+        self.assertIn('unitList:', content,
+            f'{name} 未向安装器传 unitList')
 
     def _assert_refresh_summary_uses_shared(self, name, content):
-        """备注汇总函数应委托给 ProductRowUtils.refreshRemarkSummary"""
-        self.assertIn("ProductRowUtils.refreshRemarkSummary", content,
-            f'{name} 未使用共享 refreshRemarkSummary')
+        """备注汇总模式由安装器 summaryMode 统一注入"""
+        self.assertIn('summaryMode:', content,
+            f'{name} 未向安装器声明 summaryMode')
 
     def test_shipping_uses_shared(self):
         content, _ = self._read_template('shipping-records.html')
@@ -231,7 +231,7 @@ class LoadingBlueprintTests(_TempDb):
 
 
 class ShippingTemplateHasSharedUtilsTests(unittest.TestCase):
-    """出货模板的薄包装和共享工具的对接"""
+    """出货模板与共享安装器的对接（测试名保留，兼容 CI manifest）"""
 
     def test_shipping_wrappers_call_shared(self):
         path = os.path.join(
@@ -240,16 +240,15 @@ class ShippingTemplateHasSharedUtilsTests(unittest.TestCase):
         )
         with open(path, encoding='utf-8') as f:
             content = f.read()
-        # 关键包装存在
-        self.assertIn('function findUnit(productName, spec)', content)
-        self.assertIn('ProductRowUtils.findUnit(UNIT_LIST, productName, spec)', content)
-        self.assertIn('function getUnitHint(productName, spec, quantity, unit, remark)', content)
-        self.assertIn('ProductRowUtils.getUnitHint(UNIT_LIST, productName, spec, quantity, unit, remark)', content)
-        self.assertIn("ProductRowUtils.refreshRemarkSummary(dateGroup, 'row-after-table')", content)
+        self.assertIn('ProductRowUtils.installPageHelpers({', content)
+        self.assertIn('unitList: UNIT_LIST', content)
+        self.assertIn("summaryMode: 'row-after-table'", content)
+        # 出货用标准名，无需 names 映射
+        self.assertNotIn('names:', content.split('installPageHelpers({')[1].split('});')[0])
 
 
 class InboundTemplateHasSharedUtilsTests(unittest.TestCase):
-    """入库模板的薄包装和共享工具的对接"""
+    """入库模板与共享安装器的对接（测试名保留，兼容 CI manifest）"""
 
     def test_inbound_wrappers_call_shared(self):
         path = os.path.join(
@@ -258,13 +257,15 @@ class InboundTemplateHasSharedUtilsTests(unittest.TestCase):
         )
         with open(path, encoding='utf-8') as f:
             content = f.read()
-        # findInboundUnit 包装无调用点已删除; 共享工具入口由 getInboundUnitHint/checkInboundMismatch 走
-        # 2026-12-05: 入库汇总行是表格之后的 div(row-after-table),与出货同款
-        self.assertIn("ProductRowUtils.refreshRemarkSummary(dateGroup, 'row-after-table')", content)
+        self.assertIn('ProductRowUtils.installPageHelpers({', content)
+        self.assertIn('unitList: INBOUND_UNIT_LIST', content)
+        self.assertIn("summaryMode: 'row-after-table'", content)
+        self.assertIn("refreshRemarkSummary: 'recalcInboundSummary'", content)
+        self.assertIn("getUnitHint: 'getInboundUnitHint'", content)
 
 
 class LoadingTemplateHasSharedUtilsTests(unittest.TestCase):
-    """装柜模板的薄包装和共享工具的对接"""
+    """装柜模板与共享安装器的对接（测试名保留，兼容 CI manifest）"""
 
     def test_loading_wrappers_call_shared(self):
         path = os.path.join(
@@ -273,11 +274,11 @@ class LoadingTemplateHasSharedUtilsTests(unittest.TestCase):
         )
         with open(path, encoding='utf-8') as f:
             content = f.read()
-        # findLoadingUnit 包装无调用点已删除; 共享工具入口由 getLoadingUnitHint/checkLoadingMismatch 走
-        self.assertIn("ProductRowUtils.refreshRemarkSummary(dateGroup, 'tbody-tr')", content)
-        # 装柜 buildLoadingRecordRow 应使用 ProductRowUtils.isInvalidQty
-        self.assertIn('ProductRowUtils.isInvalidQty(rec.quantity)', content,
-            'buildLoadingRecordRow 应使用 ProductRowUtils.isInvalidQty')
+        self.assertIn('ProductRowUtils.installPageHelpers({', content)
+        self.assertIn('unitList: LOADING_UNIT_LIST', content)
+        self.assertIn("summaryMode: 'tbody-tr'", content)
+        self.assertIn("refreshRemarkSummary: 'recalcLoadingSummary'", content)
+        self.assertIn("getUnitHint: 'getLoadingUnitHint'", content)
 
 
 if __name__ == '__main__':

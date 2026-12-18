@@ -402,7 +402,46 @@ def api_v1_loading_orders_update(order_id):
             LoadingOrder.unlock(order_id)
             AuditLog.log('unlock_order', 'loading_order', order_id)
         return jsonify({'success': True, 'is_locked': bool(data['is_locked'])})
-    # 同时改备注 + 客户（弹框一次保存两个字段）—— 必须先判断
+    # 同时改备注 + 客户 + 日期（弹框一次保存三个字段）—— 必须先判断，否则会落到下面的单字段分支
+    # 2026-12-17: 装柜备注弹框补日期框。装柜客户可为空(与出货/入库不同)，故不强制 customer 非空。
+    if 'order_note' in data and 'customer' in data and 'date' in data:
+        if order.get('is_locked'):
+            return jsonify({'success': False, 'error': '订单已锁定，无法修改'}), 403
+        new_customer = str(data['customer']).strip()
+        new_date = str(data['date']).strip()
+        note = str(data['order_note']).strip()
+        if not new_date:
+            return jsonify({'success': False, 'error': '日期不能为空'}), 400
+        # 原子更新：date + customer + order_num + note 在单事务里完成，避免半状态
+        from models import get_db
+        conn = get_db()
+        cursor = conn.cursor()
+        try:
+            # 换组才重排单号：同组内(日期+客户都没变)保存备注时照搬 MAX+1 会把本单顶到组尾
+            if new_date == (order.get('date') or '') and new_customer == (order.get('customer') or ''):
+                new_order_num = order.get('order_num')
+            else:
+                cursor.execute(
+                    'SELECT COALESCE(MAX(order_num), 0) + 1 FROM loading_orders WHERE date = ? AND customer = ?',
+                    (new_date, new_customer)
+                )
+                new_order_num = cursor.fetchone()[0]
+            cursor.execute(
+                'UPDATE loading_orders SET date = ?, customer = ?, order_num = ?, order_note = ? WHERE id = ?',
+                (new_date, new_customer, new_order_num, note, order_id)
+            )
+            conn.commit()
+        except Exception as e:
+            conn.rollback()
+            conn.close()
+            return jsonify({'success': False, 'error': str(e)})
+        conn.close()
+        AuditLog.log('update_customer_date_and_note', 'loading_order', order_id,
+                     detail={'customer': new_customer, 'date': new_date})
+        return jsonify({'success': True, 'customer': new_customer, 'date': new_date,
+                        'order_num': new_order_num, 'order_note': note})
+
+    # 兼容：只带备注 + 客户（未带 date 的老调用方）—— 保留原行为
     if 'order_note' in data and 'customer' in data:
         if order.get('is_locked'):
             return jsonify({'success': False, 'error': '订单已锁定，无法修改'}), 403
@@ -448,6 +487,19 @@ def api_v1_loading_orders_update(order_id):
             return jsonify({'success': False, 'error': '客户名称不能为空'}), 400
         result = LoadingOrder.set_customer(order_id, new_customer)
         if result.get('success'):
+            return jsonify(result)
+        return jsonify(result), 400
+
+    if 'date' in data:
+        # 2026-12-17: 备注弹框补日期框。日期进账，锁定/过账态禁改（与出货/入库一致）。
+        if order.get('is_locked'):
+            return jsonify({'success': False, 'error': '订单已锁定，无法修改日期'}), 403
+        new_date = str(data['date']).strip()
+        if not new_date:
+            return jsonify({'success': False, 'error': '日期不能为空'}), 400
+        result = LoadingOrder.set_date(order_id, new_date)
+        if result.get('success'):
+            AuditLog.log('update_date', 'loading_order', order_id, detail={'date': new_date})
             return jsonify(result)
         return jsonify(result), 400
 

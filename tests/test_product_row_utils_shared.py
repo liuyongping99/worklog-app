@@ -11,8 +11,8 @@
       2. 汇总行文案与三页服务端渲染一致(📊 + 全角冒号 + 「散码」)
       3. getUnitHint 的「支+码」之间必须有加号
       4. autoFillQtyFromRemark 要认得出 input[data-field="product_name"]
-  · 静态断言:三页都引入了共享脚本,且各自保留本地的图标函数
-    (图标是各页既有的可见口径,不属重构范围 —— 不在本次统一)
+  · 静态断言:三页都引入共享脚本并调用 installPageHelpers 安装全局函数
+    (2026-12-17 起图标也统一由共享模块提供 ⚠️/ℹ️,页面不再各写一份)
 
 运行: python -m pytest tests/test_product_row_utils_shared.py -v
 """
@@ -74,34 +74,36 @@ def test_all_three_pages_load_shared_module():
 
 
 def test_shipping_and_inbound_delegate_to_shared():
-    """出货/入库的核心计算函数已改成薄包装(不再各页复制一份实现)。"""
+    """2026-12-17 起核心计算函数由 installPageHelpers 一次性挂到 window。
+
+    旧断言要求模板里逐行写 `ProductRowUtils.fn(...)` 薄包装；安装器改为集中挂载后
+    这些包装已删除，契约改验「页面调用安装器 + 共享模块确实导出这些函数」。
+    """
+    shared = io.open(SHARED_JS, encoding='utf-8').read()
     for name in ('shipping-records.html', 'inbound-records.html'):
         src = _tpl(name)
-        for fn in ('findPieceConversion', 'checkPieceMismatch', 'extractPiecesFromRemark',
-                   'getPieceHint', 'calcPieceQuantity', 'autoFillQtyFromRemark'):
-            assert 'ProductRowUtils.%s' % fn in src, '%s 未委托 ProductRowUtils.%s' % (name, fn)
-        assert 'ProductRowUtils.refreshRemarkSummary' in src, (
-            '%s 未委托 ProductRowUtils.refreshRemarkSummary' % name
-        )
+        assert 'ProductRowUtils.installPageHelpers({' in src, '%s 未调用共享安装器' % name
+        assert 'unitList:' in src, '%s 未给安装器传 unitList' % name
+    for fn in ('findPieceConversion', 'checkPieceMismatch', 'extractPiecesFromRemark',
+               'getPieceHint', 'calcPieceQuantity', 'autoFillQtyFromRemark',
+               'refreshRemarkSummary'):
+        assert fn in shared, '共享模块缺少 %s' % fn
 
 
 def test_icons_stay_page_local():
-    """图标函数仍各页本地保留 —— 这是各页既有的可见口径,不由共享模块统一。
+    """保留测试名以兼容 CI manifest；语义已随 2026-12-17 拍板更新。
 
-    出货=❌/💡 + ❌,入库=❌/💡 + ⚠️,装柜(共享)=⚠️/ℹ️ + ⚠️。
+    图标不再各页本地保留 —— 出货 ❌/💡、入库 ❌ 已统一收敛为共享实现的 ⚠️/ℹ️。
+    这里改为断言：三页不再本地定义图标函数，共享模块提供统一实现。
     """
-    shipping = _tpl('shipping-records.html')
-    inbound = _tpl('inbound-records.html')
-    # 出货:自己的图标实现还在,且没被共享模块接管
-    assert "return '❌ ';" in shipping, '出货页 mismatchIcon 图标口径变了'
-    assert 'title="数量异常">❌<' in shipping, '出货页 invalidQtyIcon 图标口径变了'
-    # 入库:自己的图标实现还在
-    assert "return '❌ ';" in inbound, '入库页 mismatchIcon 图标口径变了'
-    assert 'title="数量异常">⚠️<' in inbound, '入库页 invalidQtyIcon 图标口径变了'
-    # 三页都不把图标委托给共享模块(共享模块的 ⚠️/ℹ️ 是装柜口径)
-    for name, src in (('shipping-records.html', shipping), ('inbound-records.html', inbound)):
-        assert 'ProductRowUtils.mismatchIcon' not in src, '%s 不应委托图标函数' % name
-        assert 'ProductRowUtils.invalidQtyIcon' not in src, '%s 不应委托图标函数' % name
+    shared = io.open(SHARED_JS, encoding='utf-8').read()
+    assert 'function mismatchIcon' in shared, '共享模块缺少 mismatchIcon'
+    assert 'function invalidQtyIcon' in shared, '共享模块缺少 invalidQtyIcon'
+    assert '⚠️' in shared and 'ℹ️' in shared, '共享模块图标口径不是 ⚠️/ℹ️'
+    for name in TEMPLATES:
+        src = _tpl(name)
+        assert 'function mismatchIcon' not in src, '%s 仍保留本地 mismatchIcon' % name
+        assert 'function invalidQtyIcon' not in src, '%s 仍保留本地 invalidQtyIcon' % name
 
 
 def test_shared_module_has_no_stale_wording():
