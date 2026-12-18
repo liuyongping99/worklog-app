@@ -26,9 +26,21 @@
 .search-page .btn-reset:focus-visible { outline: 2px solid var(--color-purple); outline-offset: 2px; }
 .search-page .results-area { margin-top: var(--space-2xl); }
 .search-page .results-summary { color: var(--gray-600); font-size: var(--font-sm); margin-bottom: var(--space-md); }
-.search-page .record-table { width: 100%; border-collapse: collapse; font-size: var(--font-base); }
-.search-page .record-table th { background: var(--gray-100); padding: 0.6rem 0.75rem; text-align: left; font-weight: 600; color: var(--gray-700); border-bottom: 2px solid var(--gray-300); white-space: nowrap; }
-.search-page .record-table td { padding: 0.55rem 0.75rem; border-bottom: 1px solid var(--gray-200); color: var(--gray-800); }
+.search-page #resultsTableContainer { overflow-x: auto; }
+.search-page .record-table { width: 100%; min-width: 1100px; table-layout: fixed; border-collapse: collapse; font-size: var(--font-base); }
+.search-page .record-table th { background: var(--gray-100); padding: 0.6rem 0.65rem; text-align: left; font-weight: 600; color: var(--gray-700); border-bottom: 2px solid var(--gray-300); white-space: nowrap; }
+.search-page .record-table td { padding: 0.55rem 0.65rem; border-bottom: 1px solid var(--gray-200); color: var(--gray-800); overflow-wrap: break-word; }
+/* 列宽固定分配（2026-12-18）：短内容列收紧并禁止折行，长内容列给足空间 */
+.search-page .record-table th:nth-child(1), .search-page .record-table td:nth-child(1) { width: 5%; white-space: nowrap; }
+.search-page .record-table th:nth-child(2), .search-page .record-table td:nth-child(2) { width: 10%; white-space: nowrap; }
+.search-page .record-table th:nth-child(3), .search-page .record-table td:nth-child(3) { width: 14%; }
+.search-page .record-table th:nth-child(4), .search-page .record-table td:nth-child(4) { width: 9%; white-space: nowrap; }
+.search-page .record-table th:nth-child(5), .search-page .record-table td:nth-child(5) { width: 10%; }
+.search-page .record-table th:nth-child(6), .search-page .record-table td:nth-child(6) { width: 11%; }
+.search-page .record-table th:nth-child(7), .search-page .record-table td:nth-child(7) { width: 8%; white-space: nowrap; }
+.search-page .record-table th:nth-child(8), .search-page .record-table td:nth-child(8) { width: 5%; white-space: nowrap; }
+.search-page .record-table th:nth-child(9), .search-page .record-table td:nth-child(9) { width: 8%; white-space: nowrap; }
+.search-page .record-table th:nth-child(10), .search-page .record-table td:nth-child(10) { width: 20%; }
 .search-page .record-table tr:hover td { background: #f8f6ff; }
 .search-page .type-badge { display: inline-block; padding: 0.15rem 0.5rem; border-radius: var(--radius-sm); font-size: var(--font-xs); font-weight: 600; text-transform: uppercase; }
 .search-page .type-badge.shipping { background: #d4f5e9; color: #00b894; }

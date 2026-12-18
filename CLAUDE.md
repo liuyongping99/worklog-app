@@ -216,7 +216,7 @@ worklog-app/
 │   ├── ⭐使用手册: help.html（684，30秒上手/功能地图/5条SOP/亮点/FAQ/快捷入口；统计实时查库）★ 2026-11-30
 │   ├── 基础记录: experience.html（48）/ errorlog.html（72）/ todolist.html（50）/ vehicle-maintenance.html（174）/ fire-checks.html（612）/ stockout.html（220）
 │   ├── 任务流: tasks.html（220）/ tasks-new.html（346）/ task-detail.html（301）/ coding-pool.html（101）
-│   ├── 管理: staff.html（309）/ vehicles.html（255）/ unified-search.html（235）/ audit-ocr-events.html（233）/ manage-category-prompts.html（817）
+│   ├── 管理: staff.html（309）/ vehicles.html（255）/ unified-search.html（306）/ audit-ocr-events.html（233）/ manage-category-prompts.html（817）
 │   ├── 独立点数: point-count.html（157） / point-count-session.html（124）
 │   ├── ⭐盘点: stock-count.html（385，盘点单列表 + 新建弹框 4 种范围）/ stock-count-session.html（575，详情 + 失焦即存 + 粘贴 + A5 提交确认 + 「⭕ 一键归零」）★ 2026-11-18 / 2026-11-20
 │   ├── 库存: stock.html（497，库存查询页 + 分类树 + 导出 + 勾选列 + 「📋 加入盘点单」/「⭕ 归零所选」+ 行级停用按钮）★
@@ -1562,7 +1562,7 @@ records/batch 131 行 / ai-judge 103 行那一组）语义已分叉，
 | `staff.html`                   | 309   | 人员档案                                                                                                   |
 | `task-detail.html`             | 301   | 任务详情                                                                                                   |
 | `vehicles.html`                | 255   | 车辆档案                                                                                                   |
-| `unified-search.html`          | 294   | 综合查找                                                                                                   |
+| `unified-search.html`          | 306   | 综合查找                                                                                                   |
 | `audit-ocr-events.html`        | 233   | OCR 事件审计页                                                                                              |
 | `product-units.html`           | 273   | 商品单位                                                                                                   |
 | `stockout.html`                | 220   | 当前缺货                                                                                                   |
@@ -1888,6 +1888,33 @@ records/batch 131 行 / ai-judge 103 行那一组）语义已分叉，
 3. **pytest 类名必须以 `Test` 开头**（默认只收集 `Test*`）；非 `Test*` 的类即使在清单里点名也是 `not found`。
    —— 写自检用例时最容易犯的一个错，恰好就是本条要防的那类错。
 
+### 16. 双 CR 行尾污染会让 L1 必红（2026-12-18）
+
+**症状**：L1 静态闸门「diff 卫生」步报 `static/css/mobile.css:450: trailing whitespace`，
+但那几行**肉眼看不出有多余空格**。
+
+**真相**：那个文件的行尾是 **双 CR（`\r\r\n`）** —— `git diff --check` 把 CR 判成行尾空白，
+所以**凡改该文件的提交都必红**。2026-12-16 12:57 → 12-16 18:12 连续 7 次 L1 红灯，
+12-16 18:37 与 12-18 的提交因为没碰它才转绿（这是"间歇性红灯"的假象来源）。
+
+**成因**：2026-12-16 的 commit `1cbba00`（A 档认证授权，加 `.m-op-hint` 那段）把整个文件
+重写成了双 CR。工作区在 Windows 上本来就是 CRLF（`core.autocrlf=true`），
+**任何对已有 CRLF 内容做朴素 `replace('\n','\r\n')` 的脚本都会写出双 CR**。
+（`tools/` `scratchtools/` 里的同类写法已逐一排查，都先归一再转换，本身安全；
+出问题的是一次性命令。）
+
+**修法与防线（2026-12-18 落地）**：
+1. **归一**：`static/css/mobile.css` 手工重写为 LF（内容逐字不变）→ 全仓唯一一处脏 blob 清零。
+2. **声明策略**：加 `.gitattributes` 的 `* text=auto` → blob 一律 LF，工作区在本机仍是 CRLF。
+3. **CI 宽容**：diff 卫生步改用 `git -c core.whitespace=cr-at-eol diff --check`（CRLF 不误报，双 CR 仍报）。
+4. **独立守门**：`tools/check_line_endings.py` —— blob 有 CR / 工作区有双 CR 就红，挂在 L1 第 5 步。
+
+**教训**：
+- **Windows 上"把行尾统一成 LF"不是一次性的**。工作区永远是 CRLF，任何脚本都可能把它写成双 CR；
+  真正的护栏是"blob 里不许有 CR"这条可自动检查的规则。
+- **"间歇性红灯"要先查是不是"文件级污染"**：某文件被改就红、不改就绿 → 十有八九是行尾/编码问题，
+  不是代码逻辑问题。
+
 ## 数据库备份约定（2026-06-10 起）
 
 > **备份方案简要说明（2026-12-06 现状）**：只有两条线，无第三套机制。
@@ -2020,7 +2047,7 @@ Get-Content "D:\BAK\logs\backup_$(Get-Date -Format 'yyyy-MM-dd').log" -Tail 20
 
 | 层 | 文件 | 跑在哪 | 内容 | 耗时 |
 |---|---|---|---|---|
-| **L1 静态** | `.github/workflows/l1-static.yml` | GitHub 托管 | `compileall` + `git diff --check` + 文档守门 26 项 + `pip install --dry-run --no-deps` | ~30 s |
+| **L1 静态** | `.github/workflows/l1-static.yml` | GitHub 托管 | `compileall` + `git diff --check`（**CRLF 容忍**）+ 文档守门 26 项 + **L2 清单存在性** + **行尾卫生** + `pip install --dry-run --no-deps`（共 6 步） | ~40 s |
 | **L2 逻辑回归** | `.github/workflows/l2-logic.yml` | GitHub 托管 | `pytest @tests/ci_manifest.txt`（**629 条**，只装 8 个轻依赖，无 cv2/torch/playwright/jsdom）；**开跑前先过清单存在性预检** | ~2–3 min |
 | **L3 全量** | `.github/workflows/l3-full.yml` | **本机 self-hosted** | `pytest tests/`（**1498 条**收集；2026-12-12 实跑 **1492 passed / 2 skipped / 1 xfailed**，用生产库/模型/API key） | ~13–16 min |
 
@@ -2053,6 +2080,20 @@ Get-Content "D:\BAK\logs\backup_$(Get-Date -Format 'yyyy-MM-dd').log" -Tail 20
 
 ⚠️ 这类"静默失效"最怕的是**没人看红灯的含义**：闸门红了只说明"结论不可信"，
 不说明"结论是什么"。判断 L2 结论前先确认**跑出来的条数**（`no tests ran` = 空转，不是失败）。
+
+**行尾策略（2026-12-18 立，见踩坑点 16）**：本机是 Windows（`core.autocrlf=true`，
+工作区 CRLF），而 `git diff --check` 把 blob 里的 CR 判成行尾空白 → L1 红灯。
+三条配套：
+
+| 手段 | 作用 |
+|---|---|
+| `.gitattributes` 的 `* text=auto` | **blob 一律 LF**，工作区仍按 `core.autocrlf` 落地（Windows 本机还是 CRLF，编辑器习惯不变） |
+| `git -c core.whitespace=cr-at-eol diff --check` | L1 的 diff 卫生步：行尾的 CR 是行终止符的一部分，不算行尾空白。**不会掩盖双 CR**（`\r\r\n` 仍会被报出来） |
+| `tools/check_line_endings.py` | 独立守门：**blob 里出现任何 CR** / **工作区出现双 CR** → 红灯。前者抓"归一漏了或绕过 filter 写 blob"，后者抓"脚本把已有 CRLF 又 replace 了一遍" |
+
+⚠️ `text=auto` 只保证**新写入**的内容被归一；已入库的 CRLF blob 要 `git add --renormalize`
+或手工重写才会干净（2026-12-18 已手工归一 `static/css/mobile.css` 全仓唯一一处）。
+**新增/改写文本文件后请跑一遍 `python tools/check_line_endings.py`。**
 
 **触发条件（三层不一样，别记成"都只是 push"）**：
 
