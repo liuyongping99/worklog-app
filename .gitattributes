@@ -1,0 +1,18 @@
+# 行尾策略（2026-12-18 立）
+#
+# 背景：本机是 Windows，`core.autocrlf=true`，工作区文件是 CRLF；
+# 而 `git diff --check` 会把 blob 里的 CR 判成"行尾空白" → L1 静态闸门红灯。
+# 2026-12-16 的 commit 1cbba00 把 static/css/mobile.css 整体重写成
+# 双 CR（\r\r\n），此后任何改动该文件的提交都会让 L1「diff 卫生」步必红。
+#
+# 策略：**仓库（blob）内一律 LF，工作区按 core.autocrlf 落地**。
+#   - blob 是 LF → `git diff --check` 不会把 CR 当行尾空白；
+#   - 工作区在本机仍是 CRLF（autocrlf=true）→ 编辑器 / 脚本习惯完全不变。
+#
+# ⚠️ 为什么不是 `* text=auto eol=lf`：那会把 Windows 工作区也变成 LF，
+#    改掉本机现有的文件形态，不必要。
+#
+# ⚠️ 注意 `text=auto` 只能保证**新写入**的内容被归一。已入库的 CRLF blob
+#    需要 `git add --renormalize` 或手工重写才会变干净 —— 一次性动作，
+#    由 tools/check_line_endings.py 守着后续不再复发。
+* text=auto
