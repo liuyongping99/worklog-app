@@ -113,6 +113,63 @@ class StaffCrudTest(unittest.TestCase):
         after = StaffDB.get_by_id(row["id"])
         self.assertEqual(after["vehicle_id"], vid2)
 
+    def test_staffdb_methods_close_their_connections(self):
+        """StaffDB 各方法必须 close() 掉自己开的连接（2026-12-19 防复发）。
+
+        背景：StaffDB.get_by_id 原先 `conn = get_db()` 后从不 close()。
+        它是 API 闸门（app.py `_require_operator_for_api_mutations`）与
+        `blueprints/_perm.py` 的 `current_operator()` 的**每次请求**都要走的
+        身份复检路径 —— 于是每个 API 请求漏一个连接；WAL 模式下临时库的
+        -shm 文件被占住，测试 teardown 的 os.unlink() 偶发 WinError 32
+        （L3 红灯：test_replace_old_after_new_green 的 teardown error）。
+
+        ⚠️ 为什么用 mock 计数而不是数「活着的连接对象」：
+        CPython 的引用计数会在函数返回时立刻回收局部变量里的 Connection，
+        所以「连接对象数」与「文件是否被锁」都测不出差别（实测两者都是 0），
+        泄漏只在**特定时序**下才显形。直接断言 close() 被调用才是可靠判据。
+
+        这条断言把「StaffDB 每个自己开连接的函数都 close()」固化下来。
+        """
+        from unittest import mock
+
+        import models.tasks_flow as tf
+
+        closed = []
+
+        class _SpyConn:
+            """记录 close() 调用的假连接。"""
+
+            def __init__(self, real):
+                self._real = real
+
+            def execute(self, *a, **kw):
+                return self._real.execute(*a, **kw)
+
+            def commit(self):
+                return self._real.commit()
+
+            def close(self):
+                closed.append(True)
+                return self._real.close()
+
+        real_get_db = tf.get_db
+
+        def spy_get_db():
+            return _SpyConn(real_get_db())
+
+        sid = StaffDB.create(name="close探针", role="文员")["id"]
+        with mock.patch.object(tf, "get_db", spy_get_db):
+            StaffDB.get_by_id(sid)
+            StaffDB.get_by_id(999999)      # 不存在的人（闸门复检的常见情形）
+            StaffDB.get_active()
+            StaffDB.get_all()
+            StaffDB.update(sid, phone="13800000001")
+            StaffDB.delete(sid)
+
+        self.assertGreaterEqual(
+            len(closed), 6,
+            "StaffDB 方法没有 close() 自己的连接（close 调用 %d 次，应 >=6）" % len(closed))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -121,7 +121,10 @@ class StaffDB:
 
     @staticmethod
     def create(name: str, role: str, **fields) -> dict:
-        """INSERT 一条 staff,返回完整行 dict(含自增 id)。"""
+        """INSERT 一条 staff,返回完整行 dict(含自增 id)。
+
+        ⚠️ 2026-12-19 补 close()（同 get_by_id 的连接泄漏修复）。
+        """
         cols = ["name", "role"]
         vals = [name, role]
         for k, v in fields.items():
@@ -130,20 +133,37 @@ class StaffDB:
         placeholders = ",".join("?" for _ in cols)
         sql = f"INSERT INTO staff ({','.join(cols)}) VALUES ({placeholders})"
         conn = get_db()
-        cur = conn.execute(sql, vals)
-        conn.commit()
-        staff_id = cur.lastrowid
+        try:
+            cur = conn.execute(sql, vals)
+            conn.commit()
+            staff_id = cur.lastrowid
+        finally:
+            conn.close()
         return StaffDB.get_by_id(staff_id) or {
             "id": staff_id, "name": name, "role": role, **fields
         }
 
     @staticmethod
     def get_by_id(staff_id: int) -> Optional[dict]:
+        """按 id 取一条 staff。
+
+        ⚠️ 2026-12-19 修连接泄漏：本函数原先 `conn = get_db()` 后**从不 close()**。
+        它是 API 闸门（`app.py` 的 `_require_operator_for_api_mutations`）与
+        `blueprints/_perm.py` 的 `current_operator()` 的**每次请求**都要走的
+        身份复检路径（commit 1cbba00 起），于是每个 API 请求都漏一个
+        sqlite 连接 —— WAL 模式下临时库的 `-shm` 文件被占住，
+        测试 teardown 的 `os.unlink()` 偶发报 WinError 32
+        （实测：调 5 次 get_by_id 泄漏 5 个连接）。
+        改为 try/finally 关连接；异常路径也必须关（否则 try 无意义）。
+        """
         conn = get_db()
-        row = conn.execute(
-            "SELECT * FROM staff WHERE id = ?", (staff_id,)
-        ).fetchone()
-        return dict(row) if row else None
+        try:
+            row = conn.execute(
+                "SELECT * FROM staff WHERE id = ?", (staff_id,)
+            ).fetchone()
+            return dict(row) if row else None
+        finally:
+            conn.close()
 
     @staticmethod
     def get_active() -> list:
@@ -151,20 +171,26 @@ class StaffDB:
 
         登录选择页用 — 离职的(staff.is_active=0)不应出现在下拉里。
         排序规则:role(司机/调度/搬运/打码/仓管/文员)、同 role 按 id 升序。
+
+        ⚠️ 2026-12-19 补 close()（同 get_by_id 的连接泄漏修复）：
+        登录页每请求都调它,不关连接会漏 sqlite 连接。
         """
         conn = get_db()
-        rows = conn.execute(
-            "SELECT * FROM staff WHERE is_active = 1 "
-            "ORDER BY CASE role "
-            "  WHEN '司机' THEN 1 "
-            "  WHEN '调度' THEN 2 "
-            "  WHEN '搬运' THEN 3 "
-            "  WHEN '打码' THEN 4 "
-            "  WHEN '仓管' THEN 5 "
-            "  WHEN '文员' THEN 6 "
-            "  ELSE 99 END, id"
-        ).fetchall()
-        return [dict(r) for r in rows]
+        try:
+            rows = conn.execute(
+                "SELECT * FROM staff WHERE is_active = 1 "
+                "ORDER BY CASE role "
+                "  WHEN '司机' THEN 1 "
+                "  WHEN '调度' THEN 2 "
+                "  WHEN '搬运' THEN 3 "
+                "  WHEN '打码' THEN 4 "
+                "  WHEN '仓管' THEN 5 "
+                "  WHEN '文员' THEN 6 "
+                "  ELSE 99 END, id"
+            ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
 
     @staticmethod
     def get_all(role: Optional[str] = None, include_inactive: bool = False) -> list:
@@ -172,6 +198,8 @@ class StaffDB:
 
         T7 人员管理页用 — 比 get_active 更灵活,支持 role 过滤和显示离职。
         排序:按 id 升序(模板里再做展示排序)。
+
+        ⚠️ 2026-12-19 补 close()（同 get_by_id 的连接泄漏修复）。
         """
         sql = "SELECT * FROM staff"
         params = []
@@ -184,7 +212,11 @@ class StaffDB:
         if where:
             sql += " WHERE " + " AND ".join(where)
         sql += " ORDER BY id"
-        return [dict(r) for r in get_db().execute(sql, params).fetchall()]
+        conn = get_db()
+        try:
+            return [dict(r) for r in conn.execute(sql, params).fetchall()]
+        finally:
+            conn.close()
 
     @staticmethod
     def update(staff_id: int, **fields) -> None:
@@ -192,17 +224,23 @@ class StaffDB:
 
         不做白名单限制(staff 表所有字段都可改,除了 id/created_at —
         id 写在 WHERE,created_at 由 DEFAULT 管)。
+
+        ⚠️ 2026-12-19 补 close()（同 get_by_id 的连接泄漏修复）：
+        人员管理页每次编辑都走这里。
         """
         if not fields:
             return
         keys = ",".join(f"{k}=?" for k in fields)
         params = list(fields.values()) + [staff_id]
         conn = get_db()
-        conn.execute(
-            f"UPDATE staff SET {keys}, updated_at=datetime('now','localtime') WHERE id=?",
-            params,
-        )
-        conn.commit()
+        try:
+            conn.execute(
+                f"UPDATE staff SET {keys}, updated_at=datetime('now','localtime') WHERE id=?",
+                params,
+            )
+            conn.commit()
+        finally:
+            conn.close()
 
     @staticmethod
     def delete(staff_id: int) -> None:

@@ -2123,6 +2123,42 @@ Get-Content "D:\BAK\logs\backup_$(Get-Date -Format 'yyyy-MM-dd').log" -Tail 20
 **教训**：**L3 跑本机工作树 → 任何依赖「目录内容」的检查都会被本地环境污染**。
 静态扫描类断言一律以 **git 跟踪文件**为范围。
 
+**⚠️ `get_db()` 开的连接**必须 `close()`（2026-12-19 修）：
+
+`models/tasks_flow.py` 的 `StaffDB.get_by_id()` 等函数原先 `conn = get_db()`
+之后**从不 close()**。它俩是 **API 闸门的每次请求**都要走的身份复检路径
+（`app.py` 的 `_require_operator_for_api_mutations` + `blueprints/_perm.py`
+的 `current_operator()`，commit `1cbba00` 起）→ **每个 API 请求漏一个
+sqlite 连接**。WAL 模式下临时库的 `-shm` 文件被占住 → 测试 teardown 的
+`os.unlink()` 偶发 `WinError 32`。
+
+现象：L3 跑出 `ERROR at teardown of test_replace_old_after_new_green`
+（`PermissionError: [WinError 32] 另一个程序正在使用此文件`），
+`tests/test_mobile_shipping_replace.py::client` fixture 的 `os.unlink(path)` 失败。
+
+**排查这条花了 3 轮弯路，结论记下来**：
+
+| 曾经的错误猜测 | 为什么不成立 |
+|---|---|
+| 「是本次改动引入的」 | 对照实验：父提交 `d68a67e` 在同条件下**同样报错** |
+| 「是 `.env` 里的某个变量」 | 逐变量隔离：**无 `.env` 也报错**（第一轮对照时 `.env` 缺失让 `app.py` 拒绝启动，掩盖了现象） |
+| 「是 `session_interface` 改动」 | 逐块还原 `app.py` 的每处改动：**全都报错** |
+
+**真因**：`StaffDB.get_by_id()` 不关连接。修法：给 `StaffDB` 全部 5 个方法
+（`create` / `get_by_id` / `get_active` / `get_all` / `update`）补 `try/finally: conn.close()`。
+
+⚠️ **检测这种泄漏不能靠「数活着的连接对象」**：CPython 的引用计数会在函数
+返回时立刻回收局部变量里的 `Connection`，实测「泄漏版」与「修复版」的
+连接对象数**都是 0**、文件锁也都测不出差别 → 那样写的防复发测试**抓不到回归**
+（我第一版就写错了，还原泄漏后测试仍 GREEN）。可靠判据是**直接断言
+`close()` 被调用**（mock 计数，见 `tests/test_staff_crud.py::
+test_staffdb_methods_close_their_connections`，还原泄漏即 RED）。
+
+**教训**：**凡是自己 `get_db()` 开的连接，都要 `close()`** ——
+`get_db()` 返回的是**裸连接**（不是 Flask 的 `g` 上下文连接），
+不会自动回收。`models/` 与 `blueprints/` 里还有约 40 处同类函数待查
+（`TaskDB` / `VehicleDB` / `TaskItemDB` 等，多数在低频路径）。
+
 **行尾策略（2026-12-18 立，见踩坑点 16）**：本机是 Windows（`core.autocrlf=true`，
 工作区 CRLF），而 `git diff --check` 把 blob 里的 CR 判成行尾空白 → L1 红灯。
 三条配套：
