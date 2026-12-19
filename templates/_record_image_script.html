@@ -692,6 +692,27 @@ window.recordImageUploaded = function(data, recordPk, orderPk) {
     if (imgBtn) imgBtn.classList.add('has-image');
 };
 
+// 12a. _submitConfirmWithVerdict — 「✓确认通过」点击入口（2026-12-19 四分类弹框）
+// 优先弹四选一判定框（verdict_modal.js）；模块未加载时回退旧行为（直接 verified:true）。
+function _submitConfirmWithVerdict(imgId, btn) {
+    if (typeof window.openVerdictModal === 'function') {
+        window.openVerdictModal(imgId, btn, function () {
+            _replaceConfirmBtnWithMarker(btn, imgId);
+        });
+        return;
+    }
+    // 回退：旧行为（无 verdict）
+    var self = btn;
+    self.disabled = true; self.textContent = '确认中...';
+    fetch('{{ api_prefix }}/images/' + imgId + '/manual-verify', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({verified: true})
+    }).then(function (r) { return r.json(); }).then(function (data) {
+        if (data.success) _replaceConfirmBtnWithMarker(self, imgId);
+        else { self.disabled = false; self.textContent = '✓ 确认通过'; pageToast('确认失败: ' + (data.error || ''), 'error'); }
+    }).catch(function () { self.disabled = false; self.textContent = '✓ 确认通过'; pageToast('请求失败', 'error'); });
+}
+
 // 12. bindManualConfirmButtons — 人工确认/撤销按钮绑定
 // 2026-07-30 改造: marker 可点击 toggle 切换 — 点 marker 撤销人工确认，回退到「✓ 确认通过」按钮
 function bindManualConfirmButtons() {
@@ -699,26 +720,7 @@ function bindManualConfirmButtons() {
         btn.setAttribute('data-bound', '1');
         btn.addEventListener('click', function() {
             var imgId = this.getAttribute('data-image-id');
-            var self = this;
-            self.disabled = true;
-            self.textContent = '确认中...';
-            fetch('{{ api_prefix }}/images/' + imgId + '/manual-verify', {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({verified: true})
-            }).then(function(res) { return res.json(); }).then(function(data) {
-                if (data.success) {
-                    _replaceConfirmBtnWithMarker(self, imgId);
-                } else {
-                    self.disabled = false;
-                    self.textContent = '✓ 确认通过';
-                    pageToast('确认失败: ' + (data.error || ''), 'error');
-                }
-            }).catch(function() {
-                self.disabled = false;
-                self.textContent = '✓ 确认通过';
-                pageToast('请求失败', 'error');
-            });
+            _submitConfirmWithVerdict(imgId, this);
         });
     });
     // 已有 已确认按钮（刷新页面 / 已确认过的图）→ 绑定 toggle 撤销
@@ -812,14 +814,7 @@ function _replaceUndoBtnWithConfirmBtn(undoBtn, imgId) {
     confirmBtn.textContent = '\u2713 确认通过';
     undoBtn.parentNode.replaceChild(confirmBtn, undoBtn);
     confirmBtn.addEventListener('click', function(){
-        var self=this; self.disabled=true; self.textContent='确认中...';
-        fetch('{{ api_prefix }}/images/'+imgId+'/manual-verify',{
-            method:'POST', headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({verified:true})
-        }).then(function(r){return r.json();}).then(function(d){
-            if(d.success){ _replaceConfirmBtnWithMarker(self,imgId); }
-            else { self.disabled=false; self.textContent='\u2713 确认通过'; pageToast('确认失败: '+(d.error||''), 'error'); }
-        }).catch(function(){ self.disabled=false; self.textContent='\u2713 确认通过'; });
+        _submitConfirmWithVerdict(imgId, this);
     });
     _downgradeBadgeAfterUnconfirm(metaRow1, imgId);
     var genBtn = metaRow1.querySelector('.gen-prompt-btn[data-gen-prompt="'+imgId+'"]');

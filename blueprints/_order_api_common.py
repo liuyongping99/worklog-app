@@ -52,6 +52,39 @@ from models import OcrMatchEvent, Product
 from models._db import get_db
 from models.audit import AuditLog
 
+# 人工核查四分类（2026-12-19）：三页弹框把「翻绿牌」动作细分成四类留痕。
+# 只有 ocr_error 会额外写 ocr_review_decisions.json（供 golden set 同步脚本读）。
+VALID_VERDICTS = ('ocr_error', 'ai_compare_error', 'business_pass', 'handwritten')
+
+
+def _write_ocr_error_decision(event_id, reviewer, note):
+    """OCR错误 → 写审核结论 JSON（识别错误-纳入），供 golden set 同步脚本读。
+
+    延迟 import 避开蓝图循环；写失败只记日志、不抛回（不阻断放行，
+    与 human_verify 事件「留痕失败不置绿」的硬约束不同——这里放行已成立），
+    返回 bool 供审计日志标注。
+    """
+    if not event_id:
+        current_app.logger.warning('OCR错误判定无 event_id，跳过 decisions 写入')
+        return False
+    try:
+        from blueprints.ocr_review import (
+            DECISIONS_PATH, _load_decisions, _save_decisions)
+        from datetime import datetime
+        data = _load_decisions()
+        data[str(event_id)] = {
+            'decision': '识别错误-纳入',
+            'reviewer': reviewer or '',
+            'note': note or '',
+            'source': 'manual_verify_verdict',
+            'reviewed_at': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        }
+        _save_decisions(data)
+        return True
+    except Exception:
+        current_app.logger.exception('OCR错误判定写 decisions.json 失败')
+        return False
+
 
 def as_bool(value, default=True):
     """把 JSON 里可能出现的多种"假值写法"统一成 bool。
@@ -220,8 +253,10 @@ def register_order_api_endpoints(bp, spec: OrderApiSpec):
     def api_manual_verify_image(image_id):
         """人工覆盖 AI 比对结果(把红牌标记为已确认)→ 200
 
-        Body (可选): {"verified": true|false, "reason": "人工核查说明"}，默认 true。
-        副作用:写 <表>.human_verified + 写 human_verify 事件 + 写审计日志。
+        Body (可选): {"verified": true|false, "reason": "人工核查说明", "verdict": "四分类之一"}，默认 true。
+        副作用:写 <表>.human_verified + 写 human_verify 事件(含 verdict) + 写审计日志。
+        verdict ∈ VALID_VERDICTS；ocr_error 额外写 ocr_review_decisions.json 供 golden set 读。
+        不传 verdict 时兼容旧行为（视为 business_pass，不写 decisions）。
 
         ⚠️ 2026-12-16 第 0 批(绿牌不变量 · 留痕完整性):
           「绿牌 = 已核对无误」要成立, 必须留下**谁**、**何时**、**为什么**。
@@ -254,6 +289,15 @@ def register_order_api_endpoints(bp, spec: OrderApiSpec):
         human_reason = (data.get('reason') or '').strip() or None
         record_pk = img.get('record_pk')
 
+        # 四分类判定（2026-12-19）：前端弹框传 verdict；未传 = 旧行为（业务放行）。
+        # 非法值一律 400，避免悄悄落库成脏枚举。
+        verdict = data.get('verdict')
+        if verdict is not None:
+            verdict = str(verdict).strip()
+            if verdict not in VALID_VERDICTS:
+                return jsonify({'success': False,
+                                'error': f'verdict 非法，允许: {", ".join(VALID_VERDICTS)}'}), 400
+
         # append-only human_verify 事件(先读 AI 当前状态快照)
         # ⚠️ OcrMatchEvent.create 内部吞异常并返回 None(失败) —— 必须判返回值,
         #    只靠 try/except 那条路径永远不会触发(这是改动前的第 ② 个洞)。
@@ -273,6 +317,7 @@ def register_order_api_endpoints(bp, spec: OrderApiSpec):
                 human_status='green' if verified else None,  # 取消核查不写状态
                 human_reason=human_reason,
                 human_verified_by=session.get('operator_id'),
+                verdict=verdict,  # 四分类留痕；未传 = NULL（旧行为）
             )
         except Exception:
             current_app.logger.exception('human_verify 事件写库异常')
@@ -291,12 +336,21 @@ def register_order_api_endpoints(bp, spec: OrderApiSpec):
                             'error': '核查留痕写入失败,本次确认未生效,请重试'}), 500
 
         spec.image_model.set_human_verified(image_id, verified)
+
+        # OCR错误 → 额外写 ocr_review_decisions.json（golden set 源）。
+        # 失败不阻断放行（放行已成立），只记日志 + 审计标注。
+        decision_written = None
+        if verdict == 'ocr_error' and verified:
+            decision_written = _write_ocr_error_decision(
+                event_id, session.get('operator_id'), human_reason)
+
         AuditLog.log(
             'manual_verify_image', spec.audit_order_entity, img['order_pk'],
             detail={'image_id': image_id, 'human_verified': 1 if verified else 0,
-                    'human_reason': human_reason, 'event_id': event_id},
+                    'human_reason': human_reason, 'event_id': event_id,
+                    'verdict': verdict, 'decision_written': decision_written},
         )
-        # ⚠️ 响应体保持原样(不返回 human_reason)—— 契约快照是三单共享实现的
+        # ⚠️ 响应体保持原样(不返回 human_reason/verdict)—— 契约快照是三单共享实现的
         #    行为基线, 改响应体属于契约变更; 理由的价值在**落库**(审核页可显示),
         #    不在响应里 → 落库 + 审计日志即可。
         return jsonify({'success': True, 'image_id': image_id, 'human_verified': verified})
@@ -420,6 +474,9 @@ def register_order_api_endpoints(bp, spec: OrderApiSpec):
             _ai_detail.pop('ai_raw_response', None)
         _human_detail = (dict(human_event) if human_event else None)
         if _human_detail:
+            # 契约冻结：verdict 是本轮新增的留痕列，不属于 ocr_detail 响应体
+            # （行为快照 tests/test_order_api_contract.py 三单共用）→ 在此剔除。
+            _human_detail.pop('verdict', None)
             if _anonymous:
                 _human_detail.pop('operator_name', None)
             else:

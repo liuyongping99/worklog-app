@@ -1571,7 +1571,7 @@ class OcrMatchEvent:
         'prompt_payload', 'ai_match_status', 'ai_match_score',
         'ai_match_reason', 'ai_raw_response', 'ai_engine',
         'prompt_version', 'human_status', 'human_reason',
-        'human_verified_by', 'created_at', 'record_source',
+        'human_verified_by', 'created_at', 'record_source', 'verdict',
     }
 
     @staticmethod

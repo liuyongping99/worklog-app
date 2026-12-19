@@ -1752,4 +1752,9 @@ document.addEventListener('keydown', function(e) {
 <script src="{{ url_for('static', filename='js/record_note_modal.js') }}"></script>
 {# 2026-12-18: AI 批量添加组共享模块 —— 读取上方 AI_BATCH_CFG 配置，覆盖共享弹窗的 submitAiResults #}
 <script src="{{ url_for('static', filename='js/ai_batch_add.js') }}"></script>
+{# 2026-12-19: 人工核查四分类弹框（OCR错误/AI比对错误/业务放行/手写涂改） #}
+<script>
+window.VERDICT_MODAL_CFG = {apiPrefix: '/api/v1/loading-orders'};
+</script>
+<script src="{{ url_for('static', filename='js/verdict_modal.js') }}"></script>
 {% endblock %}

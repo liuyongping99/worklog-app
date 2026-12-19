@@ -129,6 +129,7 @@ _OCR_MATCH_EVENT_DDL = '''
         human_status        TEXT,
         human_reason        TEXT,
         human_verified_by   INTEGER,
+        verdict             TEXT,
         created_at          TEXT NOT NULL
     )
 '''
