@@ -658,7 +658,6 @@ worklog-app/
 → 统一用页内 toast + 页内二次确认。
 
 ### 36. ⚠️ 批量改造器的**校验器**会自己把自己判死（2026-11-21 · 阶段 8 改造 64 个建档脚本时踩中）
-
 **现象**：`tools/_retire_product_qty_fields_stage8.py --apply` 跑完，  
 **64 个文件全报 FAIL「改后找不到 INSERT」**。但逐个 `git diff` 看，  
 **文件其实全改对了**（14 列 → 12 列、? 数量同步、元组同步）。
@@ -758,6 +757,28 @@ HTML 解析器在 script 元素内**遇到闭合标签就提前截断整个 scri
 | 页面闸门 | `_require_login` | 除白名单外的**页面**没 session 就跳 `/login` |
 | API 闸门 | `_require_operator_for_api_mutations` | **`/api/v1/` 下所有方法**都要 `operator_id`（含 GET） |
 | 文件闸门 | `blueprints/upload.py` 的 `bp.before_request` | `/upload/**` 要 `operator_id` **或**有效**签名 URL**（`sig`+`exp`，按路径签、1 小时 TTL） |
+
+**session cookie 加固（2026-12-19，`app.py` 的 `create_app()`）** ——
+此前本项目**从未配置** `SESSION_COOKIE_*`，Flask 3.1.3 默认值是
+`httponly=True` / `secure=False` / `samesite=None` / **31 天长效**，
+而服务跑在局域网明文 HTTP 上 → 长效凭据裸奔。现已显式配置：
+
+| 配置 | 值 | 为什么 |
+|---|---|---|
+| `SESSION_COOKIE_HTTPONLY` | `True` | 防 JS 读 cookie（显式写，不依赖默认值） |
+| `SESSION_COOKIE_SAMESITE` | `'Lax'` | 跨站 GET 仍带 cookie（登录后跳回原页靠它），跨站 POST **不带** → 顺带削掉一大半 CSRF 面。不用 `Strict`：Strict 会让微信里点链接进来的首个请求不带 cookie |
+| `SESSION_COOKIE_SECURE` | **按请求协议自适应** | 见下方「为什么不能硬设 True」 |
+| `PERMANENT_SESSION_LIFETIME` | **12 小时** | 原 31 天。12 小时是「**闲置** 12 小时」而非「总共 12 小时」—— 有操作就自动续期（`SESSION_REFRESH_EACH_REQUEST=True`） |
+
+⚠️ **为什么 `SESSION_COOKIE_SECURE` 不能硬设 `True`**：移动端 `/m/*` 走的是微信里点开的
+`http://<局域网IP>:5050`（明文，无 TLS），浏览器遇到 Secure cookie 在 `http://` 下
+**直接拒发** → 选完身份立刻掉登录。故实现为自定义 `SessionInterface`
+（`_SecureAwareSessionInterface`）：**仅当** `request.is_secure` 或请求头带
+`X-Forwarded-Proto: https` 时才打 Secure 标记。
+
+💡 **将来上 TLS 的正确姿势**：前面挂反代（nginx/caddy）终结 HTTPS 并转发
+`X-Forwarded-Proto: https` → 程序自动开始给 cookie 加 Secure，无需改代码。
+⚠️ 反代必须**自己剥掉**客户端传来的 `X-Forwarded-Proto`（否则 http 请求能伪装成 https）。
 
 **API 匿名读白名单**（`_API_PUBLIC_GET_RE` / `_API_PUBLIC_GET_OCR_DETAIL_RE`）——
 只有移动端免登录页面真正要用的两个形状：
@@ -2081,6 +2102,26 @@ Get-Content "D:\BAK\logs\backup_$(Get-Date -Format 'yyyy-MM-dd').log" -Tail 20
 
 ⚠️ 这类"静默失效"最怕的是**没人看红灯的含义**：闸门红了只说明"结论不可信"，
 不说明"结论是什么"。判断 L2 结论前先确认**跑出来的条数**（`no tests ran` = 空转，不是失败）。
+
+**⚠️ 静态扫描的范围必须是「git 跟踪文件」，不是「目录里的文件」（2026-12-19 修）**：
+
+`tests/test_stock_product_retire.py` 的退役列扫描原先用 `os.listdir` 列举
+`tools/` + `scratchtools/`。问题在于 **`scratchtools/` 被 `.gitignore:201` 整体忽略**
+（历史上有 34 个文件是 force-add 进库的），而 **L3 是 self-hosted 跑本机工作树、
+不 checkout** —— 于是**任何人在 `scratchtools/` 放一个一次性脚本就会让 CI 变红**，
+且与代码质量完全无关。
+
+真实踩中：2026-12-19 上午的 `tools/_insert_afh_idempotent.py`（含退役列
+`stock_quantity`/`aux_quantity`）→ L2 实跑 **628 passed / 1 failed**，红在
+`test_no_sql_writes_retired_fields`；若不修，下次 push 的 L3 同样红。
+
+修法（`_git_tracked_files()`）：扫描范围改为 `git ls-files tools/ scratchtools/`，
+**CI 与本机范围从此完全一致**；git 不可用时退回目录列举（宽扫而非不扫）。
+另加 `test_scan_scope_only_covers_git_tracked_files` 固化该约定。
+阈值不破：入库的 `INSERT INTO product` 计数仍是 **17**（≥12）。
+
+**教训**：**L3 跑本机工作树 → 任何依赖「目录内容」的检查都会被本地环境污染**。
+静态扫描类断言一律以 **git 跟踪文件**为范围。
 
 **行尾策略（2026-12-18 立，见踩坑点 16）**：本机是 Windows（`core.autocrlf=true`，
 工作区 CRLF），而 `git diff --check` 把 blob 里的 CR 判成行尾空白 → L1 红灯。
