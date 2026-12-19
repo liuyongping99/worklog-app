@@ -138,23 +138,67 @@ def _app_py_files():
     return out
 
 
-def _tools_py_files():
-    """建档脚本所在目录（tools/ + scratchtools/）里的 .py。
+def _git_tracked_files(subdirs=('tools', 'scratchtools')):
+    """返回 git **跟踪**的、位于给定子目录下的文件（相对路径，POSIX 分隔符）。
 
-    2026-12-09 commit 23eec37「一次性建档/校验脚本归档到 scratchtools/」
-    把 _insert_qb/_insert_zzb/_insert_324 等建档脚本从 tools/ 移到了 scratchtools/
-    （脚本本体仍入库，只是不在 tools/ 里了）。
-    「INSERT INTO product」在建档脚本里仍然存在，只是换了目录 —— 扫描范围必须
-    跟着走，否则「扫到的建档 INSERT 太少」会误报成扫描范围失效。
+    2026-12-19 修：扫描范围从「目录列举」改为「git 跟踪文件」。
+    根因：scratchtools/ 被 .gitignore:201 整体忽略，但历史上有 34 个文件是
+    force-add 进库的；目录列举会把**本地临时脚本**也扫进来 —— L3 是
+    self-hosted 跑本机工作树、不 checkout，于是任何人在 scratchtools/ 放一个
+    一次性脚本（含退役列）就会让 CI 变红，且与代码质量无关。
+    实测：2026-12-19 上午的 tools/_insert_afh_idempotent.py 就把
+    test_no_sql_writes_retired_fields 打红了（L2 628 passed / 1 failed）。
+
+    改成只扫入库文件后：
+      · CI 与本机的扫描范围**完全一致**（checkout 出来的就是跟踪的）；
+      · 本地临时脚本不再影响 CI；
+      · 阈值不破：入库的 INSERT INTO product 计数仍是 17（≥12）。
+
+    兜底：git 不可用（非 git 检出目录）时退回目录列举，宁可宽扫也不能不扫。
     """
+    import subprocess
     out = []
-    for sub in ('tools', 'scratchtools'):
+    try:
+        res = subprocess.run(
+            ['git', '-C', ROOT, 'ls-files'] + list(subdirs),
+            capture_output=True, text=True, timeout=30)
+        if res.returncode == 0 and res.stdout.strip():
+            for line in res.stdout.splitlines():
+                line = line.strip().replace('\\', '/')
+                if not line.endswith('.py'):
+                    continue
+                if os.path.basename(line) in SCAN_SKIP:
+                    continue
+                if os.path.basename(line).startswith('_tmp_'):
+                    continue
+                full = os.path.join(ROOT, line.replace('/', os.sep))
+                if os.path.isfile(full):
+                    out.append(full)
+            return out
+    except Exception:
+        pass
+    # 兜底：git 不可用时退回目录列举（宽扫）
+    for sub in subdirs:
         d = os.path.join(ROOT, sub)
         if not os.path.isdir(d):
             continue
         out += [os.path.join(d, fn) for fn in sorted(os.listdir(d))
                 if fn.endswith('.py') and fn not in SCAN_SKIP and not fn.startswith('_tmp_')]
     return out
+
+
+def _tools_py_files():
+    """建档脚本所在目录（tools/ + scratchtools/）里的 .py —— 只取 git 跟踪的。
+
+    2026-12-09 commit 23eec37「一次性建档/校验脚本归档到 scratchtools/」
+    把 _insert_qb/_insert_zzb/_insert_324 等建档脚本从 tools/ 移到了 scratchtools/
+    （脚本本体仍入库，只是不在 tools/ 里了）。
+    「INSERT INTO product」在建档脚本里仍然存在，只是换了目录 —— 扫描范围必须
+    跟着走，否则「扫到的建档 INSERT 太少」会误报成扫描范围失效。
+
+    2026-12-19：范围进一步收窄为「git 跟踪文件」（见 _git_tracked_files 的说明）。
+    """
+    return _git_tracked_files(('tools', 'scratchtools'))
 
 
 def _sql_constants(path):
@@ -433,8 +477,34 @@ def test_build_scripts_insert_without_retired_columns():
     # —— 阈值随之下调。语义不变:扫到的建档 INSERT 太少 → 说明扫描范围失效了。
     # 2026-12-09:commit 23eec37 又把建档脚本本身从 tools/ 归档到 scratchtools/
     #   → 扫描范围扩到 tools/ + scratchtools/(共 16 条),阈值 12 仍然成立。
+    # 2026-12-19:扫描范围收窄为「git 跟踪文件」(见 _git_tracked_files),
+    #   计数仍是 17(>=12),阈值不变。
     assert checked >= 12, '扫到的建档 INSERT 太少（%d），扫描范围可能失效' % checked
     assert not offenders, '建档脚本还在写退役列：%s' % offenders
+
+
+def test_scan_scope_only_covers_git_tracked_files():
+    """扫描范围只含 git 跟踪文件 —— 本地临时脚本不得影响 CI。
+
+    2026-12-19 加：L3 是 self-hosted 跑本机工作树、不 checkout，
+    所以任何人在 scratchtools/ 放一个一次性脚本都会污染 CI 判定。
+    这条断言把「扫描范围 = 入库文件」这个约定固化下来。
+    """
+    import subprocess
+    res = subprocess.run(
+        ['git', '-C', ROOT, 'ls-files', 'tools/', 'scratchtools/'],
+        capture_output=True, text=True, timeout=30)
+    if res.returncode != 0:
+        pytest.skip('当前目录不是 git 检出，跳过')
+    tracked = set()
+    for line in res.stdout.splitlines():
+        line = line.strip().replace('\\', '/')
+        if line.endswith('.py'):
+            tracked.add(os.path.basename(line))
+    scanned = set(os.path.basename(p) for p in _tools_py_files())
+    extra = scanned - tracked
+    assert not extra, ('扫描范围混进了未入库的本地文件：%s'
+                       % sorted(extra))
 
 
 # ── 七 · DDL：两列保留（全新库与生产库结构一致） ──────────────────────

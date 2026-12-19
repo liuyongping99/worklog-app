@@ -22,6 +22,7 @@ import os
 import re
 import socket
 import time
+from datetime import timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from dotenv import load_dotenv
 
@@ -76,7 +77,9 @@ def _lan_ip():
         return ''
 
 
-from flask import Flask, current_app, redirect, request, session, url_for  # noqa: E402
+from flask import (Flask, current_app, has_request_context, redirect,  # noqa: E402
+                   request, session, url_for)
+from flask.sessions import SecureCookieSessionInterface  # noqa: E402
 from models import init_db, Notice  # noqa: E402
 from logging_setup import init_logging  # noqa: E402
 
@@ -99,8 +102,56 @@ def create_app():
         )
     app.secret_key = _secret_key
 
+    # === session cookie 加固（2026-12-19）===
+    # 背景：审计发现本项目**从未配置** SESSION_COOKIE_*，Flask 3.1.3 默认值是
+    #   httponly=True（这个没问题）/ secure=False / samesite=None / 31 天长效。
+    #   而本服务跑在局域网明文 HTTP（0.0.0.0:5050）上 → 31 天长效凭据在局域网裸奔。
+    #
+    # ⚠️ 关键约束：**不能硬设 SESSION_COOKIE_SECURE=True**。
+    #   移动端 /m/* 走的是微信里点开的 http://<局域网IP>:5050（明文，无 TLS），
+    #   浏览器遇到 Secure cookie 在 http:// 下**直接拒发** → 选完身份立刻掉登录。
+    #   所以 secure 必须**跟随请求协议**：HTTPS 才带 Secure，明文就不带。
+    #   （真正的传输层加密要靠反代 TLS，那是部署侧的事，见 .env.example 的说明。）
+    app.config['SESSION_COOKIE_HTTPONLY'] = True      # 防 JS 读 cookie（显式写出来，别依赖默认值）
+    app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'     # Lax：跨站 GET 仍带 cookie（登录后跳回原页要靠它），
+                                                       #      跨站 POST **不带** → 顺带削掉一大半 CSRF 面。
+                                                       #      不用 Strict：Strict 会让微信里点链接进来的首个请求不带 cookie。
+    app.config['SESSION_COOKIE_SECURE'] = False        # 默认不带 Secure（明文局域网）
+    # 31 天 → 12 小时（用户 2026-12-19 定：覆盖长班次与加班场景）。
+    # 12 小时是「**闲置** 12 小时」而非「总共 12 小时」—— 有操作就自动续期
+    # （SESSION_REFRESH_EACH_REQUEST=True），只有连续 12 小时没动才失效。
+    app.config['PERMANENT_SESSION_LIFETIME'] = timedelta(hours=12)
+    app.config['SESSION_REFRESH_EACH_REQUEST'] = True  # 有操作就续期
+
+    # Secure 自适应：走 HTTPS 的请求（反代 TLS 终结后）才给 cookie 打 Secure 标记。
+    # 用 before_request 动态改 app.config 的做法不可行（cookie 在响应期写出），
+    # 所以改为**按请求判定**：这里只记录能力，真正决定在 save_session 时。
+    # Flask 的 SESSION_COOKIE_SECURE 是静态配置 → 用自定义 SessionInterface 更精确。
+    class _SecureAwareSessionInterface(SecureCookieSessionInterface):
+        """按当前请求协议决定 session cookie 是否带 Secure 标记。
+
+        为什么需要：Flask 的 SESSION_COOKIE_SECURE 是**全局静态**开关，
+        硬设 True 会让明文 HTTP 的移动端拿不到 cookie（登录即掉线），
+        硬设 False 又让将来上 TLS 后少了这层保护。唯一正确的做法是**按请求判定**。
+        """
+
+        def get_cookie_secure(self, app):
+            # 有请求上下文时按请求协议判定；无上下文（如 CLI/测试）取全局配置。
+            if has_request_context():
+                if request.is_secure:
+                    return True
+                # 反代终结 TLS 时会带 X-Forwarded-Proto: https
+                proto = request.headers.get('X-Forwarded-Proto', '')
+                if proto.split(',')[0].strip().lower() == 'https':
+                    return True
+            return app.config.get('SESSION_COOKIE_SECURE', False)
+
+    app.session_interface = _SecureAwareSessionInterface()
+
     # === 缓存破坏机制（开发环境）===
-    app.config['TEMPLATES_AUTO_RELOAD'] = True
+    # ⚠️ TEMPLATES_AUTO_RELOAD 原先恒为 True —— 每次渲染都去 stat 模板文件，
+    #   在 133KB 的出货页上是实打实的开销，且生产不需要。改为跟随调试开关。
+    app.config['TEMPLATES_AUTO_RELOAD'] = _env_flag('FLASK_DEBUG')
     app.config['SEND_FILE_MAX_AGE_DEFAULT'] = 0
 
     # === 上传大小限制 ===
