@@ -1671,7 +1671,7 @@ records/batch 131 行 / ai-judge 103 行那一组）语义已分叉，
 - [ ] task_flow.py 中 `coding-claim`/`coding-done`/`coding-release` 三个端点 501 占位 → M2 实现
 - [ ] OCR Label Profile Registry（`config/ocr_profiles.json`，4 个 profile）—— 当前在 feature 分支，待合并
 - [ ] 入库 align 复制至出货：核对入库对齐逻辑能否让出货也用上（2026-08-13 在 inbound.py 加，未在 shipping.py 同步）
-- [ ] 入库/装柜**缺 `/re-ocr` 端点**（出货页独占）→ 若需三页一致可补
+- [x] ~~入库/装柜**缺 `/re-ocr` 端点**（出货页独占）~~ — ✅ **2026-12-21 补齐**：`blueprints/inbound.py` / `loading.py` 各加 `POST /api/v1/{inbound-orders,loading-orders}/images/<id>/re-ocr`，与 shipping 同构（`use_cached=False` + match + `cap_local_green` + append-only `record_ocr` 事件 `record_source` 对应页别 + 锁单 403）。根因：三页前端共享 `bindReOcrButtons()` 早已在调 `/re-ocr`，此前两页缺端点→点按钮必 404。回归 `tests/test_reocr_inbound_loading.py`（16 passed）；写门禁通配规则 `_K/images/\d+/(fuzzy-match|re-ocr|ai-judge)` 自动覆盖新端点。
 - [x] ~~入库页缺 copy-paper 上传端点~~ — 已完成（2026-12-14，同批）：见上一行
 - [ ] **商品编号已接 PC 三页（入库 11-13 / 出货 11-14 / 装柜 11-24）+ 移动端入库（2026-12-14）**；**移动端出货 / 装柜仍未接**。PC 渲染走独立 `<td class="product-code-cell">`（别内嵌进 `.spec-cell`，会污染其 `textContent`）；目标页若用 `buildShippingRecordRow` 插行，按表头 `th.product-code-col` 补 td，同时同步所有 `tds[n]` 索引；移动端入库用 `backfill_product_codes(groups, Product.get_code_lookup())` + `.m-product-code` 徽章
 - [x] ~~重复代码：`placement_count.js` 与 `loading_placement_count.js` 两份摆放图计数实现~~ —— ✅ **2026-12-09 已合并为一份公共模块**（见 §41）：装柜副本删除，三页统一引 `static/js/placement_count.js`，API 前缀走 `window.PLACEMENT_API`

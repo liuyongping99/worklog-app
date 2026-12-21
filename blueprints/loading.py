@@ -994,6 +994,65 @@ def api_v1_loading_orders_fuzzy_match_image(image_id):
     })
 
 
+@bp.route('/api/v1/loading-orders/images/<int:image_id>/re-ocr', methods=['POST'])
+def api_v1_loading_orders_re_ocr_image(image_id):
+    """对一张已上传图片重做 PaddleOCR 识别,自动重跑本地模糊匹配 (2026-12-21)。
+
+    与 shipping 页同构(三页前端共享 bindReOcrButtons 已在调 /re-ocr,此前装柜缺端点→404)。
+    与 /fuzzy-match 的区别: /fuzzy-match 优先吃缓存, /re-ocr 强制 use_cached=False。
+    额外写一条 append-only 'record_ocr' 事件(审计可看 OCR 重做演变)。
+    """
+    img = LoadingOrderImage.get_by_id(image_id)
+    if not img:
+        return jsonify({'success': False, 'error': '图片不存在'}), 404
+    order = LoadingOrder.get_by_id(img['order_pk'])
+    if order and order.get('is_locked'):
+        return jsonify({'success': False, 'error': '订单已锁定，无法操作'}), 403
+    record_pk = img.get('record_pk')
+    if not record_pk:
+        return jsonify({'success': False, 'error': '该图片未关联商品行，无法重做 OCR'}), 400
+    record = LoadingOrderRecord.get_by_id(record_pk)
+    if not record:
+        return jsonify({'success': False, 'error': '关联商品行不存在'}), 404
+
+    # 1) 复用 RecordImageProcessor (与上传流程一致),强制不读缓存
+    extracted = loading_processor.extract_ocr(
+        img['file_path'], record, image_id=image_id, use_cached=False)
+    if not extracted['ocr_text'].strip():
+        return jsonify({'success': False, 'error': 'OCR 无文字，无法识别'}), 400
+
+    # 2) 自动重跑本地模糊匹配 + 绿牌不变量(本地机器判定不得出绿牌)
+    status, score, reason = match_label_to_row(
+        extracted['ocr_text'],
+        record.get('product_name', ''),
+        record.get('specification', ''))
+    status, reason = cap_local_green(status, reason)
+    source_label = 'local_fuzzy'
+    if status:
+        LoadingOrderImage.set_match(image_id, status, score or 0, reason, source=source_label)
+
+    # 3) 写 append-only record_ocr 事件(审计),写失败不阻断
+    try:
+        OcrMatchEvent.create(
+            'record_ocr', record_id=record_pk, order_id=img['order_pk'],
+            image_id=image_id, ocr_text=extracted['ocr_text'],
+            ocr_engine='paddleocr', record_source='loading',
+            ai_engine=source_label if status else None,
+            ai_match_status=status or None,
+            ai_match_score=score, ai_match_reason=reason or None,
+            product_name=record.get('product_name', ''),
+            specification=record.get('specification', ''))
+    except Exception:
+        current_app.logger.exception('record_ocr(re-ocr) 事件写库失败(不阻断)')
+
+    return jsonify({
+        'success': True,
+        'image_id': image_id,
+        'match_status': status, 'match_score': score, 'reason': reason,
+        'match_source': source_label, 'bg_color': extracted['bg_color'],
+    })
+
+
 @bp.route('/api/v1/loading-orders/images/<int:image_id>/ai-judge', methods=['POST'])
 def api_v1_loading_orders_ai_judge_image(image_id):
     """对已上传图片重新运行 DeepSeek AI 比对 → 返回新的判别结果。
