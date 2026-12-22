@@ -376,7 +376,10 @@ function openStockPostModal(orderId) {
             if (!d.success) { _spToast(d.error || '查询过账状态失败', true); return; }
             // 2026-11-25: 软禁用按钮点击后也走到这里 —— 以 API 的 can_post 为准,
             // 不让前端自己推算(与后端 /stock-status 口径一致)。给出具体原因,不再静默无反应。
-            if (!d.can_post) {
+            // ⭐ 2026-12-22:有缺失行(can_post=false 且 has_blocking_issues)时
+            //   **照样弹框** —— 用户必须看到「哪一行为什么错」才能改;只给一句 toast
+            //   等于让人猜。弹框里确认按钮会被禁用,库存一行都不动。
+            if (!d.can_post && !d.has_blocking_issues) {
                 _spToast('本单没有待' + STOCK_BIZ.doneWord + '的行，无需' + STOCK_BIZ.verb, true);
                 return;
             }
@@ -409,6 +412,20 @@ function _renderStockPostModal(d) {
           + '<div class="sp-sum-item warn"><span class="sp-sum-num">' + (c.skipped || 0) + '</span><span class="sp-sum-label">' + STOCK_BIZ.undoWord + '</span></div>'
           + '<div class="sp-sum-item"><span class="sp-sum-num">' + (c.pending || 0) + '</span><span class="sp-sum-label">待' + STOCK_BIZ.verb + '</span></div>'
           + '</div>';
+
+    // ⭐⭐ 2026-12-22:整单拦截提示 —— 有缺失行就**不许过账**,必须先改正。
+    //   后端 post_order 计划阶段已抛 409 保证零写入;这里做前端镜像,
+    //   让用户一眼看到「为什么按钮是灰的、要点哪里改」。
+    var blocking = d.has_blocking_issues ? true : false;
+    if (blocking) {
+        html += '<div class="sp-block" style="border-color:#ff7675;background:#fff5f5;">'
+              + '<div class="sp-block-title" style="color:#c0392b;">⛔ 有 '
+              + (d.blocking_count || 0) + ' 行缺失，本次不能' + STOCK_BIZ.verb
+              + '（库存一行都不会动）</div>'
+              + '<div class="sp-hint">请到明细里逐行改正下列问题（改单位 / 改品名规格 / 补商品资料），'
+              + '改对后重新点「' + STOCK_BIZ.verb + '」即可整单' + STOCK_BIZ.doneWord + '。下方列出每一行的原因。</div>'
+              + '</div>';
+    }
 
     if (postedQty > 0) {
         html += '<div class="sp-hint" style="margin-bottom:.6rem;">已' + STOCK_BIZ.doneWord + '数量合计 <b>' + _spFmtQty(postedQty) + '</b>（折算到商品主单位）。</div>';
@@ -463,6 +480,34 @@ function _renderStockPostModal(d) {
         } else {
             html += '<div class="sp-hint">余额 = 当前仓的对外显示值（未启用库存计算的商品恒为 0）。</div>';
         }
+        html += '</div>';
+    }
+
+    // ⭐⭐ 2026-12-22:折算不了的明细 —— 必须单独列出来!
+    //   余额对账表只渲染「有 product_id 且(planned_qty 或已过账)」的行,
+    //   匹配不到 SKU / 缺换算规则 / 数量非法的行 planned_qty=null、state=pending,
+    //   既进不了余额表、也进不了跳过表(跳过表只收已过账后写入的 skip),
+    //   结果是这些明细在弹框里**彻底消失** —— 实测 TD-2026-12-21-012
+    //   3 条明细只显示 2 条,用户以为少了一条。后端现带出 planned_error,
+    //   这里把待过账但算不了的行全部摆出来,行数与「本单总行数」对得上。
+    var errRows = items.filter(function(it) {
+        return it.state === 'pending' && it.planned_error;
+    });
+    if (errRows.length) {
+        html += '<div class="sp-block"><div class="sp-block-title">⚠ 无法折算，本次将跳过（' + errRows.length + ' 行）</div>';
+        html += '<table class="sp-table"><thead><tr><th>品名</th><th>规格</th>'
+              + '<th>数量</th><th>单位</th><th>原因</th></tr></thead><tbody>';
+        errRows.forEach(function(it) {
+            html += '<tr><td>' + escHtml(it.product_name) + '</td>'
+                  + '<td>' + escHtml(it.specification) + '</td>'
+                  + '<td>' + escHtml(it.raw_quantity) + '</td>'
+                  + '<td>' + escHtml(it.raw_unit) + '</td>'
+                  + '<td class="sp-reason">' + escHtml(it.planned_error) + '</td></tr>';
+        });
+        html += '</tbody></table>';
+        html += '<div class="sp-hint">这 ' + errRows.length + ' 行本次不会' + STOCK_BIZ.doneWord
+              + '（不计入库存）；补齐商品资料 / 换算规则后可再点一次「' + STOCK_BIZ.verb
+              + '」补入。弹框上方「本单总行数」包含这些行。</div>';
         html += '</div>';
     }
 
@@ -543,6 +588,20 @@ function _renderStockPostModal(d) {
     }
 
     document.getElementById('stockPostBody').innerHTML = html;
+    // ⭐ 2026-12-22:有缺失行 → 确认按钮禁用(后端也抛 409 双保险)。
+    //   用户改对数据后重新打开弹框,has_blocking_issues 消失 → 按钮自动恢复。
+    var confirmBtn = document.getElementById('stockPostConfirmBtn');
+    if (blocking) {
+        confirmBtn.disabled = true;
+        confirmBtn.style.opacity = '0.5';
+        confirmBtn.style.cursor = 'not-allowed';
+        confirmBtn.title = '有 ' + (d.blocking_count || 0) + ' 行缺失未改正，不能' + STOCK_BIZ.verb;
+    } else {
+        confirmBtn.disabled = false;
+        confirmBtn.style.opacity = '';
+        confirmBtn.style.cursor = '';
+        confirmBtn.title = '';
+    }
     document.getElementById('stockPostModal').classList.add('show');
 }
 
@@ -559,6 +618,11 @@ function _resetStockPostModal() {
     btn.textContent = '确认' + STOCK_BIZ.verb;
     btn.onclick = confirmStockPost;
     btn.style.display = '';
+    // 2026-12-22:清掉拦截态残留(否则下次打开正常弹框按钮仍是灰的)
+    btn.disabled = false;
+    btn.style.opacity = '';
+    btn.style.cursor = '';
+    btn.title = '';
 }
 
 // 过账成功 → 弹框**原地转成结果视图**(不直接关掉)

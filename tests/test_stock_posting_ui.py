@@ -130,19 +130,30 @@ def test_post_button_disabled_before_lock(client, operator):
 
 
 def test_badges_rendered_server_side(client, operator):
-    """过账后服务端渲染「✓ 已过账」;有跳过行再渲染「⚠ N 行未入账」。"""
+    """过账后服务端渲染「✓ 已过账」。
+
+    2026-12-22 口径变更:缺失行整单拦,补齐商品后一次全过账 → 不再有
+    「⚠ N 行未入账」徽章(那是有跳过行的旧口径产物)。
+    """
     _make_product('阶段4徽章布', 'A1')
     oid = _make_order(client, '阶段4徽章', [
         ('阶段4徽章布', 'A1', '6'),
         ('阶段4徽章查无此货', 'B9', '3'),
     ])
     client.patch(f'/api/v1/inbound-orders/{oid}', json={'is_locked': True})
-    client.post(f'/api/v1/inbound-orders/{oid}/post')
+    r1 = client.post(f'/api/v1/inbound-orders/{oid}/post')
+    assert r1.status_code == 409  # 有缺失,整单拦
+
+    # 补齐商品 → 全过账
+    _make_product('阶段4徽章查无此货', 'B9')
+    r2 = client.post(f'/api/v1/inbound-orders/{oid}/post')
+    assert r2.status_code == 200
+    assert r2.get_json()['skipped_count'] == 0
 
     html = client.get('/inbound-records').get_data(as_text=True)
     block = _order_block(html, oid)
     assert '✓ 已过账' in block
-    assert '⚠ 1 行未入账' in block
+    assert '⚠ 1 行未入账' not in block
 
 
 def test_reversed_order_shows_reversed_badge_not_posted(client, operator):
@@ -171,26 +182,37 @@ def test_stock_status_includes_warehouse_name(client, operator):
 
 
 def test_stock_status_items_carry_skip_reason_and_resolvable(client, operator):
-    """跳过行在 items 里带 reason_text + resolvable(能否补过账)。"""
+    """⭐ 2026-12-22:缺失原因走 planned_error(不再有 skip 行)。
+
+    旧口径:过账后跳过行在 items 里带 reason_text + resolvable。
+    新口径:缺失行整单拦、不写 skip;原因由 planned_error 在过账前就带出,
+    前端据此列出「无法折算」明细并禁用确认按钮。
+    """
     _make_product('阶段4原因布', 'A1')
     oid = _make_order(client, '阶段4原因', [
         ('阶段4原因布', 'A1', '4'),
         ('阶段4原因查无此货', 'C7', '2'),
     ])
     client.patch(f'/api/v1/inbound-orders/{oid}', json={'is_locked': True})
-    client.post(f'/api/v1/inbound-orders/{oid}/post')
 
     st = client.get(f'/api/v1/inbound-orders/{oid}/stock-status').get_json()
-    skipped = [i for i in st['items'] if i['state'] == 'skipped']
-    assert len(skipped) == 1
-    assert skipped[0]['reason_code'] == 'no_product'
-    assert skipped[0]['reason_text']
-    assert skipped[0]['resolvable'] is True
-    assert skipped[0]['product_name'] == '阶段4原因查无此货'
-    assert skipped[0]['raw_quantity'] == '2'
-    assert skipped[0]['raw_unit'] == 'y'
-    # 已入账但未启用的清单
-    assert any(n['product_name'] == '阶段4原因布' for n in st['not_tracking'])
+    assert st['has_blocking_issues'] is True
+    assert st['can_post'] is False
+    missing = [i for i in st['items'] if i['planned_error']]
+    assert len(missing) == 1
+    assert '匹配不到商品' in missing[0]['planned_error']
+    assert missing[0]['product_name'] == '阶段4原因查无此货'
+    assert missing[0]['raw_quantity'] == '2'
+    assert missing[0]['raw_unit'] == 'y'
+
+    # 补齐商品 → 原因消失、可过账,已入账但未启用的清单两条都在
+    _make_product('阶段4原因查无此货', 'C7')
+    r = client.post(f'/api/v1/inbound-orders/{oid}/post')
+    assert r.status_code == 200
+    st2 = client.get(f'/api/v1/inbound-orders/{oid}/stock-status').get_json()
+    assert st2['has_blocking_issues'] is False
+    assert all(not i['planned_error'] for i in st2['items'])
+    assert any(n['product_name'] == '阶段4原因布' for n in st2['not_tracking'])
 
 
 def test_bulk_status_matches_single_status(client, operator):

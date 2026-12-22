@@ -804,14 +804,17 @@
                   锁上后按钮自动可用,不用刷新页面。 #}
             {% set _pending = sp.pending or 0 %}
             {% set _skipped = sp.skipped or 0 %}
-            {% set _can_post = group.is_locked and (_pending > 0 or _skipped > 0) %}
+            {# 2026-12-22:首屏判据改用后端 can_post(已含「有缺失整单拦截」)。 #}
+            {% set _can_post = group.is_locked and sp.can_post | default(true) %}
+            {% set _blocking = sp.has_blocking_issues | default(false) %}
+            {% set _blocking_n = sp.blocking_count | default(0) %}
             <div style="display:flex; gap:0.5rem; margin-left:0.5rem;">
                 {# 2026-11-25: 不用 disabled —— 视觉和可用按钮完全一样,点了又没任何反馈(用户报「无反应」)。
                    改软禁用:加 sp-disabled 类做灰化,点击仍进 openStockPostModal 的统一守卫弹明确提示。
-                   业务门槛不变(必须锁定 + 有待入账行),只是把静默拒绝改成可解释的反馈。 #}
+                   业务门槛不变(必须锁定 + 有待入账行 + 无缺失),只是把静默拒绝改成可解释的反馈。 #}
                 <button type="button" class="btn btn-sm stock-post-btn{% if not _can_post %} sp-disabled{% endif %}"
                         style="background:#00b894; color:#fff;"
-                        title="{% if not group.is_locked %}请先锁定订单{% elif not _can_post %}本单没有待入账的行{% else %}把这张单的数量计入库存{% endif %}"
+                        title="{% if not group.is_locked %}请先锁定订单{% elif _blocking %}有 {{ _blocking_n }} 行缺失，必须先改正才能入账{% elif not _can_post %}本单没有待入账的行{% else %}把这张单的数量计入库存{% endif %}"
                         onclick="openStockPostModal({{ group.id }})">📥 过账</button>
                 <button type="button" class="btn btn-sm stock-reverse-btn"
                         style="background:#e17055; color:#fff;{% if not sp.can_reverse %}display:none;{% endif %}"

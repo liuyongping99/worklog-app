@@ -892,12 +892,16 @@ document.getElementById('voiceInputBtn').addEventListener('click', function () {
                       锁上后按钮自动可用,不用刷新页面。 #}
                 {% set _pending = sp.pending or 0 %}
                 {% set _skipped = sp.skipped or 0 %}
-                {% set _can_post = group.is_locked and (_pending > 0 or _skipped > 0) %}
+                {# 2026-12-22:首屏判据改用后端 can_post(已含「有缺失整单拦截」)。
+                   default(true) 兜底:老缓存/未注入该字段时退回旧口径,不误禁用。 #}
+                {% set _can_post = group.is_locked and sp.can_post | default(true) %}
+                {% set _blocking = sp.has_blocking_issues | default(false) %}
+                {% set _blocking_n = sp.blocking_count | default(0) %}
                 <span class="stock-post-actions">
                     <button type="button" class="btn btn-sm stock-post-btn"
                             style="background:#e17055; color:#fff;"
                             {% if not _can_post %}disabled{% endif %}
-                            title="{% if not group.is_locked %}请先锁定订单{% elif not _can_post %}本单没有待扣减的行{% else %}把这张单的数量从库存里扣掉{% endif %}"
+                            title="{% if not group.is_locked %}请先锁定订单{% elif _blocking %}有 {{ _blocking_n }} 行缺失，必须先改正才能扣减{% elif not _can_post %}本单没有待扣减的行{% else %}把这张单的数量从库存里扣掉{% endif %}"
                             onclick="openStockPostModal({{ group.id }})">📤 扣减</button>
                     <button type="button" class="btn btn-sm stock-reverse-btn"
                             style="background:#6c5ce7; color:#fff;{% if not sp.can_reverse %}display:none;{% endif %}"

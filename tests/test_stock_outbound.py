@@ -720,6 +720,176 @@ def test_group8_stock_status_balance_none_when_unmatched(client, operator):
     assert item['product_id'] is None
     assert item['planned_qty'] is None
     assert item['balance_after'] is None
+    # 2026-12-22:折算失败原因必须带出,否则前端弹框会把这条明细彻底藏起来
+    assert item['planned_error'] and '匹配不到商品' in item['planned_error']
+
+
+def test_group8_planned_error_surfaced_for_no_conversion(client, operator):
+    """⭐ 2026-12-22 回归:缺换算规则的行要带 planned_error。
+
+    TD-2026-12-21-012 实测:3 条明细里「日本纸777/700 45支」缺「支→张」
+    换算 → planned_qty=null,后端若不返回原因,前端余额表+跳过表都不渲染它,
+    用户就只看到 2 条。原因字段是「明细不消失」的前提。
+    """
+    name = '阶段9缺换算规则布'
+    pid = _make_product(name, 'X1', base_unit='张')  # 基本单位=张,「支」无换算
+    _enable_tracking(pid, 100.0)
+    oid, _ = _make_shipping_order('2026-11-16', '阶段9缺换算客户',
+                                  [(name, 'X1', '5', '支')])
+    st = client.get(f'/api/v1/shipping-orders/{oid}/stock-status').get_json()
+    assert st['success'] is True
+    item = st['items'][0]
+    assert item['planned_qty'] is None
+    assert item['planned_error'], '折算失败必须带原因,不能是 None'
+    assert '换算规则' in item['planned_error']
+
+    # 正常行(单位==基本单位)不该有原因
+    oid2, _ = _make_shipping_order('2026-11-16', '阶段9正常客户',
+                                   [(name, 'X1', '5', '张')])
+    st2 = client.get(f'/api/v1/shipping-orders/{oid2}/stock-status').get_json()
+    it2 = st2['items'][0]
+    assert it2['planned_qty'] == -5.0
+    assert it2['planned_error'] is None
+
+    # 已过账的行原因要清掉(它已经入账,不该再显示「折算不了」)
+    from blueprints.stock_posting import post_order, SPEC_OUTBOUND
+    post_order(SPEC_OUTBOUND, oid2, operator_id=operator, operator_name='测试')
+    st3 = client.get(f'/api/v1/shipping-orders/{oid2}/stock-status').get_json()
+    assert st3['items'][0]['planned_error'] is None
+
+
+# ══ 组 10 · 有缺失整单拦截（2026-12-22 用户拍板）═════════════════
+# 口径:三页统一 / 整单拦截(一行都不扣) / 历史跳过行一并拦(改对才能过)。
+def test_group10_missing_row_blocks_entire_order(client, operator):
+    """⭐ 一行缺失 → 整单 409,库存零写入、不建批次、不写 skip。"""
+    from blueprints.stock_posting import (
+        post_order, get_stock_status, get_stock_status_bulk,
+        PostingError, SPEC_OUTBOUND)
+
+    good = '组10正常布'
+    bad = '组10缺换算布'
+    pid_good = _make_product(good, 'G1', base_unit='码')
+    _make_product(bad, 'B1', base_unit='张')  # 「支」无换算
+    _enable_tracking(pid_good, 100.0)
+
+    oid, rids = _make_shipping_order('2026-11-16', '组10拦截客户', [
+        (good, 'G1', '10', 'y'),      # 正常行
+        (bad, 'B1', '5', '支'),       # 缺失行
+    ])
+    # 状态层:can_post=False,has_blocking_issues=True
+    st = client.get(f'/api/v1/shipping-orders/{oid}/stock-status').get_json()
+    assert st['can_post'] is False
+    assert st['has_blocking_issues'] is True
+    assert st['blocking_count'] == 1
+    bulk = get_stock_status_bulk([oid], spec=SPEC_OUTBOUND)[oid]
+    assert bulk['has_blocking_issues'] is True
+    assert bulk['blocking_count'] == 1
+
+    # 后端守卫:整单 409
+    with pytest.raises(PostingError) as ei:
+        post_order(SPEC_OUTBOUND, oid, operator_id=operator, operator_name='测试')
+    assert ei.value.status == 409
+    assert '必须先改正' in ei.value.message
+
+    # 零副作用:库存流水/批次/跳过待办都没写
+    conn = _conn()
+    try:
+        assert conn.execute(
+            'SELECT COUNT(*) FROM stock_ledger WHERE order_pk=? AND biz_type=?',
+            (oid, 'outbound')).fetchone()[0] == 0
+        assert conn.execute(
+            'SELECT COUNT(*) FROM stock_postings WHERE order_pk=? AND biz_type=?',
+            (oid, 'outbound')).fetchone()[0] == 0
+        assert conn.execute(
+            'SELECT COUNT(*) FROM stock_posting_skips WHERE order_pk=?',
+            (oid,)).fetchone()[0] == 0
+    finally:
+        conn.close()
+
+
+def test_group10_fixed_data_allows_full_post(client, operator):
+    """改对源头(单位)后 → 整单一次全过账,阻断标记消失。"""
+    from blueprints.stock_posting import post_order, SPEC_OUTBOUND
+
+    name = '组10改对布'
+    pid = _make_product(name, 'F1', base_unit='张')
+    _enable_tracking(pid, 100.0)
+    oid, _ = _make_shipping_order('2026-11-16', '组10改对客户', [
+        (name, 'F1', '5', '支'),  # 先填错单位
+    ])
+    st = client.get(f'/api/v1/shipping-orders/{oid}/stock-status').get_json()
+    assert st['has_blocking_issues'] is True
+
+    # 用户把单位改对:支 → 张
+    conn = _conn()
+    try:
+        conn.execute(
+            'UPDATE shipping_records SET unit=? WHERE order_pk=?', ('张', oid))
+        conn.commit()
+    finally:
+        conn.close()
+
+    st2 = client.get(f'/api/v1/shipping-orders/{oid}/stock-status').get_json()
+    assert st2['has_blocking_issues'] is False
+    assert st2['can_post'] is True
+    result = post_order(SPEC_OUTBOUND, oid, operator_id=operator, operator_name='测试')
+    assert result['posted_count'] == 1
+    assert result['skipped_count'] == 0
+
+
+def test_group10_missing_all_three_pages(client, operator):
+    """三页统一:装柜单同样拦截(出货/装柜共用服务层,入库同 post_order)。"""
+    from blueprints.stock_posting import (
+        post_order, PostingError, SPEC_LOADING)
+
+    bad = '组10装柜缺换算布'
+    _make_product(bad, 'L1', base_unit='张')
+    oid, _ = _make_loading_order('2026-11-16', '组10装柜客户', [
+        (bad, 'L1', '5', '支'),
+    ])
+    st = client.get(f'/api/v1/loading-orders/{oid}/stock-status').get_json()
+    assert st['has_blocking_issues'] is True
+    assert st['can_post'] is False
+    with pytest.raises(PostingError) as ei:
+        post_order(SPEC_LOADING, oid, operator_id=operator, operator_name='测试')
+    assert ei.value.status == 409
+
+
+def test_group10_first_screen_button_disabled(client, operator):
+    """⭐ 首屏渲染:有缺失的出货单,过账按钮 must disabled + title 写明原因。
+
+    光有后端 409 不够 —— 按钮得灰着,用户才不会点了才被拒。
+    """
+    from datetime import date as date_cls
+    bad = '组10首屏缺换算布'
+    _make_product(bad, 'S1', base_unit='张')
+    oid, _ = _make_shipping_order(date_cls.today().isoformat(), '组10首屏客户', [
+        (bad, 'S1', '5', '支'),
+    ])
+    html = client.get('/shipping-records').get_data(as_text=True)
+    # 找到该订单组的过账按钮片段
+    idx = html.find(f'openStockPostModal({oid})')
+    assert idx > 0, '页面没渲染这张单的过账按钮'
+    frag = html[max(0, idx - 400):idx]
+    assert 'disabled' in frag, '有缺失时首屏按钮必须禁用'
+    assert '缺失' in frag and '必须先改正' in frag, 'title 要写明缺失原因'
+
+
+def test_group10_static_guard_wiring():
+    """静态扫描:三页首屏都读后端 can_post;弹框确认按钮按 has_blocking_issues 禁用。"""
+    root = ROOT
+    for page in ('shipping-records.html', 'loading-orders.html', 'inbound-records.html'):
+        with open(os.path.join(root, 'templates', page), encoding='utf-8') as f:
+            src = f.read()
+        assert 'sp.can_post' in src, f'{page} 首屏没用后端 can_post'
+        assert 'has_blocking_issues' in src, f'{page} 首屏没显示缺失提示'
+    with open(os.path.join(root, 'templates', '_stock_posting_modal.html'),
+              encoding='utf-8') as f:
+        modal = f.read()
+    assert 'd.has_blocking_issues' in modal, '弹框没读阻断标记'
+    assert 'confirmBtn.disabled = true' in modal, '弹框缺失时没禁用确认按钮'
+    assert '!d.can_post && !d.has_blocking_issues' in modal, \
+        'openStockPostModal 缺失时应照样弹框(而不能只 toast)'
 
 
 # ══ 组 9 · 静态扫描 ═══════════════════════════════════════════════

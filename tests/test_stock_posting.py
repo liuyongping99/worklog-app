@@ -269,6 +269,11 @@ def test_criterion2_repost_is_idempotent(client, operator):
 
 # ── 判据 3 · 部分过账 → 跳过行都有原因 ───────────────────────────
 def test_criterion3_partial_post_lists_reasons(client, operator):
+    """⭐ 2026-12-22 口径变更:一行缺失 → 整单 409,4 类原因一次列全。
+
+    旧口径是「跳过 4 行、其余 1 行照过账」;用户拍板改成「有缺失就不能过账,
+    必须先改正」。所以这里断言整单拒绝 + 零写入 + 错误里列全原因。
+    """
     _make_product('判据3能过账布', 'A1', base_unit='码')
     _make_product('判据3缺换算布', 'A1', base_unit='码')
     _make_product('判据3基本单位非法', 'A1', base_unit='元')
@@ -282,23 +287,21 @@ def test_criterion3_partial_post_lists_reasons(client, operator):
     _lock(oid)
 
     r = client.post(f'/api/v1/inbound-orders/{oid}/post')
-    assert r.status_code == 200, r.get_data(as_text=True)
+    assert r.status_code == 409, r.get_data(as_text=True)
     data = r.get_json()
-    assert data['posted_count'] == 1
-    assert data['skipped_count'] == 4
+    assert data['success'] is False
+    msg = data['error']
+    assert '4 行缺失' in msg
+    assert '必须先改正' in msg
+    # 4 类原因文案都列出来(按明细行)
+    for piece in ('不存在的商品', '无「令→码」换算规则',
+                  '不是货物计量单位', '不是正数'):
+        assert piece in msg, f'错误里没列出原因: {piece}'
 
-    codes = {s['reason_code'] for s in data['skipped']}
-    assert codes == {'no_product', 'no_conversion', 'bad_base_unit', 'bad_qty'}
-    # 每条都有原因文案
-    for s in data['skipped']:
-        assert s['reason_text']
-        assert s['resolvable'] is True     # 这 4 类修好后都能补过账
-
-    # 跳过清单也落库了(待处理)
-    skips = _skips('inbound', oid)
-    assert len(skips) == 4
-    assert {s['reason_code'] for s in skips} == codes
-    assert all(s['resolved'] == 0 for s in skips)
+    # 整单零写入:没有批次、没有流水、没有 skip 待办
+    assert len(_postings(oid)) == 0
+    assert len(_ledger(oid)) == 0
+    assert len(_skips('inbound', oid)) == 0
 
 
 # ── 判据 4 · 红字冲销 ────────────────────────────────────────────
@@ -340,6 +343,11 @@ def test_criterion4_reverse_restores_balance(client, operator):
 
 # ── 判据 5 · 补过账(只补跳过行,已入账的不重复)───────────────────
 def test_criterion5_repost_only_fills_skipped_rows(client, operator):
+    """⭐ 2026-12-22 口径变更:首次整单拦;补齐商品资料后一次全过账。
+
+    旧口径是「首过 1 行 + 跳过 1 行,补完 product 再过账」。新口径下第一笔
+    整单拒绝(库存全不动),补完 product 后 2 行一起入账 —— 幂等仍保证不重复。
+    """
     pid_ok = _make_product('判据5已存在布', 'A1', base_unit='码')
     oid, _ = _make_order('2026-11-10', '判据5供应商', [
         ('判据5已存在布', 'A1', 10, 'y'),
@@ -348,31 +356,29 @@ def test_criterion5_repost_only_fills_skipped_rows(client, operator):
     _lock(oid)
 
     r1 = client.post(f'/api/v1/inbound-orders/{oid}/post')
-    d1 = r1.get_json()
-    assert d1['posted_count'] == 1
-    assert d1['skipped_count'] == 1
-    assert d1['skipped'][0]['reason_code'] == 'no_product'
+    assert r1.status_code == 409, r1.get_data(as_text=True)
+    assert '1 行缺失' in r1.get_json()['error']
+    assert len(_ledger(oid)) == 0  # 整单零写入,连正常那行也没入账
 
-    # 补完 product 数据 → 再点过账
+    # 补完 product 数据 → 再点过账,2 行一起入账
     pid_new = _make_product('判据5后补布', 'B1', base_unit='码')
     r2 = client.post(f'/api/v1/inbound-orders/{oid}/post')
     assert r2.status_code == 200, r2.get_data(as_text=True)
     d2 = r2.get_json()
-    # 只补了 1 行(跳过行),已入账的那行没重复
-    assert d2['posted_count'] == 1
+    assert d2['posted_count'] == 2
     assert d2['skipped_count'] == 0
-    assert d2['already_posted_count'] == 1
+    assert d2['already_posted_count'] == 0
 
     assert _stock_qty(pid_ok) == 10
     assert _stock_qty(pid_new) == 5
     assert len(_ledger(oid)) == 2
 
-    # 老的那条跳过记录被标成「已解决」,不再留在待处理清单里
-    # (第 2 次过账时该行已入账 → 不再新增跳过记录,老的那条标 resolved=1)
-    skips = _skips('inbound', oid)
-    assert len(skips) == 1
-    assert skips[0]['resolved'] == 1
-    assert sum(1 for s in skips if s['resolved'] == 0) == 0
+    # 幂等:再点一次不重复入账
+    r3 = client.post(f'/api/v1/inbound-orders/{oid}/post')
+    assert r3.status_code == 200
+    assert r3.get_json()['posted_count'] == 0
+    assert len(_ledger(oid)) == 2
+    assert len(_skips('inbound', oid)) == 0
 
 
 # ── 判据 6 · 单位折算 ────────────────────────────────────────────
@@ -555,11 +561,16 @@ def _write_adjust(warehouse_id, product_id, qty, occurred_at, seq):
         conn.close()
 
 
-def _assert_a1_consistent():
-    """A1:① 缓存 == 流水重算 ② balance_after 逐笔链连续 ③ occurred_at 非空。"""
+def _assert_a1_consistent(chain_product_ids=None):
+    """A1:① 缓存 == 流水重算 ② balance_after 逐笔链连续 ③ occurred_at 非空。
+
+    2026-12-22:①始终全库校验(守护"缓存==流水"硬线);②③可选只校验指定商品。
+    测试库从生产库复制,历史存量流水(盘点启用漏写期初 adjust 导致的 ba 断裂)
+    不该绑住单元测试;全库链审计由 tools/verify_stock_balance.py 独立负责。
+    """
     conn = _conn()
     try:
-        # ① 缓存 vs 流水(逐 (仓, SKU))
+        # ① 缓存 vs 流水(逐 (仓, SKU)) —— 全库
         for r in conn.execute('''
                 SELECT ps.warehouse_id, ps.product_id, ps.quantity AS cache_qty,
                        COALESCE((SELECT SUM(l.quantity) FROM stock_ledger l
@@ -568,10 +579,17 @@ def _assert_a1_consistent():
                 FROM product_stock ps''').fetchall():
             assert abs(float(r['cache_qty']) - float(r['ledger_qty'])) < TOL, dict(r)
         # ② balance_after 链 + ③ occurred_at 非空
+        #    可指定商品集合隔离:只校验本次测试造的数据,不受历史存量影响。
+        cfilter = ''
+        cargs = []
+        if chain_product_ids is not None:
+            cfilter = ' WHERE product_id IN (' + ','.join('?' * len(chain_product_ids)) + ')'
+            cargs = list(chain_product_ids)
         prev = {}
         for r in conn.execute('''SELECT warehouse_id, product_id, quantity,
                                         balance_after, occurred_at
-                                 FROM stock_ledger ORDER BY warehouse_id, product_id, id''').fetchall():
+                                 FROM stock_ledger''' + cfilter +
+                              ' ORDER BY warehouse_id, product_id, id', cargs).fetchall():
             assert r['occurred_at'], f"occurred_at 为空: {dict(r)}"
             ba = r['balance_after']
             assert ba is not None, f"balance_after 为空: {dict(r)}"
@@ -616,7 +634,8 @@ def test_criterion9_random_operations_keep_balance_consistent():
         _write_adjust(1, pids[rnd.randint(0, 4)], rnd.uniform(-20, 20),
                       '2026-11-11', 900000 + i)
 
-    _assert_a1_consistent()
+    # ②③链校验只覆盖本测试造的 5 个商品;①缓存==流水仍全库校验。
+    _assert_a1_consistent(chain_product_ids=pids)
 
 
 # ── 判据 10 · ⭐A4 / A6 / A7 ─────────────────────────────────────
@@ -798,7 +817,7 @@ def test_post_missing_order_returns_404(client, operator):
 
 
 def test_stock_status_reports_counts(client, operator):
-    """GET stock-status:过账状态 + 跳过清单 + 未启用提示。"""
+    """GET stock-status:状态/计数 + 2026-12-22 阻断标记 + 未启用提示。"""
     _make_product('状态能过账布', 'A1', base_unit='码')
     oid, _ = _make_order('2026-11-10', '状态供应商', [
         ('状态能过账布', 'A1', 10, 'y'),
@@ -809,24 +828,29 @@ def test_stock_status_reports_counts(client, operator):
     s0 = client.get(f'/api/v1/inbound-orders/{oid}/stock-status').get_json()
     assert s0['counts']['total'] == 2
     assert s0['counts']['posted'] == 0
-    assert s0['can_post'] is True
+    # 新口径:有缺失行 → can_post=False、has_blocking_issues=True
+    assert s0['can_post'] is False
+    assert s0['has_blocking_issues'] is True
+    assert s0['blocking_count'] == 1
     assert s0['can_reverse'] is False
 
-    client.post(f'/api/v1/inbound-orders/{oid}/post')
+    # 补齐商品 → 整单过账成功
+    _make_product('状态不存在的商品XYZ', 'B1', base_unit='码')
+    r = client.post(f'/api/v1/inbound-orders/{oid}/post')
+    assert r.status_code == 200, r.get_data(as_text=True)
 
     s1 = client.get(f'/api/v1/inbound-orders/{oid}/stock-status').get_json()
-    assert s1['counts']['posted'] == 1
-    assert s1['counts']['skipped'] == 1
+    assert s1['counts']['posted'] == 2
+    assert s1['counts']['skipped'] == 0
+    assert s1['has_blocking_issues'] is False
     assert s1['has_posting'] is True
     assert s1['can_reverse'] is True
-    assert len(s1['skipped']) == 1
-    assert s1['skipped'][0]['reason_code'] == 'no_product'
+    assert len(s1['skipped']) == 0
     # 未启用提示清单(已入账但 is_tracking=0)
-    assert len(s1['not_tracking']) == 1
-    assert s1['not_tracking'][0]['product_name'] == '状态能过账布'
-    # 每行状态
+    assert len(s1['not_tracking']) == 2
+    # 每行状态都是已过账
     states = {i['record_id']: i['state'] for i in s1['items']}
-    assert sorted(states.values()) == ['posted', 'skipped']
+    assert sorted(states.values()) == ['posted', 'posted']
 
 
 def test_posted_order_cannot_be_reposted_after_reverse(client, operator):

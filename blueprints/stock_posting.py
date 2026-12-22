@@ -361,6 +361,27 @@ def post_order(spec, order_id, operator_id=None, operator_name=''):
         to_skip = [p for p in plan if p['kind'] == 'skip']
         to_already = [p for p in plan if p['kind'] == 'already']
 
+        # ⭐⭐ 2026-12-22 口径变更(用户拍板):「有缺失就不能过账,必须先改正」
+        #   三页统一 / 整单拦截 / 历史跳过行一并拦。
+        #   旧行为:把失败行写进 stock_posting_skips、其余照常过账(部分过账)。
+        #   新行为:计划阶段一旦发现任何一行匹配不到 SKU / 数量非法 / 缺换算规则,
+        #   整单拒绝 —— 一行库存都不动、不建批次、也不写 skip 待办。
+        #   为什么放在这里:此阶段还是**只读决策**(事务已 BEGIN IMMEDIATE 但尚未写任何表),
+        #   抛 PostingError → 统一 except ROLLBACK → 零副作用。放在 mark_resolved 之前
+        #   还保证历史 skip 记录不被误标 resolved(那会让「改对了再过账」丢掉待办)。
+        #   用户改对源头(单位 / 商品资料)后重新点过账,to_skip 清空即可一次全过账。
+        if to_skip:
+            details = '；'.join(
+                f'第{idx}行「{p["rec"].get("product_name") or ""}'
+                f'/{p["rec"].get("specification") or ""}」'
+                f'{p["rec"].get("quantity") or ""}{p["rec"].get("unit") or ""}: '
+                f'{p["reason_text"]}'
+                for idx, p in enumerate(to_skip, 1))
+            verb = '入账' if spec.sign > 0 else '扣减'
+            raise PostingError(
+                f'本单有 {len(to_skip)} 行缺失，必须先改正才能{verb}（本次未动库存）：{details}',
+                409)
+
         already = [{
             'record_id': int(p['rec']['id']),
             'product_name': p['rec'].get('product_name') or '',
@@ -951,6 +972,7 @@ def get_stock_status(order_id, spec=None):
         index, unit_map, piece_map = _load_ref_data(conn)
         rec_product = {}
         rec_planned = {}
+        rec_planned_error = {}
         for rec in records:
             product, _how = resolve_product(
                 rec.get('product_name'), rec.get('specification'), None, index)
@@ -959,10 +981,16 @@ def get_stock_status(order_id, spec=None):
             #   用的是**和真正过账完全同一个折算函数**,所以预估就是实算。
             #   折算失败 → None(那一行过账时会被跳过,前端显示「折算不了」)。
             planned = None
-            if product is not None:
+            plan_error = None
+            if product is None:
+                plan_error = (f'匹配不到商品「{rec.get("product_name") or ""}」'
+                              f'/{rec.get("specification") or ""}')
+            else:
                 q = _parse_qty(rec.get('quantity'))
-                if q is not None:
-                    ok, factor, _rc, _rt = convert_to_base_unit(
+                if q is None:
+                    plan_error = f'数量「{rec.get("quantity") or ""}」不是正数'
+                else:
+                    ok, factor, rc, rt = convert_to_base_unit(
                         q, rec.get('unit'), product, unit_map, piece_map)
                     if ok and factor and factor > TOL:
                         planned = {
@@ -971,7 +999,17 @@ def get_stock_status(order_id, spec=None):
                             'raw_qty': q,
                             'raw_unit': rec.get('unit') or '',
                         }
+                    elif not ok:
+                        plan_error = rt or rc or '折算失败'
+                    else:
+                        plan_error = '折算系数为 0,视为无换算规则'
             rec_planned[int(rec['id'])] = planned
+            # ⭐ 2026-12-22:折算失败原因必须带出来 ——
+            #   以前只把成功结果放进 rec_planned、失败原因(_rc/_rt)直接丢掉,
+            #   前端余额对账表又只渲染 planned_qty 非空的行 → 折算失败的明细
+            #   在弹框里**彻底消失**(实测 TD-2026-12-21-012:3 条明细只看到 2 条)。
+            #   带出原因后,前端能把这类行单独列出来,用户一眼看到「哪一行为什么扣不了」。
+            rec_planned_error[int(rec['id'])] = plan_error
         wanted_pids = sorted({int(p['product_id']) for p in rec_product.values()
                               if p is not None})
         stock_by_pid = {}
@@ -988,6 +1026,7 @@ def get_stock_status(order_id, spec=None):
 
         items = []
         posted_n = skipped_n = pending_n = 0
+        blocking_n = 0  # 2026-12-22:缺换算规则/匹配不到/数量非法 → 整单拦截
         for rec in records:
             rid = int(rec['id'])
             led = posted_keys.get(rid)
@@ -1007,7 +1046,12 @@ def get_stock_status(order_id, spec=None):
             internal = st['internal'] if st else 0.0
             tracking = st['tracking'] if st else 0
             planned = rec_planned.get(rid)
+            planned_error = rec_planned_error.get(rid)
             balance = internal if tracking else 0.0
+            # 2026-12-22:已过账行 planned_error 会在下面清掉(它入过账,不算缺失);
+            # 只有没入账的行(含历史跳过行)才算阻断 —— 与 post_order 的 to_skip 同口径。
+            if not led and planned_error:
+                blocking_n += 1
             if led:
                 # ⚠️ **已扣减的行不做「再扣一次」的预估**(2026-11-21 浏览器实测发现):
                 #   幂等会挡住重复扣减 → 真实余额**不会再变**。
@@ -1016,6 +1060,7 @@ def get_stock_status(order_id, spec=None):
                 #   已扣减行 → planned_qty=None(前端改显示**已扣减量**),
                 #              balance_after=当前余额(反正已经扣完了)。
                 planned = None
+                planned_error = None  # 已过账行不显示「折算不了」(它已经入账过)
                 balance_after = balance
             else:
                 # 扣减后余额 = 当前对外显示值 + 本单将要动的量
@@ -1048,6 +1093,10 @@ def get_stock_status(order_id, spec=None):
                 # ⭐ D1:本单将要动的量(带符号:入库为正,出货装柜为负)
                 'planned_qty': planned['qty'] if planned else None,
                 'planned_unit': planned['unit'] if planned else None,
+                # ⭐ 2026-12-22:预演折算失败原因(pending 行才有;已过账行恒 None)。
+                #   前端据此把「折算不了」的明细单独列出,避免只显示能折算的行
+                #   而让失败明细在弹框里凭空消失。
+                'planned_error': planned_error,
             })
 
         # 未启用提示清单(已入账但 is_tracking=0)
@@ -1122,8 +1171,16 @@ def get_stock_status(order_id, spec=None):
         'not_tracking': untracked,
         # 9.6b/D4:跨单重叠提示(纯只读,不影响 can_post)
         'cross_doc_hint': cross_hint,
-        # 能不能点「过账」:必须已锁定,且还有没入账的行(两步流程不变)
-        'can_post': bool(order.get('is_locked')) and (pending_n > 0 or skipped_n > 0),
+        # 能不能点「过账」:必须已锁定 + 还有没入账的行 + **没有缺失行**。
+        # 2026-12-22 口径变更:有缺失(缺换算规则/匹配不到/数量非法,含历史跳过行
+        # 未改正)就整单拦住,必须先改正源头再过账 —— 与 post_order 的
+        # to_skip 守卫同口径(前端 can_post 与后端守卫必须一致,不能前端拦后端放行)。
+        'can_post': bool(order.get('is_locked'))
+                    and (pending_n > 0 or skipped_n > 0)
+                    and blocking_n == 0,
+        # 2026-12-22:是否有阻断过账的缺失行(前端据此给明确提示,不是泛泛的「无需过账」)
+        'has_blocking_issues': blocking_n > 0,
+        'blocking_count': blocking_n,
         # 能不能冲销:还有没被冲销的入账流水
         'can_reverse': bool(has_live),
         # ⭐ 2026-12-07:与 can_reverse **同值但单独取名** —— 前端 `refreshStockBadges()`
@@ -1175,11 +1232,14 @@ def get_stock_status_bulk(order_ids, spec=None):
     conn = _tx_conn()
     try:
         required_ids = set()
+        locked_ids = set()
         for r in conn.execute(
-                f'SELECT id, created_at FROM {spec.order_table} WHERE id IN ({marks})',
-                ids).fetchall():
+                f'SELECT id, created_at, is_locked FROM {spec.order_table} '
+                f'WHERE id IN ({marks})', ids).fetchall():
             if _is_posting_required(r['created_at']):
                 required_ids.add(int(r['id']))
+            if r['is_locked']:
+                locked_ids.add(int(r['id']))
 
         totals = {oid: 0 for oid in ids}
         for r in conn.execute(
@@ -1222,6 +1282,38 @@ def get_stock_status_bulk(order_ids, spec=None):
                 f'WHERE biz_type = ? AND order_pk IN ({marks})',
                 [spec.biz_type] + ids).fetchall():
             batch_status[int(r['order_pk'])].append(r['status'])
+
+        # ⭐ 2026-12-22:批量版也要算「缺失行」——
+        #   列表页首屏的过账按钮判据走这里,不算的话会出现「按钮亮着、点开被后端
+        #   PostingError 409 拦」的割裂。与 post_order 计划阶段同一套折算口径:
+        #   对每张单**未入账**的行(posted 之外的)做一次 resolve+convert 预演,
+        #   只要有行失败 → has_blocking_issues=True → 首屏按钮禁用。
+        #   ⚠️ 只读,不写任何表;已入账行跳过(幂等会挡,不算缺失)。
+        index, unit_map, piece_map = _load_ref_data(conn)
+        blocking = {oid: 0 for oid in ids}
+        recs_by_order = {oid: [] for oid in ids}
+        for r in conn.execute(
+                f'SELECT id, order_pk, product_name, specification, quantity, unit '
+                f'FROM {spec.record_table} WHERE order_pk IN ({marks})', ids).fetchall():
+            rid = int(r['id'])
+            oid = int(r['order_pk'])
+            if rid not in posted_recs[oid]:
+                recs_by_order[oid].append(dict(r))
+        for oid in ids:
+            for rec in recs_by_order[oid]:
+                product, _how = resolve_product(
+                    rec.get('product_name'), rec.get('specification'), None, index)
+                if product is None:
+                    blocking[oid] += 1
+                    continue
+                q = _parse_qty(rec.get('quantity'))
+                if q is None:
+                    blocking[oid] += 1
+                    continue
+                ok, factor, _rc, _rt = convert_to_base_unit(
+                    q, rec.get('unit'), product, unit_map, piece_map)
+                if not ok or not factor or factor <= TOL:
+                    blocking[oid] += 1
     finally:
         conn.close()
 
@@ -1255,5 +1347,13 @@ def get_stock_status_bulk(order_ids, spec=None):
             'posting_required': required,
             'is_complete': is_complete,
             'needs_posting': bool(required and not is_complete),
+            # 2026-12-22:首屏按钮判据 —— 有缺失行就不让点(与单笔状态同口径)
+            # ⚠️ can_post 必须和单笔版同口径输出,否则首屏模板拿不到该字段
+            #    default(true) 兜底成「可点」→ 用户点了才被后端 409 拒(割裂)。
+            'can_post': oid in locked_ids
+                        and (pending_n > 0 or skipped_n > 0)
+                        and blocking[oid] == 0,
+            'has_blocking_issues': blocking[oid] > 0,
+            'blocking_count': blocking[oid],
         }
     return out
