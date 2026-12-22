@@ -149,15 +149,24 @@ def test_post_still_requires_lock(client, operator):
 
 
 def test_unresolved_skip_keeps_prompt(client, operator):
-    """全部入账才算完成:未解决 skipped 仍显示待过账。"""
+    """全部入账才算完成:有缺失行整单拦截(409),仍是待过账。
+
+    2026-12-22 口径变更:过去缺失行写 skip、其余照过账(200),
+    现在整单拦截、零写入(409)。但「尚未完整入账 → 显示待过账提示」不变。
+    """
     ghost = '不存在SKU_' + uuid.uuid4().hex[:8]
     oid = _make_order(client, '强制过账跳过', [(ghost, 'NO-SPEC', '2')])
     client.patch(f'/api/v1/inbound-orders/{oid}', json={'is_locked': True})
     r = client.post(f'/api/v1/inbound-orders/{oid}/post')
-    assert r.status_code == 200, r.get_data(as_text=True)[:300]
+    # 新口径:整单拦截,不再是「跳过继续过账」
+    assert r.status_code == 409, r.get_data(as_text=True)[:300]
+    assert '缺失' in r.get_json()['error']
 
     st = _status(client, oid)
-    assert st['counts']['skipped'] >= 1
+    assert st['counts']['skipped'] == 0      # 不再产生 skip 行
+    assert st['counts']['posted'] == 0       # 整单零写入
+    assert st['has_blocking_issues'] is True
+    assert st['can_post'] is False
     assert st['is_complete'] is False
     assert st['needs_posting'] is True
 
