@@ -72,8 +72,20 @@ print('\n=== 结构汇总 ===')
 print('tables', len(tables), 'explicit_index', explicit, 'autoindex', auto,
       'total_index', explicit + auto, 'views', views,
       'user_version', con.execute('PRAGMA user_version').fetchone()[0])
-print('doc header says 50/67(53+14)/0 ->',
-      'OK' if (len(tables), explicit + auto, views) == (50, 67, 0) else 'DRIFT')
+# ⚠️ 这里原来把期望值写死成 (50, 67, 0) —— 索引一变就永远报 DRIFT，
+#    等于一个「永远红的检查」。改成**从文档文首解析实际声明**再比对（2026-12-23）。
+m = re.search(r'\*\*(\d+) 张表\*\*.*?\*\*(\d+) 个索引\*\*（(\d+) 显式 \+ (\d+) 个', doc, re.S)
+if m:
+    d_tables, d_total, d_expl, d_auto = (int(m.group(1)), int(m.group(2)),
+                                          int(m.group(3)), int(m.group(4)))
+    m2 = re.search(r'\*\*(\d+) 个视图\*\*', doc)
+    d_views = int(m2.group(1)) if m2 else -1
+    same = (d_tables, d_total, d_expl, d_auto, d_views) == \
+           (len(tables), explicit + auto, explicit, auto, views)
+    print(f'doc header says {d_tables}/{d_total}({d_expl}+{d_auto})/{d_views} ->',
+          'OK' if same else 'DRIFT')
+else:
+    print('doc header 解析失败（表数 / 索引数 / 视图数写在哪？）-> DRIFT')
 
 # 5. 三套图片表 source 分布
 print('\n=== source 分布 ===')

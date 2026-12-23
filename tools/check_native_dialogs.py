@@ -110,7 +110,7 @@ def main():
     print('\n扫描 %d 个文件，原生弹框命中 **%d 处**' % (scanned, total))
     if total:
         print('→ 替代方案：`pageToast(msg, kind)` / `confirmDialog(msg, cb, {danger:true})`')
-        print('   （都在 static/js/common.js 里；详见 CLAUDE.md 踩坑点 §35 / §14）')
+        print('   （都在 static/js/common.js 里；详见 CLAUDE.md 踩坑点 §35（现 docs/guide/关键实现细节.md §45）/ §14）')
         return 1
     print('✅ 全站无原生 alert() / confirm() / prompt()')
     return 0

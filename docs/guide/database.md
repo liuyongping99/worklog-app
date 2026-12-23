@@ -1,9 +1,9 @@
 # 数据库表与模式说明（`worklog.db`）
 
-> 从 `CLAUDE.md`「## 数据库」节抽离（2026-12-05 抽离，2026-12-11 复核行数）。`CLAUDE.md` 现只留表名速查与链接，本文件是表级详细文档。
+> 从 `CLAUDE.md`「## 数据库」节抽离（2026-12-05 抽离，2026-12-23 复核行数）。`CLAUDE.md` 现只留表名速查与链接，本文件是表级详细文档。
 >
-> **实测口径**（2026-12-11，只读连接）：SQLite / WAL，`user_version=2`；
-> **50 张表**（49 张业务表 + 1 张临时表 `_cleanup_safety_2026_07_30`）、**67 个索引**（53 显式 + 14 个 UNIQUE 隐式 autoindex）、**0 个视图**。
+> **实测口径**（2026-12-23，只读连接）：SQLite / WAL，`user_version=2`；
+> **50 张表**（49 张业务表 + 1 张临时表 `_cleanup_safety_2026_07_30`）、**68 个索引**（54 显式 + 14 个 UNIQUE 隐式 autoindex）、**0 个视图**。
 > `docs/history/全面体检.md` §39.2 的「48 张表 / 64 索引」是 2026-11-26 历史快照：此后新增了 `utility_patrols` / `utility_patrol_images` 两张表，索引随 UNIQUE 约束增加。
 >
 > ⚠️ **表行数是活库快照，会随使用漂移** —— 对账/刷新流程（脚本都在 `scratchtools/`，不属主程序引用）：
@@ -12,7 +12,7 @@
 > 3. 重跑第 1 步确认 0 漂移，再跑 `python tools/audit_claude_md_section_f.py`
 > ⚠️ `scratchtools/_audit_claude_md.py` 只**打印**事实数据、不写文档，且会 `create_app()` 连带触发 `init_db()`（写操作），别当刷新命令用。
 > ⚠️ `scratchtools/_sync_database_md_snapshots.py` 是 2026-12-05 的**一次性**脚本（写死旧值 + 命中即断言），数字变了会直接失败 → 刷新请用第 2 步。
-> 本文件的行数统一标 2026-12-11 实测值；字段/约束来自 `sqlite_master` + `PRAGMA table_info/index_list/foreign_key_list`。
+> 本文件的行数统一标 2026-12-23 实测值；字段/约束来自 `sqlite_master` + `PRAGMA table_info/index_list/foreign_key_list`。
 
 ## 目录
 
@@ -42,7 +42,7 @@
 | 入库 | `inbound_orders` | `inbound_records` | `inbound_images` |
 | 装柜 | `loading_orders` | `loading_order_records` | `loading_order_images` |
 
-2026-12-11 实测：出货 1,448 订单 / 4,056 记录 / 9,732 图片；入库 413 / 1,303 / 1,174；装柜 28 / 138 / 322。
+2026-12-23 实测：出货 1,541 订单 / 4,354 记录 / 10,780 图片；入库 440 / 1,390 / 1,235；装柜 28 / 138 / 322。
 
 ### 通用模式
 
@@ -76,12 +76,12 @@
 | `manual_count` | INTEGER | 直接录入的支数 |
 | `is_unload` | INTEGER | 卸货标记，默认 0 |
 
-**`source` 实测分布（2026-12-11）**：
+**`source` 实测分布（2026-12-23）**：
 
 | 业务 | upload | placement | ai | copy_paper_label |
 | --- | --- | --- | --- | --- |
-| 出货 | 5,402 | 3,188 | 1,054 | 88 |
-| 入库 | 849 | 28 | 297 | 未接入 |
+| 出货 | 5,851 | 3,658 | 1,171 | 100 |
+| 入库 | 883 | 28 | 324 | 未接入 |
 | 装柜 | 272 | 39 | 11 | 0 |
 
 > 装柜 `copy_paper_label` 仍为 0（2026-10-15 PC + 移动端 UI 已就绪，待真机首次上传后回填非零值）。
@@ -89,7 +89,7 @@
 
 ### `shipping_orders` — 出货订单头
 
-**行数**：1,448　**模型**：`ShippingOrder`（`models/orders.py`）
+**行数**：1,541　**模型**：`ShippingOrder`（`models/orders.py`）
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -108,33 +108,33 @@
 
 ### `shipping_records` — 出货明细
 
-**行数**：4,056　**模型**：`ShippingRecord`
+**行数**：4,354　**模型**：`ShippingRecord`
 字段：`id` / `order_pk` / `product_name` / `specification` / `quantity`(TEXT) / `unit`(默认 `支`) / `remark` / `created_at` / `sort_order` / `verified` / `verified_warnings`(JSON)。
 **索引**：`idx_shipping_records_order_pk`（**非 UNIQUE**，仅加速按单查询）；FK `order_pk → shipping_orders.id`。
 **注意**：`remark` 是 YPP 支数/散码与单位提示的源头（`check_remark` / `calc_hint` / `get_ypp` 在 `blueprints/_helpers.py`）。
 
 ### `shipping_images` — 出货图片
 
-**行数**：9,732　**模型**：`ShippingImage`
+**行数**：10,780　**模型**：`ShippingImage`
 字段：通用图片表 20 列（见上）。
 **约束**：FK `order_pk → shipping_orders.id`；索引 `idx_shipping_images_order_pk` / `idx_shipping_images_record_pk`。
 **注意**：`source_tag` 白名单三页一致；`copy_paper_label` 是免 AI 比对标签图唯一入口（不做 OCR）。
 
 ### `inbound_orders` — 入库订单头
 
-**行数**：413　**模型**：`InboundOrder`
+**行数**：440　**模型**：`InboundOrder`
 字段：`id` / `date` / `supplier` / `order_num` / `created_at` / `is_locked` / `order_note` / `user_id` / `doc_number` / `img_cols` / `warehouse_id`。
 ⚠️ 入库订单**没有** `customer`，只有 `supplier`；`date` / `supplier` / `is_locked` 是基本字段。
 
 ### `inbound_records` — 入库明细
 
-**行数**：1,303　**模型**：`InboundRecord`
+**行数**：1,390　**模型**：`InboundRecord`
 字段同 `shipping_records`（`order_pk` / `product_name` / `specification` / `quantity` / `unit` / `remark` / `sort_order` / `verified` / `verified_warnings`）。
 **约束**：FK `order_pk → inbound_orders.id`。
 
 ### `inbound_images` — 入库图片
 
-**行数**：1,174　**模型**：`InboundImage`
+**行数**：1,235　**模型**：`InboundImage`
 字段：通用图片表 20 列。
 **约束**：FK `order_pk → inbound_orders.id`。
 **注意**：入库页尚未接入 `copy_paper_label`（缺端点 + 前端守卫 + 移动端标签按钮）；`placement` 已投入使用。
@@ -166,7 +166,7 @@
 
 | 表 | 归属 | 行数 | `image_id` 指向 | 图来源 |
 | --- | --- | --- | --- | --- |
-| `placement_marks` | 出货摆放图点击标记 | 12,069 | `shipping_images.id` | `shipping_images(source='placement')` |
+| `placement_marks` | 出货摆放图点击标记 | 13,342 | `shipping_images.id` | `shipping_images(source='placement')` |
 | `inbound_placement_marks` | 入库摆放图点击标记 | 65 | `inbound_images.id` | `inbound_images(source='placement')` |
 | `loading_placement_marks` | 装柜摆放图点击标记 | 0 | `loading_order_images.id` | `loading_order_images(source='placement')` |
 
@@ -202,7 +202,7 @@
 
 ### `product` — 产品档案
 
-**行数**：2,119　**模型**：`Product`（`models/products.py`）
+**行数**：2,125　**模型**：`Product`（`models/products.py`）
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -224,13 +224,13 @@
 
 **索引**：`uk_product_code` / `uk_product_name_spec` / `idx_product_category` / `idx_product_wc`；外键 `category_id → product_categories.id`。
 
-⚠️ **悬空外键已消失**：`CLAUDE.md` 踩坑点 30 记录过 `weight_category_id → product_weight_categories(id)` 悬空导致 `INSERT INTO product` 报错。2026-12-05 核对生产库 DDL：**该 FK 子句已不存在**，仅保留同名普通列。批量维护仍建议 `PRAGMA foreign_keys=OFF` 单连接（四步 SOP 见 `CLAUDE.md`），但「新增商品必坏」的前提在当前库上已不成立。
+⚠️ **悬空外键已消失**：`CLAUDE.md` 踩坑点 30（现 [`关键实现细节.md` §40](关键实现细节.md)）记录过 `weight_category_id → product_weight_categories(id)` 悬空导致 `INSERT INTO product` 报错。2026-12-05 核对生产库 DDL：**该 FK 子句已不存在**，仅保留同名普通列。批量维护仍建议 `PRAGMA foreign_keys=OFF` 单连接（四步 SOP 见 `CLAUDE.md`），但「新增商品必坏」的前提在当前库上已不成立。
 
 **文本快照口径**：三页明细存 `(product_name, specification)` 文本，不存 `product_id`。主数据 2026-11-18 已把品名/规格/型号全角括号一次性转半角，下游三页快照随后同步（44 行），命中率 2871/857/76。**改主数据文本前先在内存副本演练下游命中率 delta。**
 
 ### `product_units` — 商品单位 / YPP 规则
 
-**行数**：83　**模型**：`ProductUnit`
+**行数**：84　**模型**：`ProductUnit`
 字段：`id` / `product_name` NN / `spec_keyword` / `yards_per_piece` NN 默认 0 / `is_usingyardforcounting` NN 默认 0 / `is_usingweightforcounting` NN 默认 0 / `allowed_units` NN 默认 `''`。
 **约束**：`(product_name, spec_keyword)` 隐式 UNIQUE。
 
@@ -238,7 +238,7 @@
 
 ### `product_categories` — 产品分类表（`category_id` 指向这里）
 
-**行数**：206　**模型**：`ProductCategory`（`models/products.py`）
+**行数**：207　**模型**：`ProductCategory`（`models/products.py`）
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -257,7 +257,7 @@
 - `idx_pc_parent` / `idx_parent` — 都建在 `parent_id` 上（重复）
 - FK `parent_id → product_categories.id`（自引用）；三级索引对是历史重复创建，别误以为有额外语义
 
-**实测层级（2026-12-11）**：
+**实测层级（2026-12-23）**：
 
 | level | 行数 | 编码长度 | 含义 | 示例 |
 | --- | --- | --- | --- | --- |
@@ -290,11 +290,11 @@
 ### `warehouses` — 仓库
 
 **行数**：1　**模型**：`Warehouse`
-字段：`id` / `code` NN / `name` NN / `is_default` NN / `sort_order` NN / `status` NN / `created_at` / `updated_at`。当前只有 `FR` 芙蓉仓，架构已支持多仓；`init_db()` 种子 `INSERT OR IGNORE (code='FR')` 后必须立刻 `commit()`（见踩坑点 31）。
+字段：`id` / `code` NN / `name` NN / `is_default` NN / `sort_order` NN / `status` NN / `created_at` / `updated_at`。当前只有 `FR` 芙蓉仓，架构已支持多仓；`init_db()` 种子 `INSERT OR IGNORE (code='FR')` 后必须立刻 `commit()`（见踩坑点 31，现 [`关键实现细节.md` §41](关键实现细节.md)）。
 
 ### `product_stock` — 当前库存（仓库 × SKU）
 
-**行数**：645　**模型**：`ProductStock`
+**行数**：802　**模型**：`ProductStock`
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -308,11 +308,11 @@
 
 **约束**：`UNIQUE(warehouse_id, product_id)`（隐式 autoindex）+ `idx_product_stock_wh` / `idx_product_stock_product`。
 
-⭐ **逐 SKU 上线**：2,119 个 SKU 中仅 645 个有 `product_stock` 行。上线**没有「改 flag」后门**——合法入口只有「盘点」（余额=实盘数）与「归零」（余额真 0）；`is_tracking=0` 对外显示 0 + 灰角标，与「真 0」是两回事。停用不写流水、内部累计保留；重新启用必须重走盘点/归零。
+⭐ **逐 SKU 上线**：2,125 个 SKU 中仅 802 个有 `product_stock` 行。上线**没有「改 flag」后门**——合法入口只有「盘点」（余额=实盘数）与「归零」（余额真 0）；`is_tracking=0` 对外显示 0 + 灰角标，与「真 0」是两回事。停用不写流水、内部累计保留；重新启用必须重走盘点/归零。
 
 ### `stock_ledger` — 库存流水（一切的唯一来源）
 
-**行数**：1,042　**模型**：`StockLedger`
+**行数**：1,608　**模型**：`StockLedger`
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -344,26 +344,26 @@
 
 ### `stock_postings` — 过账批次
 
-**行数**：144　**模型**：`StockPosting`
+**行数**：262　**模型**：`StockPosting`
 字段：`id` / `biz_type` NN 默认 `inbound` / `order_pk` NN / `warehouse_id` NN / `posted_at` NN / `operator_id` / `operator_name` / `status` NN 默认 `posted`（`posted` / `reversed`）/ `reversed_at` / `posted_count` NN / `posted_qty` NN（×10000 物理值）/ `skipped_count` NN / `note`。
 **约束**：`idx_stock_postings_order`；FK `warehouse_id → warehouses.id`。一次点「过账」= 一个批次。
 
 ### `stock_posting_skips` — 过账跳过明细
 
-**行数**：0　**模型**：`StockPostingSkip`
+**行数**：1　**模型**：`StockPostingSkip`
 字段：`id` / `posting_id` NN → `stock_postings.id` / `order_pk` / `record_id` / `product_name` / `specification` / `raw_quantity` / `raw_unit` / `reason_code` NN / `reason_text` NN / `resolved` NN / `created_at`。
 **5 种 `reason_code`**：`no_product` / `no_conversion` / `bad_base_unit` / `bad_qty` / `not_tracking`。
 前 4 种修好数据后可补过账（已入账行幂等跳过）；`not_tracking` **不能补**（盘点实际库存已含这批货，补了重复计算）。
 
 ### `stock_counts` — 盘点单
 
-**行数**：98　**模型**：`StockCount`
+**行数**：143　**模型**：`StockCount`
 字段：`id` / `warehouse_id` NN 默认 1 / `title` NN / `remark` / `status` NN 默认 `open`（`open` / `closed`）/ `total_items` / `counted_items` / `diff_items` / `created_by` / `created_at` NN / `as_of` NN ⭐基准时点 / `closed_at`。
 **约束**：FK `warehouse_id → warehouses.id`。前端 `/stock-count`、移动端 `/m/stock-count` 均已接。
 
 ### `stock_count_items` — 盘点明细
 
-**行数**：228　**模型**：`StockCountItem`
+**行数**：444　**模型**：`StockCountItem`
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -395,18 +395,19 @@
 
 ### `audit_log` — 操作审计日志
 
-**行数**：23,977　**模型**：`AuditLog`
+**行数**：26,586　**模型**：`AuditLog`
 字段：`id` PK / `action` NN / `entity_type` / `entity_id` / `user_id` / `detail` / `created_at` NN。
 **索引**：`idx_audit_log_entity` / `idx_audit_log_created_at`。
 **用途**：所有改账操作留痕（含定点迁移那次 `stock_ledger` 重建）。移动端 `/m/*` 可任意设 `session.operator_id` 时，这里记的是被冒用的人名（安全高风险区）。
 
 ### `ocr_match_event` — OCR 标签匹配事件
 
-**行数**：5,534　**模型**：`OcrMatchEvent`
+**行数**：6,260　**模型**：`OcrMatchEvent`
 
 | 字段 | 说明 |
 | --- | --- |
 | `id` / `record_id` NN → `shipping_records.id` / `image_id` / `order_id` NN | 归属 |
+| `record_source` NN 默认 `'shipping'` | **页别隔离键**：`shipping` / `inbound` / `loading` —— 三单共用一张事件表，靠这一列区分；写入端点三页同构，事件必须带对页别 |
 | `event_type` | `record_ocr` / `ai_match` / `human_verify` |
 | `ocr_text` | PaddleOCR 原文 |
 | `ocr_engine` / `ai_engine` | 引擎标识 |
@@ -415,13 +416,14 @@
 | `ai_match_status` / `ai_match_score` / `ai_match_reason` / `ai_raw_response` | DeepSeek 判定与原始返回 |
 | `prompt_version` | 按提示词版本聚合 |
 | `human_status` / `human_reason` / `human_verified_by` | 人工裁决 |
+| `verdict` | ⭐**人工判定五分类**（2026-12-19 建 / 2026-12-23 增第五类）：`ocr_error` / `ai_compare_error` / `business_pass` / `handwritten` / `no_color_on_label`。三页「✓ 确认通过」弹框写入；`ocr_error` 额外写 `scratchtools/ocr_review_decisions.json` → 自动进 golden set pending |
 
 **索引**：`idx_ocr_match_order` / `idx_ocr_match_record`。
 ⚠️ **审计事件不参与半角化**（不同于三页明细快照与 `product` 主数据），保留原始文本。
 
 ### `category_prompts` — 自适应提示词
 
-**行数**：215　**模型**：`CategoryPrompt`（`models/category_prompt.py`）
+**行数**：216　**模型**：`CategoryPrompt`（`models/category_prompt.py`）
 字段：`id` / `scope` NN（`category` / `spec`）/ `category_code` / `spec_pattern` / `product_name_keyword` / `prompt_text` NN / `source_event_id` → `ocr_match_event.id` / `source_ocr_text` / `source_ai_status` / `source_human_status` / `status` NN 默认 `active` / `created_at` NN。
 **索引**：`idx_cat_prompts_category` / `idx_cat_prompts_spec`。
 `compose_for_record()` / `classify_record()` 注入 AI 比对 prompt。
@@ -482,7 +484,7 @@
 | `fire_check_images` | 5 | `id` / `record_pk` NN / `file_name` NN / `month_dir` NN / `original_name` / `created_at`；`idx_fire_check_images_record_pk` |
 | `stock_out_items` | 3 | `id` / `name` NN / `color` NN / `created_at` NN — 缺货登记 |
 | `voice_phrase_mapping` | 0 | `id` / `phrase` NN / `product_id` NN → `product.product_id` / `spec_hint` / `source` NN 默认 `user_confirmed` / `use_count` NN / `status` NN 默认 `pending` / `created_at` / `last_used_at`；索引 `idx_voice_phrase` / `idx_voice_status` + 隐式。**三档管线写完了，自学习没跑起来（0 行）** |
-| `daily_order_check` | 47 | `id` / `scope` NN 默认 `shipping`（`shipping`/`inbound`/`loading`）/ `date` NN / `manual_total` NN / `remark` NN / `user_id` / `created_at` / `updated_at`；**`UNIQUE(scope, date)`** → 一天一条，重复填是 upsert 不是追加；`idx_daily_order_check_scope_date` |
+| `daily_order_check` | 58 | `id` / `scope` NN 默认 `shipping`（`shipping`/`inbound`/`loading`）/ `date` NN / `manual_total` NN / `remark` NN / `user_id` / `created_at` / `updated_at`；**`UNIQUE(scope, date)`** → 一天一条，重复填是 upsert 不是追加；`idx_daily_order_check_scope_date` |
 
 ---
 

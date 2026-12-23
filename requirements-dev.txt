@@ -11,6 +11,6 @@
 
 -r requirements.txt
 
-pytest>=8.0              # 实测 9.1.1 · 跑 tests/（142 个文件 / 约 1350 个用例）
+pytest>=8.0              # 实测 9.1.1 · 跑 tests/（186 个 .py / 38,565 行；L2 清单 629 条）
 playwright>=1.40         # 实测 1.61.0 · 真实浏览器回归（tests/ 里 4 个文件顶层 import 它，
                          #   缺了会直接 collection error 而不是 skip）

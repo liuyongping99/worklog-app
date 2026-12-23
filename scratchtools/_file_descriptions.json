@@ -1,0 +1,456 @@
+{
+  "blueprints": {
+    "blueprints/__init__.py": {
+      "desc": "包标记",
+      "endpoints": "—"
+    },
+    "blueprints/_helpers.py": {
+      "desc": "共享：图片上传校验、YPP 匹配、支数换算、备注校验、导入即校验（annotate / summarize）、placement 期望值、日终盘点状态",
+      "endpoints": "—"
+    },
+    "blueprints/_order_api_common.py": {
+      "desc": "⭐**三单共享 REST 实现**：8 个零漂移端点 × 3 单收敛为一份 + 差异白名单（`OrderApiSpec`）",
+      "endpoints": "—"
+    },
+    "blueprints/_order_write_gate.py": {
+      "desc": "⭐**三单写端点角色门**（表驱动「方法 + 路径 → Action」，蓝图级 before_request）",
+      "endpoints": "—"
+    },
+    "blueprints/_perm.py": {
+      "desc": "⭐角色判定 helper：`current_operator` / `has` / `deny_msg`",
+      "endpoints": "—"
+    },
+    "blueprints/_placement_common.py": {
+      "desc": "⭐**摆放图家族统一实现**：33 个函数 → 1 份 + 3 个 Spec（三单同构）",
+      "endpoints": "—"
+    },
+    "blueprints/_record_page_common.py": {
+      "desc": "页面级公共计算：eff_zhi / 日期范围 / 单位与换算表 / 商品编号回填",
+      "endpoints": "—"
+    },
+    "blueprints/_upload_sign.py": {
+      "desc": "⭐**上传图片 URL 签名**（签名 + 校验 + 有效期）",
+      "endpoints": "—"
+    },
+    "blueprints/auth.py": {
+      "desc": "登录 / 登出（选人即登录，无密码）",
+      "endpoints": "3"
+    },
+    "blueprints/basic_records.py": {
+      "desc": "基础记录 + 车辆维护 + 消防检查 + **水电巡检**（改记录 / 挂图片 / 删图）",
+      "endpoints": "28"
+    },
+    "blueprints/category_prompts_manage.py": {
+      "desc": "分类提示词管理页 + REST",
+      "endpoints": "4"
+    },
+    "blueprints/inbound.py": {
+      "desc": "入库 REST + 行级图片 + placement + 移动端 /m/* + 日本纸件数换算 + align 复制至出货",
+      "endpoints": "22"
+    },
+    "blueprints/info_pages.py": {
+      "desc": "信息展示页（首页 / 价格板 / 彩色通知 / 流程 / 仓库 / 要点 / 缺货 / 使用手册）",
+      "endpoints": "12"
+    },
+    "blueprints/loading.py": {
+      "desc": "装柜 REST + 行级图片 + placement + copy-paper + 移动端 /m/*",
+      "endpoints": "18"
+    },
+    "blueprints/mobile_shipping.py": {
+      "desc": "移动端 /m/* 出货（today / order / placement）",
+      "endpoints": "4"
+    },
+    "blueprints/notice.py": {
+      "desc": "通知 CRUD + 图片管理",
+      "endpoints": "15"
+    },
+    "blueprints/ocr/engines/base.py": {
+      "desc": "BaseOCREngine + `_EnvApiKey` + 错误详情 + 共享提示词片段",
+      "endpoints": "—"
+    },
+    "blueprints/ocr/engines/deepseek.py": {
+      "desc": "DeepSeek 引擎 + 三个提示词（STRUCT / COMPARE / 切句）",
+      "endpoints": "—"
+    },
+    "blueprints/ocr/engines/fallback.py": {
+      "desc": "引擎兜底（MiniMax 不可用时降级 DeepSeek）",
+      "endpoints": "—"
+    },
+    "blueprints/ocr/engines/minimax.py": {
+      "desc": "MiniMax 引擎（复用 DeepSeek 的 `STRUCT_PROMPT`，非第二份副本）",
+      "endpoints": "—"
+    },
+    "blueprints/ocr/engines/moonshot.py": {
+      "desc": "Moonshot 引擎（云端视觉）",
+      "endpoints": "—"
+    },
+    "blueprints/ocr/engines/paddle_minimax.py": {
+      "desc": "PaddleOCR + MiniMax 复合引擎",
+      "endpoints": "—"
+    },
+    "blueprints/ocr/preprocess.py": {
+      "desc": "图像预处理：去反光（MSRCR）/ 擦红章（HSV）/ 白标签纸面定位 / 倾斜自动回正 / R 通道单遍",
+      "endpoints": "—"
+    },
+    "blueprints/ocr/product_knowledge.py": {
+      "desc": "产品名 / 单位 / prompt 候选知识",
+      "endpoints": "—"
+    },
+    "blueprints/ocr/text_parse.py": {
+      "desc": "字段归一化 / 行分组 / paddleocr 解析",
+      "endpoints": "—"
+    },
+    "blueprints/ocr_engine.py": {
+      "desc": "OCR 引擎**门面**（re-export + 工厂 + 常量）；实现已下移 `ocr/engines/`",
+      "endpoints": "—"
+    },
+    "blueprints/ocr_log.py": {
+      "desc": "业务日志上下文 set_log_context / clear_log_context",
+      "endpoints": "—"
+    },
+    "blueprints/ocr_pipeline.py": {
+      "desc": "行级图 OCR pipeline 共享层：RecordImageProcessor（三单共用）+ 糊图标记 + 模块级 `_OCR_LOCK` / `_ASYNC_JOBS`",
+      "endpoints": "—"
+    },
+    "blueprints/ocr_review.py": {
+      "desc": "⭐**`/ocr-review` 样本审核页** + 决策 API（人工结论 → golden set 样本来源）★ 2026-12-14",
+      "endpoints": "4"
+    },
+    "blueprints/point_count.py": {
+      "desc": "独立点数（bp + bp_api 两个 Blueprint）",
+      "endpoints": "19"
+    },
+    "blueprints/products.py": {
+      "desc": "商品管理 + `_attach_stock()` 给列表 / 新建 / 更新补 `stock` + `is_tracking`",
+      "endpoints": "18"
+    },
+    "blueprints/search.py": {
+      "desc": "综合查找（跨出货 / 入库 / 装柜 + 盘点 / 清零流水）",
+      "endpoints": "2"
+    },
+    "blueprints/shipping.py": {
+      "desc": "出货 REST + AI 识别 + OCR 匹配 + 行级图片 + 加面 + 自适应提示词 + placement + copy-paper + YPP 核查 + 日终盘点",
+      "endpoints": "26"
+    },
+    "blueprints/staff.py": {
+      "desc": "人员档案 CRUD",
+      "endpoints": "5"
+    },
+    "blueprints/stock.py": {
+      "desc": "库存查询页 + 只读 API + 过账 / 冲销 / 状态 + 停用启用 + `/stock-ledger` 流水页",
+      "endpoints": "16"
+    },
+    "blueprints/stock_count.py": {
+      "desc": "⭐**盘点蓝图**（bp + bp_api）：页面 `/stock-count` + 11 个 REST 端点（建单 / 详情 / 改 / 删 / 录数 / 粘贴 / 导出 / 预览 / 提交）",
+      "endpoints": "13"
+    },
+    "blueprints/stock_count_mobile.py": {
+      "desc": "⭐**移动端盘点**（只读 + 2 个辅助端点，**不含任何写路径**）",
+      "endpoints": "4"
+    },
+    "blueprints/stock_counting.py": {
+      "desc": "⭐**盘点服务层**：`resolve_scope` / `create_count` / `bulk_input` / `export_csv` / `preview_submit` / `submit_count`",
+      "endpoints": "—"
+    },
+    "blueprints/stock_posting.py": {
+      "desc": "⭐**过账服务层**：`PostingSpec` + `SPECS` 白名单 + `post_order` / `reverse_order` / `get_stock_status`；**三单共用一条写路径**；A2 单事务 BEGIN IMMEDIATE",
+      "endpoints": "—"
+    },
+    "blueprints/stock_zero.py": {
+      "desc": "⭐**归零蓝图**（bp + bp_api）：页面 `/stock-zero` + 批量归零 / 停用启用 / 单内全表归零",
+      "endpoints": "4"
+    },
+    "blueprints/stock_zeroing.py": {
+      "desc": "⭐**归零 + 启停服务层**：自管 BEGIN IMMEDIATE 单一事务，幂等键 `adjust:zero:{batch}:{pid}`",
+      "endpoints": "—"
+    },
+    "blueprints/task_flow.py": {
+      "desc": "任务流 REST + 状态机 + 证据闸门 + 建单 / 推进 / 退单 / 退货",
+      "endpoints": "17"
+    },
+    "blueprints/upload.py": {
+      "desc": "静态文件服务 /upload/<path>",
+      "endpoints": "1"
+    },
+    "blueprints/vehicles.py": {
+      "desc": "车辆档案 CRUD",
+      "endpoints": "5"
+    },
+    "blueprints/voice.py": {
+      "desc": "语音录入端点（实现已拆到 `voice_*.py` 四个辅助模块）",
+      "endpoints": "6"
+    },
+    "blueprints/voice_baidu.py": {
+      "desc": "语音辅助：百度语音 API",
+      "endpoints": "—"
+    },
+    "blueprints/voice_fuzzy.py": {
+      "desc": "语音辅助：本地 RapidFuzz 兜底",
+      "endpoints": "—"
+    },
+    "blueprints/voice_llm.py": {
+      "desc": "语音辅助：LLM 纠错 / 补全",
+      "endpoints": "—"
+    },
+    "blueprints/voice_pipeline.py": {
+      "desc": "语音辅助：三档降级编排",
+      "endpoints": "—"
+    }
+  },
+  "models": {
+    "models/__init__.py": {
+      "classes": "—",
+      "desc": "统一 re-export"
+    },
+    "models/_db.py": {
+      "classes": "—",
+      "desc": "get_db() + DB_PATH"
+    },
+    "models/_files.py": {
+      "classes": "—",
+      "desc": "图片文件白名单安全删除（实体实现唯一）"
+    },
+    "models/_init.py": {
+      "classes": "—",
+      "desc": "49 张业务表 DDL + 增量迁移（ALTER）"
+    },
+    "models/_paths.py": {
+      "classes": "—",
+      "desc": "仓库根目录唯一定义（`get_relative_path` 的真源）"
+    },
+    "models/_permissions.py": {
+      "classes": "1",
+      "desc": "Action 枚举 + can() 集中校验"
+    },
+    "models/audit.py": {
+      "classes": "1",
+      "desc": "AuditLog 操作审计"
+    },
+    "models/audit_query.py": {
+      "classes": "1",
+      "desc": "OcrEventAudit：OCR 事件只读查询（prompt_stats / record_pairs / export_rows）"
+    },
+    "models/basic.py": {
+      "classes": "5",
+      "desc": "WorkLog / ErrorLog / TodoItem / VehicleMaintenance / VehicleMaintenanceImage"
+    },
+    "models/category_prompt.py": {
+      "classes": "1",
+      "desc": "CategoryPrompt + compose_for_record + classify_record：自适应提示词"
+    },
+    "models/daily_check.py": {
+      "classes": "1",
+      "desc": "DailyOrderCheck 日终盘点（手填当日单据总量）"
+    },
+    "models/fire_check.py": {
+      "classes": "2",
+      "desc": "FireCheck 消防检查（状态按遗留事项自动推导）+ FireCheckImage"
+    },
+    "models/inventory.py": {
+      "classes": "7",
+      "desc": "Warehouse / ProductStock / StockLedger / StockPosting / StockPostingSkip / StockCount / StockCountItem（⭐A5 `split_by_as_of()` / `stock_map()`）"
+    },
+    "models/notice.py": {
+      "classes": "2",
+      "desc": "Notice / NoticeImage"
+    },
+    "models/order_placements.py": {
+      "classes": "1",
+      "desc": "PlacementSpec：三单摆放图统一 Spec（含锁边界 + 留痕）"
+    },
+    "models/orders.py": {
+      "classes": "11",
+      "desc": "ShippingOrder / ShippingRecord / InboundOrder / InboundRecord / InboundImage / ShippingImage / OcrMatchEvent / LoadingOrder / LoadingOrderRecord / LoadingOrderImage / UnifiedSearch"
+    },
+    "models/piece_conversion.py": {
+      "classes": "1",
+      "desc": "PieceConversion 件数换算规则"
+    },
+    "models/point_count.py": {
+      "classes": "2",
+      "desc": "PointCountSession / PointCountImage + 文件白名单删除"
+    },
+    "models/products.py": {
+      "classes": "4",
+      "desc": "ProductUnit / ProductCategory / Product / ProductConflictError"
+    },
+    "models/qty.py": {
+      "classes": "1",
+      "desc": "QtyRow：定点整数换算（QTY_SCALE = ×10000）"
+    },
+    "models/stock.py": {
+      "classes": "1",
+      "desc": "StockOutItem 当前缺货"
+    },
+    "models/tasks_flow.py": {
+      "classes": "11",
+      "desc": "Staff / StaffDB / Task / TaskDB / TaskItem / TaskItemDB / TaskImage / TaskImageDB / TaskEvent / TaskEventDB / VehicleDB"
+    },
+    "models/utility_patrol.py": {
+      "classes": "2",
+      "desc": "UtilityPatrol 水电巡检记录 + UtilityPatrolImage ★ 2026-12 新增"
+    },
+    "models/voice_mapping.py": {
+      "classes": "1",
+      "desc": "VoiceMapping 语音短语映射"
+    }
+  },
+  "templates": {
+    "_image_upload_modal.html": {
+      "desc": "共享图片上传弹框（旋转 90° 落盘）"
+    },
+    "_placement_count_modal.html": {
+      "desc": "共享摆放图清点弹框（三订单共用）★"
+    },
+    "_record_image_script.html": {
+      "desc": "共享行级图片 JS（三订单 include 复用，32 具名 function + 5 箭头函数）★"
+    },
+    "_smart_add_modal.html": {
+      "desc": "共享智能添加弹框（AI 图片识别，默认引擎 `paddleocr_minimax` + 文本批量）"
+    },
+    "_stock_posting_modal.html": {
+      "desc": "共享过账弹框 + 冲销二次确认（**入库 / 出货 / 装柜三页共用**，参数化为 `window.STOCK_BIZ`）★"
+    },
+    "_voice_input_modal.html": {
+      "desc": "共享语音录入弹框（仅出货页引入）"
+    },
+    "_ypp_review_include.html": {
+      "desc": "共享 YPP 核查逻辑 + 样式（三页共用）★"
+    },
+    "audit-ocr-events.html": {
+      "desc": "OCR 事件审计页"
+    },
+    "base.html": {
+      "desc": "公共布局 + 导航（6 下拉 + 6 单链 + 顶栏头像 + 「📦 库存 ▾」子菜单）"
+    },
+    "billing-tips.html": {
+      "desc": "开单要点"
+    },
+    "coding-pool.html": {
+      "desc": "打码抢单池（占位）"
+    },
+    "count-tips.html": {
+      "desc": "点数要点"
+    },
+    "errorlog.html": {
+      "desc": "错误经验"
+    },
+    "experience.html": {
+      "desc": "工作经验"
+    },
+    "fire-checks.html": {
+      "desc": "消防检查记录（改记录 + 挂图片）"
+    },
+    "huandan-guide.html": {
+      "desc": "换单要点"
+    },
+    "inbound-records.html": {
+      "desc": "入库记录（行级图片 + 摆放图清点 + 免 AI 比对标签图 + 移动端入口）"
+    },
+    "inbound_ypp_review.html": {
+      "desc": "入库 YPP 核查页（壳）★"
+    },
+    "index.html": {
+      "desc": "首页"
+    },
+    "loading-orders.html": {
+      "desc": "装柜订单（行级图片 + 摆放图清点 + 免 AI 比对标签图 + 扣减 / 冲销徽章区）"
+    },
+    "loading_ypp_review.html": {
+      "desc": "装柜 YPP 核查页（壳）★"
+    },
+    "login.html": {
+      "desc": "登录选身份"
+    },
+    "manage-category-prompts.html": {
+      "desc": "分类提示词管理页"
+    },
+    "notice-color.html": {
+      "desc": "通知彩色版"
+    },
+    "notice.html": {
+      "desc": "通知管理"
+    },
+    "ocr-review.html": {
+      "desc": "⭐OCR 样本审核页（人工结论 → golden set 来源）★ 2026-12-14"
+    },
+    "piece-conversions.html": {
+      "desc": "件数换算"
+    },
+    "point-count-session.html": {
+      "desc": "独立点数会话详情 ★"
+    },
+    "point-count.html": {
+      "desc": "独立点数会话列表 ★"
+    },
+    "priceboard.html": {
+      "desc": "码数报价"
+    },
+    "product-categories.html": {
+      "desc": "商品类型"
+    },
+    "product-units.html": {
+      "desc": "商品单位"
+    },
+    "products.html": {
+      "desc": "产品管理（9 列；库存列走 API `stock` + 未启用置灰）"
+    },
+    "shipping-records.html": {
+      "desc": "出货记录（行级图片 + 摆放图清点 + YPP focus 跳转 + 标签图双按钮 + 日终盘点 + 扣减 / 冲销徽章区）"
+    },
+    "shipping_ypp_review.html": {
+      "desc": "出货 YPP 核查页（壳，逻辑全在 include）★"
+    },
+    "staff.html": {
+      "desc": "人员档案"
+    },
+    "stock-count-session.html": {
+      "desc": "⭐盘点详情（明细 + 失焦即存 + 批量粘贴 + A5 提交确认 + 「⭕ 一键归零」）"
+    },
+    "stock-count.html": {
+      "desc": "⭐盘点单列表 + 新建弹框（4 种范围）"
+    },
+    "stock-ledger.html": {
+      "desc": "库存流水页（只读）"
+    },
+    "stock-zero.html": {
+      "desc": "⭐归零页（勾选 / 全选 / 分类树 / 原因必填 / 受影响 SKU 锁定列表 / 页内粘性二次确认）"
+    },
+    "stock.html": {
+      "desc": "库存查询页（分类树 + 导出 + 勾选列 + 加入盘点单 / 归零所选 + 行级停用）"
+    },
+    "stockout.html": {
+      "desc": "当前缺货"
+    },
+    "task-detail.html": {
+      "desc": "任务详情"
+    },
+    "tasks-new.html": {
+      "desc": "新建任务（OCR）"
+    },
+    "tasks.html": {
+      "desc": "任务列表"
+    },
+    "todolist.html": {
+      "desc": "待办事项"
+    },
+    "unified-search.html": {
+      "desc": "综合查找（订单 + 盘点 / 清零流水）"
+    },
+    "utility-patrols.html": {
+      "desc": "⭐水电巡检记录（改记录 + 挂图片）★ 2026-12 新增"
+    },
+    "vehicle-maintenance.html": {
+      "desc": "车辆维护（改记录 + 记录下方挂多张图片 + 粘贴上传）★"
+    },
+    "vehicles.html": {
+      "desc": "车辆档案"
+    },
+    "warehouse.html": {
+      "desc": "仓库布局"
+    },
+    "workflow.html": {
+      "desc": "业务流程"
+    }
+  }
+}

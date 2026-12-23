@@ -8,7 +8,7 @@ Flask 单用户本地工作台，围绕「事后记账 → 任务流实时管控
 > - [`docs/reference/功能亮点.md`](docs/reference/功能亮点.md) = **面向人的功能介绍**（这东西能干什么、凭什么可信）；
 > - 本文 = **工程实现手册**（架构 / 数据契约 / 启动配置 / 踩坑），查最新权威口径以 CLAUDE.md 为准。
 >
-> **数据快照 = 2026-12-11 实测**（表数 / 行数 / 文件数 / 图片数由 Python + sqlite3 只读实测；路由端点数为 2026-12-05 快照）。数字会随开发漂移，判断一致性以实测为准，刷新方法见文末「附录 C」。
+> **数据快照 = 2026-12-23 实测**（表数 / 行数 / 文件数 / 图片数由 Python + sqlite3 只读实测；路由端点数同批刷新）。数字会随开发漂移，判断一致性以实测为准，刷新方法见文末「附录 C」。
 
 ---
 
@@ -27,7 +27,7 @@ Flask 单用户本地工作台，围绕「事后记账 → 任务流实时管控
 | 7 | **降低使用门槛** | 单据截图进明细 / 移动端免登录 / 拍照预填（只预填不过账）/ 日终纸单对账 / 📘 使用手册页（统计实时查库） |
 | 8 | **主数据严谨** | 匹配不到就不给编号；改主数据要先在副本上演练下游命中率差值 |
 
-**实测规模（2026-12-11）**：核心应用约 **2.86 万行** + 测试 **3.03 万行**（147 文件）· **50 张表** · 13,048 张上传图片 · **7 个硬依赖** · **零构建步骤** · CI 三层闸门守门。
+**实测规模（2026-12-23）**：核心应用约 **3.48 万行**（`app.py` + `blueprints/` + `models/` = 509 + 23,495 + 10,756）+ 模板 **27,115 行**（63 个）+ 前端静态 **6,618 行**（js 15 + css 4）+ 测试 **3.86 万行**（186 文件）· **50 张表** · 16,288 个上传文件 · **7 个硬依赖** · **零构建步骤** · CI 三层闸门守门。
 
 ---
 
@@ -69,7 +69,7 @@ Flask 单用户本地工作台，围绕「事后记账 → 任务流实时管控
 
 | 组件 | 技术 | 备注 |
 | --- | --- | --- |
-| 后端 | Python 3.12 + Flask 3.1.3 | 工厂模式 + 26 个 Blueprint 实例 |
+| 后端 | Python 3.12 + Flask 3.1.3 | 工厂模式 + 27 个 Blueprint 实例 |
 | 数据库 | SQLite 3.45.3 (WAL) | 文件 `worklog.db`，50 张表，`user_version=2` |
 | 前端 | 原生 JavaScript + **手写语义 CSS** | `static/css/app.css` 929 / `mobile.css` 438 / `point-count.css` 104 行；**⚠️ 本项目没有 Tailwind**（旧说法已作废，实测无 Tailwind 配置/CDN） |
 | JS 模块 | `static/js/` 12 文件 / 4,220 行 | `common.js`(267) 公共工具；`product_row_utils.js`(665) 三页共用 |
@@ -96,51 +96,60 @@ Flask 单用户本地工作台，围绕「事后记账 → 任务流实时管控
 
 ```
 worklog-app/
-├── app.py                  # 应用入口（255 行，工厂 + 登录闸门 + 26 Blueprint 注册 + 操作员上下文 + trace_id）
+├── app.py                  # 应用入口（509 行，工厂 + 登录闸门 + 27 Blueprint 注册 + session cookie 加固 + 启动安全开关）
 ├── logging_setup.py        # 日志初始化（166 行，ContextVar + 线程上下文传播）
-├── models/                 # 数据模型包（23 个 .py，56 个顶层类）
-│   ├── _init.py            # init_db() 建表 + 迁移（1,639 行）
-│   ├── _db.py / __init__.py # get_db() + DB_PATH / re-export
-│   ├── _permissions.py     # Action 枚举(13) + can() 集中校验
-│   ├── orders.py           # 三大订单 14 模型 + UnifiedSearch（2,383 行）
-│   ├── order_placements.py # 摆放图模型（三页 PlacementImage + marks）
-│   ├── _files.py           # 图片文件白名单安全删除
+├── models/                 # 数据模型包（24 个 .py，56 个顶层类，49 张业务表）
+│   ├── _init.py            # init_db() 建表 + 迁移（1,760 行）
+│   ├── _db.py / __init__.py # get_db() + DB_PATH（29 行）/ re-export（79 行）
+│   ├── _paths.py           # 仓库根目录唯一定义处（72 行）★
+│   ├── _files.py           # 图片文件白名单安全删除（56 行，实体实现唯一）★
+│   ├── _permissions.py     # Action 枚举 + can() 集中校验（149 行）
+│   ├── orders.py           # 三大订单 10 模型 + OcrMatchEvent + UnifiedSearch（2,733 行）
+│   ├── order_placements.py # 摆放图统一 Spec（三页同构收敛后，442 行）
 │   ├── inventory.py        # ⭐库存 7 模型（1,422 行；A5 split_by_as_of / stock_map）
-│   ├── qty.py              # ⭐库存 ×10000 定点整数换算层（QTY_SCALE / SQL UDF QT·QTI）
+│   ├── qty.py              # ⭐库存 ×10000 定点整数换算层（QTY_SCALE / SQL UDF QT·QTI，177 行）
 │   ├── category_prompt.py  # 自适应提示词（647 行）
-│   └── basic.py / fire_check.py / notice.py / products.py / piece_conversion.py /
-│       point_count.py / tasks_flow.py / voice_mapping.py / audit.py / audit_query.py /
-│       daily_check.py / stock.py   # 其余业务模型
-├── blueprints/             # 35 个 .py（22 个蓝图文件 → 26 Blueprint 实例 + 13 辅助模块）
-│   ├── ocr_engine.py       # OCR 门面（1,181 行）+ ocr/ 子包（engines/ 5 引擎 + 3 横切模块）
-│   ├── ocr_pipeline.py     # 行级图 OCR 共享层 RecordImageProcessor（437 行，三订单共用）
-│   ├── _helpers.py         # 共享：图片校验 / YPP / 支数换算 / 导入即校验（1,507 行）
-│   ├── stock_posting.py    # ⭐过账服务层（1,211 行；PostingSpec + SPECS 白名单，三页共用写路径）
+│   └── basic.py / fire_check.py / utility_patrol.py / notice.py / products.py /
+│       piece_conversion.py / point_count.py / tasks_flow.py / voice_mapping.py /
+│       audit.py / audit_query.py / daily_check.py / stock.py   # 其余业务模型
+├── blueprints/             # 52 个 .py（23 个蓝图文件 → 27 Blueprint 实例 + 18 辅助模块 + 10 个 ocr/ 子包）
+│   ├── ocr_engine.py       # OCR 门面（1,575 行）+ ocr/ 子包（engines/ 6 引擎 + 3 横切模块，3,829 行）
+│   ├── ocr_pipeline.py     # 行级图 OCR 共享层 RecordImageProcessor（511 行，三订单共用）
+│   ├── ocr_review.py       # ⭐/ocr-review 样本审核页 + 决策 API（314 行）★ 2026-12-14
+│   ├── _helpers.py         # 共享：图片校验 / YPP / 支数换算 / 导入即校验（1,603 行）
+│   ├── _order_api_common.py# ⭐三单共享 REST 实现（603 行，8 个端点形状收敛为一份）★ 2026-12-16
+│   ├── _order_write_gate.py# ⭐三单写端点角色门（101 行，表驱动）★ 2026-12-16
+│   ├── _perm.py            # ⭐角色判定 helper（62 行）★
+│   ├── _placement_common.py# ⭐摆放图家族统一实现（464 行）★
+│   ├── _record_page_common.py # 页面级公共计算（103 行）★
+│   ├── _upload_sign.py     # ⭐上传图片 URL 签名（89 行）★
+│   ├── stock_posting.py    # ⭐过账服务层（1,359 行；PostingSpec + SPECS 白名单，三页共用写路径）
 │   ├── stock_counting.py / stock_zeroing.py / inventory_engine.py  # 盘点 / 归零 / 折算引擎
 │   ├── voice_*.py          # 语音三档管线（pipeline / baidu / llm / fuzzy）
-│   ├── shipping.py(2,653) / inbound.py(1,989) / loading.py(1,783)  # 三大订单页
+│   ├── shipping.py(2,101) / inbound.py(1,642) / loading.py(1,319)  # 三大订单页
 │   └── stock*.py / task_flow.py / point_count.py / audit.py / ...  # 其余蓝图
-├── templates/              # 62 个 Jinja2 模板（52 主 + 10 mobile/，27,621 行）
-│   ├── shipping-records.html(2,647) / inbound-records.html(2,421) / loading-orders.html(1,963)
-│   ├── _record_image_script.html(1,186)  # ⭐三页共用行级图 JS（31 具名函数）
-│   ├── _smart_add_modal.html(1,773)      # 共享智能添加弹框（OCR + 文本）
-│   ├── _stock_posting_modal.html(777)    # 共享过账弹框（三页共用，window.STOCK_BIZ 参数化）
+├── templates/              # 63 个 Jinja2 模板（53 主 + 10 mobile/，27,115 行）
+│   ├── shipping-records.html(2,228) / inbound-records.html(2,016) / loading-orders.html(1,763)
+│   ├── _record_image_script.html(1,181)  # ⭐三页共用行级图 JS（32 具名函数）
+│   ├── _smart_add_modal.html(1,793)      # 共享智能添加弹框（OCR + 文本）
+│   ├── _stock_posting_modal.html(871)    # 共享过账弹框（三页共用，window.STOCK_BIZ 参数化）
 │   ├── _placement_count_modal.html(102) / _ypp_review_include.html(166) / _image_upload_modal.html(432)
 │   ├── help.html(688)  # 📘 使用手册页（功能地图 + 5 条 SOP + FAQ，统计实时查库）
-│   └── mobile/         # 10 个移动端页面（1,501 行）
-├── static/                 # js 12 文件 4,220 行；css 3 文件 1,471 行；vendor/opencv.js 本地化（9.9 MB）
-├── upload/YYYY-MM/         # 用户上传图片，按月分组（13,048 张图片，~3 GB）
+│   ├── ocr-review.html(300)  # ⭐OCR 样本审核页 ★ 2026-12-14
+│   └── mobile/         # 10 个移动端页面（1,544 行）
+├── static/                 # js 15 文件 4,777 行；css 4 文件 1,841 行；vendor/opencv.js 本地化（9.9 MB）
+├── upload/YYYY-MM/         # 用户上传图片，按月分组（9 个目录 / 16,288 个文件）
 │                           # ⚠️ 铁律：只增不删。任何脚本/命令都不许删这里的文件（见踩坑点）
 ├── log/YYYYMM/             # 业务日志（OCR/AI 落盘，按天分文件）
-├── tests/                  # 147 个测试文件 / 30,330 行（+ 14 个 jsdom 渲染脚本 + fixtures）
-├── tools/                  # 主程序引用的工具代码（被 app/blueprints/models/tests 真实 import）
+├── tests/                  # 186 个测试文件 / 38,565 行（+ 21 个 jsdom 渲染脚本 + fixtures 132 个素材；L2 清单 629 条）
+├── tools/                  # 主程序引用的工具代码（37 顶层 + recovery/ 10；被 app/blueprints/models/tests 真实 import）
 ├── scratchtools/           # 一次性代码 + 文档维护工具（gitignored）：建档脚本 / 对账 / 快照刷新
 ├── docs/
 │   ├── guide/              # 活文档：database.md / 关键实现细节.md / 后端接口.md
 │   ├── reference/          # 介绍与规划：功能亮点.md / roadmap.md / 任务流M1手册.md
 │   ├── runbook/            # 操作流程：商品档案批量维护SOP.md
 │   ├── history/            # 归档快照（日期写文件内首行）
-│   └── superpowers/        # 技术设计方案与实施计划（specs/ + plans/）
+│   └── superpowers/        # 技术设计方案与实施计划（specs/ + plans/，★ 规划稿非现状）
 ├── sql/                    # SQL 脚本（new.sql 商品分类标准源 / new_sqlite.sql 导入脚本 + 历史产物）
 ├── CLAUDE.md               # AI 协作指南（权威现状）
 ├── 开发说明README.MD       # 本文档（人类工程手册）
@@ -156,9 +165,9 @@ worklog-app/
 
 ### 4.1 路由规模
 
-- **26 个 Blueprint 实例**（22 个蓝图 .py 文件 → 部分文件注册 2 个，如 `stock.py` / `point_count.py` / `stock_count.py` 各含 `bp` + `bp_api`）
-- **303 个端点方法 / 301 条 rule**（2026-12-05 快照）；静态扫描 `@*.route` 计数 300
-- 页面路由 73 条（含 `/m/*`），REST API 规则 156 条
+- **27 个 Blueprint 实例**（23 个蓝图 .py 文件 → 部分文件注册 2 个，如 `stock.py` / `point_count.py` / `stock_count.py` / `stock_zero.py` 各含 `bp` + `bp_api`）
+- **310 个端点方法 / 308 条 rule**（2026-12-23 快照，`create_app().url_map` 口径，扣 Flask 自动补的 HEAD/OPTIONS）；蓝图装饰器 AST 口径 250 个端点函数
+- 页面路由 74 条（含 `/m/*`），`/api/` 规则 105 条（装饰器口径）
 
 逐端点详细说明见 [`docs/guide/后端接口.md`](docs/guide/后端接口.md)（唯一详述源，含接口设计原则 10 条）。**三页同构、主键隔离**是硬约定：出货 / 入库 / 装柜端点结构完全同构，但图片表与标记表各自独立。
 
@@ -175,7 +184,7 @@ worklog-app/
 | 审计 + OCR | 4 | audit_log / ocr_match_event / ocr_event_audit / category_prompts |
 | 独立点数 / 日终 / 语音 | 5 | point_count_* / daily_order_check / voice_phrase_mapping |
 
-**实测行数（2026-12-11）**：`product` 2,119 · `shipping_records` 4,069 · `inbound_records` 1,303 · `loading_order_records` 138 · `shipping_images` 9,733（其中 copy_paper_label 88 / placement 3,188）· `audit_log` 23,991 · `ocr_match_event` 5,534 · `category_prompts` 215 · `stock_ledger` 1,044 · `product_stock` 646（617 已启用）· `stock_postings` 145 · `stock_counts` 98 · `piece_conversions` 16 · YPP 码基规则 41 · `staff` 54 · `voice_phrase_mapping` 0（仍靠 RapidFuzz 兜底）。
+**实测行数（2026-12-23）**：`product` 2,125 · `shipping_records` 4,354 · `inbound_records` 1,390 · `loading_order_records` 138 · `shipping_images` 10,780（其中 copy_paper_label 100 / placement 3,658）· `audit_log` 26,586 · `ocr_match_event` 6,260 · `category_prompts` 216 · `stock_ledger` 1,608 · `product_stock` 802（769 已启用）· `stock_postings` 262 · `stock_counts` 143 · `piece_conversions` 16 · `staff` 54 · `voice_phrase_mapping` 0（仍靠 RapidFuzz 兜底）。
 
 **三条跨表口径**（细节去 [`docs/guide/database.md`](docs/guide/database.md)）：
 
@@ -197,8 +206,8 @@ worklog-app/
 |------|------|------|------|
 | 页面路径 | `/shipping-records` | `/inbound-records` | `/loading-orders` |
 | 移动端 | `/m/shipping-today` | `/m/inbound-today` | `/m/loading-today` |
-| 模板行数 | 2,647 | 2,421 | 1,963 |
-| Blueprint 行数 | 2,653 | 1,989 | 1,783 |
+| 模板行数 | 2,228 | 2,016 | 1,763 |
+| Blueprint 行数 | 2,101 | 1,642 | 1,319 |
 | 订单字段 | date/customer/order_num | date/supplier | date/customer/order_num |
 | 自适应提示词 | ✅ 注入 | ✅ 注入 | ❌ 不注入（`with_supplement=False`） |
 | YPP 核查页 | ✅ | ✅ | ✅ |
@@ -444,14 +453,17 @@ worklog-app/
 | 文件 | 行数 | 引入位置 | 用途 |
 |------|------|----------|------|
 | `_image_upload_modal.html` | 432 | 三大订单页 | 订单级 + record 级图片上传（粘贴/选文件/旋转 90°） |
-| `_smart_add_modal.html` | 1,773 | 三大订单页 | 智能添加明细：📷 AI 图片识别（四引擎可选，默认 PaddleOCR+MiniMax）+ 📝 文本输入 |
-| `_record_image_script.html` | 1,186 | 三大订单页 | 行级图所有交互：徽章列动态插入、异步 OCR+AI、人工确认、re-ocr/fuzzy/ai-judge/ocr-detail |
+| `_smart_add_modal.html` | 1,793 | 三大订单页 | 智能添加明细：📷 AI 图片识别（四引擎可选，默认 PaddleOCR+MiniMax）+ 📝 文本输入 |
+| `_record_image_script.html` | 1,181 | 三大订单页 | 行级图所有交互：徽章列动态插入、异步 OCR+AI、人工确认、re-ocr/fuzzy/ai-judge/ocr-detail |
 | `_placement_count_modal.html` | 102 | 三大订单页 | 摆放图交互式清点弹框（三页共用） |
-| `_stock_posting_modal.html` | 777 | 三大订单页 | 过账弹框 + 冲销二次确认（参数化 `window.STOCK_BIZ`） |
+| `_stock_posting_modal.html` | 871 | 三大订单页 | 过账弹框 + 冲销二次确认（参数化 `window.STOCK_BIZ`） |
 | `_voice_input_modal.html` | 129 | 出货页 | 语音录入弹框 |
 | `_ypp_review_include.html` | 166 | 三页 YPP 核查页 | 共享 YPP 核查逻辑 + 样式（三页 YPP 页都只是壳） |
 
-**前端模块**（`static/js/` 12 文件 / 4,220 行）：`common.js`(267) 公共工具 + 页内确认框；`product_row_utils.js`(665) 三页共用；`placement_count.js`(805) 摆放图三页共用；`no_ai_label.js`(68) 免 AI 标签图（出货+装柜）；`voice_input.js`(285)；`point-count.js`(313) + `point-count-list.js`；5 个 `mobile_*.js`。
+**前端模块**（`static/js/` 15 文件 / 4,777 行）：`common.js`(267) 公共工具 + 页内确认框；`product_row_utils.js`(731) 三页共用；
+`placement_count.js`(807) 摆放图三页共用；`no_ai_label.js`(68) 免 AI 标签图（三页）；`voice_input.js`(285)；
+`record_note_modal.js`(271) 备注弹框三页共用 ★；`ai_batch_add.js`(123) AI 批量添加 ★；`verdict_modal.js`(92) 人工判定五分类弹框 ★；
+`point-count.js`(313) + `point-count-list.js`(79)；5 个 `mobile_*.js`。
 
 ⚠️ 图标函数（`mismatchIcon` / `invalidQtyIcon`）仍各页本地保留——各页可见口径不同，属产品决定，未统一。
 
@@ -659,7 +671,7 @@ ROLE_OPTIONS = [司机, 调度, 搬运, 打码, 仓管, 文员]
 _VALID_ENGINES = {moonshot, paddleocr, deepseek, minimax, paddleocr_minimax}
 ```
 
-## 附录 B：模型类速查（56 个顶层类 / 23 个 .py）
+## 附录 B：模型类速查（56 个顶层类 / 24 个 .py）
 
 | 文件 | 类 | 用途 |
 |------|------|------|
@@ -705,4 +717,6 @@ python -X utf8 tools/audit_claude_md_section_f.py
 ```
 
 > ⚠️ `scratchtools/_audit_claude_md.py` 会 `create_app()` 触发 `init_db()`（**写操作**），别当刷新命令用。
-> 本文档以 **2026-12-11** 实测为准；数字随开发漂移，判断一致性以实测为准。
+> ⚠️ `scratchtools/_refresh_database_md_rows.py` 的行数刷新是**按结构正则匹配**（2026-12-23 改），
+> 不再写死旧值断言 —— 数字漂了不会「断言失败」，只会把新值写回去。
+> 本文档以 **2026-12-23** 实测为准；数字随开发漂移，判断一致性以实测为准。
