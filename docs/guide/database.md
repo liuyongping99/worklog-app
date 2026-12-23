@@ -23,7 +23,7 @@
 | [3. 独立点数](#3-独立点数表) | `point_count_sessions` / `point_count_images` / `point_count_marks`（3 张） |
 | [4. 商品主数据](#4-商品主数据) | `product` / `product_units` / `product_categories`（产品分类表） / `piece_conversions`（4 张） |
 | [5. 库存](#5-库存多仓--入库过账) | `warehouses` / `product_stock` / `stock_ledger` / `stock_postings` / `stock_posting_skips` / `stock_counts` / `stock_count_items`（7 张） |
-| [6. 审计与 OCR 事件](#6-审计--ocr-事件) | `audit_log` / `ocr_match_event` / `category_prompts`（3 张） |
+| [6. 审计与 OCR 事件](#6-审计--ocr-事件) | `audit_log` / `ocr_match_event` / `category_prompts` / `label_bg_color_rules`（4 张） |
 | [7. 任务流](#7-任务流表) | `staff` / `vehicles` / `tasks` / `task_items` / `task_images` / `task_events`（6 张） |
 | [8. 基础记录与杂项](#8-基础记录与杂项) | 12 张 |
 | [9. 水电巡检](#9-水电巡检2026-12-新增) | `utility_patrols` / `utility_patrol_images`（2 张） |
@@ -427,6 +427,13 @@
 字段：`id` / `scope` NN（`category` / `spec`）/ `category_code` / `spec_pattern` / `product_name_keyword` / `prompt_text` NN / `source_event_id` → `ocr_match_event.id` / `source_ocr_text` / `source_ai_status` / `source_human_status` / `status` NN 默认 `active` / `created_at` NN。
 **索引**：`idx_cat_prompts_category` / `idx_cat_prompts_spec`。
 `compose_for_record()` / `classify_record()` 注入 AI 比对 prompt。
+
+### `label_bg_color_rules` — 缺色标签背景色→审核确认颜色映射（2026-12-23）
+
+**行数**：0（新表，审核通过后自动累积）　**模型**：`LabelBgColorRule`（`models/label_bg_color.py`）
+字段：`id` / `product_name_keyword` NN（品名包含匹配关键词）/ `bg_color` NN（`black` / `white`）/ `approved_color` NN（审核确认颜色，如「白色」）/ `source` NN 默认 `manual`（`manual` / `manual_verify`）/ `source_event_id` → `ocr_match_event.id` / `status` NN 默认 `active`（`active` / `archived`）/ `created_at` NN / `updated_at` NN。
+**约束**：`UNIQUE(product_name_keyword, bg_color)`；索引 `idx_label_bg_color_match(bg_color, status)`。
+**口径**：`detect_bg_color()` 仍只检测黑/白；`extract_ocr()` 拼 `[标签背景: 黑色/白色]`；人工审核通过时 `_order_api_common.api_manual_verify_image()` 从明细规格抽颜色词自动 upsert；`ocr_pipeline.classify()` 按最长品名关键词命中后在 `supplement_prompt` 末尾追加「【已审核确认颜色】…以「X」为准」，不改 `COMPARE_PROMPT` 主文本。维护页 `/manage/label-bg-color-rules`。
 
 ---
 

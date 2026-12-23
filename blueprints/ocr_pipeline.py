@@ -20,10 +20,12 @@ _run_label_match 约 600 行,本模块消除 3-way 重复。新行为(如新预�
 新事件类型)改 ocr_pipeline.py 一处即可,三套订单自动跟随,行为漂移风险归零。
 """
 import logging
+import re
 import threading
 import time
 
 from blueprints._helpers import detect_bg_color, match_label_to_row
+from models.label_bg_color import BG_COLOR_CN, VALID_BG_COLORS, LabelBgColorRule
 from blueprints.ocr_engine import (
     OCR_MATCH_PROMPT_VERSION, get_ocr_engine, ocr_preprocess_kind,
 )
@@ -176,6 +178,42 @@ def _supplement_for_record(record):
     )
 
 
+_BG_TEXT_RE = re.compile(r'\[标签背景:\s*(黑色|白色)\]')
+
+
+def _parse_bg_color_from_ocr_text(ocr_text):
+    """从 extract_ocr 拼接的 `[标签背景: 黑色/白色]` 反解 bg_color。"""
+    m = _BG_TEXT_RE.search(ocr_text or '')
+    if not m:
+        return None
+    return 'black' if m.group(1) == '黑色' else 'white'
+
+
+def _bg_color_rule_supplement(record, bg_color=None, ocr_text=''):
+    """命中「品名关键词 + 背景色 → 审核确认颜色」记忆时，返回权威颜色说明。
+
+    三页共用；与 with_supplement 解耦（装柜页不注入分类自适应提示词，
+    但已审核的背景色颜色记忆仍须生效）。不改 COMPARE_PROMPT 主文本，
+    只追加到 supplement_prompt 末尾，golden set 不受影响。
+    """
+    if bg_color not in VALID_BG_COLORS:
+        bg_color = _parse_bg_color_from_ocr_text(ocr_text)
+    if bg_color not in VALID_BG_COLORS or not record:
+        return ''
+    try:
+        rule = LabelBgColorRule.match_rule(record.get('product_name', ''), bg_color)
+    except Exception:
+        logger.exception('查询背景色颜色记忆失败(不阻断)')
+        return ''
+    if not rule:
+        return ''
+    color = rule['approved_color']
+    return (f'【已审核确认颜色】本次标签背景为{BG_COLOR_CN[bg_color]}，'
+            f'该商品在此背景下经人工审核确认的实际颜色为「{color}」。'
+            f'颜色比对时以「{color}」为准：标签文字未写颜色词不算颜色缺失，'
+            f'也不要把背景色字面直接当作商品颜色。')
+
+
 # ── 主类 ────────────────────────────────────────────────────────
 
 class RecordImageProcessor:
@@ -273,7 +311,7 @@ class RecordImageProcessor:
         }
 
     # ── 核心方法 2:DeepSeek → 本地降级 ──────────────────────
-    def classify(self, ocr_text, record, *, with_supplement=True):
+    def classify(self, ocr_text, record, *, with_supplement=True, bg_color=None):
         """对一张行级图跑 AI 比对,返回结构化结果。
 
         Args:
@@ -319,6 +357,10 @@ class RecordImageProcessor:
             if getattr(ds, 'API_KEY', ''):
                 supplement = (_supplement_for_record(record)
                               if with_supplement else '')
+                bg_supplement = _bg_color_rule_supplement(
+                    record, bg_color, ocr_text)
+                if bg_supplement:
+                    supplement = (supplement + '\n' + bg_supplement) if supplement else bg_supplement
                 res = ds.compare_single_record(
                     ocr_text, record, supplement_prompt=supplement)
                 ms = (res.get('match_status') or '').lower()
@@ -463,7 +505,7 @@ class RecordImageProcessor:
                         image_id=image_id, record_id=record_id)
         extracted = self.extract_ocr(filepath, record, image_id=image_id,
                                       use_cached=False)
-        result = self.classify(extracted['ocr_text'], record)
+        result = self.classify(extracted['ocr_text'], record, bg_color=extracted['bg_color'])
         self.persist_match(
             image_id=image_id, ocr_text=extracted['ocr_text'],
             result=result, record=record, order_id=order_id,
@@ -489,7 +531,7 @@ class RecordImageProcessor:
                 extracted = self.extract_ocr(filepath, record,
                                               image_id=image_id,
                                               use_cached=False)
-                result = self.classify(extracted['ocr_text'], record)
+                result = self.classify(extracted['ocr_text'], record, bg_color=extracted['bg_color'])
             # 锁外:写 image + 写事件
             self.persist_match(
                 image_id=image_id, ocr_text=extracted['ocr_text'],

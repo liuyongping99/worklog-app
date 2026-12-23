@@ -1080,6 +1080,25 @@ def _init_db_impl(conn):
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_cat_prompts_category ON category_prompts(scope, category_code, status)')
     cursor.execute('CREATE INDEX IF NOT EXISTS idx_cat_prompts_spec ON category_prompts(scope, category_code, spec_pattern, status)')
 
+    # ── 缺色标签 · 背景色→审核确认颜色映射（2026-12-23） ──
+    # 人工审核通过后自动记忆 (品名关键词, 背景色 → 审核确认颜色)，
+    # 下次同品名同背景色比对时以记忆颜色为准；维护页可人工改/停/删。
+    cursor.execute('''
+        CREATE TABLE IF NOT EXISTS label_bg_color_rules (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            product_name_keyword TEXT NOT NULL,      -- 品名包含匹配关键词
+            bg_color TEXT NOT NULL,                  -- 'black' | 'white'
+            approved_color TEXT NOT NULL,            -- 审核确认颜色('黑色'/'白色'/...)
+            source TEXT NOT NULL DEFAULT 'manual',   -- 'manual' | 'manual_verify'
+            source_event_id INTEGER,                 -- 来源 human_verify 事件 id
+            status TEXT NOT NULL DEFAULT 'active',   -- 'active' | 'archived'
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            UNIQUE(product_name_keyword, bg_color)
+        )
+    ''')
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_label_bg_color_match ON label_bg_color_rules(bg_color, status)')
+
     cursor.execute('''
         CREATE TABLE IF NOT EXISTS shipping_records (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

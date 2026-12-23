@@ -26,6 +26,7 @@ from .inventory import (
 from .audit import AuditLog
 from .audit_query import OcrEventAudit
 from .category_prompt import CategoryPrompt, classify_record
+from .label_bg_color import LabelBgColorRule, extract_color_from_spec
 from .voice_mapping import VoiceMapping
 from .daily_check import DailyOrderCheck
 
@@ -49,6 +50,8 @@ __all__ = [
     'OcrEventAudit',
     'CategoryPrompt',
     'classify_record',
+    'LabelBgColorRule',
+    'extract_color_from_spec',
     'VoiceMapping',
     'DailyOrderCheck',
 ]

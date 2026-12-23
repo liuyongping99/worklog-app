@@ -34,6 +34,7 @@ from blueprints._helpers import (
     compute_placement_expected_zhi, parse_loose_yards,
     validate_weight_unit,
     check_same_warehouse,
+    check_reversed_warehouse,
     save_one_uploaded_file as _save_one_uploaded_file,
     save_one_base64_image as _save_one_base64_image,
     compute_daily_check_status,  # 2026-10-26: 日终盘点状态判定
@@ -1658,6 +1659,20 @@ def shipping_records_ai_recognize():
                 'to_warehouse': _tw,
                 'same_warehouse': True,
             }), 400
+
+        # 【2026-12-22】反向仓库流转预警:田心仓 → 芙蓉仓。用户拍板只预警不拦截,
+        # 所以照常返回识别结果,额外带 warehouse_warning 让前端在核对完 OCR 后弹框。
+        _rw = check_reversed_warehouse(result, '出货订单')
+        if _rw:
+            _err, _hint, _fw, _tw = _rw
+            current_app.logger.warning(
+                'AI-识别 仓库方向反向预警: from=%r to=%r', _fw, _tw)
+            result['warehouse_warning'] = {
+                'error': _err,
+                'hint': _hint,
+                'from_warehouse': _fw,
+                'to_warehouse': _tw,
+            }
 
         # 【2026-09-15】重复检测:对照订单已有明细,对重复项标 duplicate=true,
         # 前端智能添加弹框渲染红色 ⚠️ 警示,让用户手动核对而不是盲目批量入库。

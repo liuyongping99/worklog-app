@@ -276,6 +276,7 @@
                     <a href="/products" class="{% if request.endpoint == 'products' %}active{% endif %}">📦 产品管理</a>
                     <a href="/piece-conversions" class="{% if request.endpoint == 'products.piece_conversions' %}active{% endif %}">🧮 件数换算</a>
                     <a href="{{ url_for('manage_category_prompts.manage_page') }}" class="{% if request.endpoint == 'manage_category_prompts.manage_page' %}active{% endif %}">📚 分类提示词</a>
+                    <a href="{{ url_for('manage_label_bg_color.manage_page') }}" class="{% if request.endpoint == 'manage_label_bg_color.manage_page' %}active{% endif %}">🎨 缺色标签颜色映射</a>
                 </div>
             </li>
             <li class="nav-dropdown">

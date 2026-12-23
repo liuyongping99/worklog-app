@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""人工核查四分类 verdict 留痕回归（2026-12-19）。
+"""人工核查五分类 verdict 留痕回归（2026-12-19 建，2026-12-23 增 no_color_on_label）。
 
 三页共用 _order_api_common.api_manual_verify_image：
-  - verdict 四值枚举写进 human_verify 事件
+  - verdict 五值枚举写进 human_verify 事件
   - ocr_error 额外写 ocr_review_decisions.json（golden set 源）
   - 非法 verdict 400；不传 verdict 兼容旧行为
   - ocr-detail 响应体不含 verdict（契约冻结）
@@ -85,7 +85,8 @@ class ManualVerifyVerdictTests(unittest.TestCase):
         return dict(r) if r else None
 
     def test_verdict_written_to_event(self):
-        for v in ('ocr_error', 'ai_compare_error', 'business_pass', 'handwritten'):
+        for v in ('ocr_error', 'ai_compare_error', 'business_pass', 'handwritten',
+                  'no_color_on_label'):
             with self.subTest(verdict=v):
                 status, body = self._verify(v)
                 self.assertEqual(status, 200, body)
@@ -107,7 +108,8 @@ class ManualVerifyVerdictTests(unittest.TestCase):
         self.assertEqual(rec['reason'] if 'reason' in rec else rec['note'], '测试判定')
 
     def test_other_verdicts_do_not_write_decisions(self):
-        for v in ('ai_compare_error', 'business_pass', 'handwritten'):
+        for v in ('ai_compare_error', 'business_pass', 'handwritten',
+                  'no_color_on_label'):
             with self.subTest(verdict=v):
                 self._verify(v)
                 exists = os.path.exists(self.decisions_path)

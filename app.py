@@ -443,6 +443,7 @@ def create_app():
     from blueprints.ocr_review import bp as ocr_review_bp
     from blueprints.voice import bp as voice_bp
     from blueprints.category_prompts_manage import bp as cat_prompt_manage_bp
+    from blueprints.label_bg_color import bp as label_bg_color_bp
     from blueprints.mobile_shipping import bp as mobile_shipping_bp
     from blueprints.point_count import bp as point_count_bp, bp_api as point_count_api_bp
     # 阶段 2:库存查询(只读)—— bp 走页面 /stock,bp_api 走 /api/v1/{warehouses,stock}
@@ -472,6 +473,7 @@ def create_app():
     app.register_blueprint(ocr_review_bp)
     app.register_blueprint(voice_bp)
     app.register_blueprint(cat_prompt_manage_bp)
+    app.register_blueprint(label_bg_color_bp)
     app.register_blueprint(mobile_shipping_bp)
     app.register_blueprint(point_count_bp)
     app.register_blueprint(point_count_api_bp)

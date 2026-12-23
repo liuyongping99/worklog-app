@@ -1581,5 +1581,23 @@ def check_same_warehouse(result, biz_label='出货订单'):
     return (error, hint, fw, tw)
 
 
+def check_reversed_warehouse(result, biz_label='出货订单'):
+    """判定识别结果是否为「田心仓 → 芙蓉仓」反向流转,是则返回 (error, hint, fw, tw)。
+
+    出货订单正常方向固定为芙蓉仓 → 田心仓。2026-12-22 用户拍板:反向流转
+    只做醒目预警,不阻断明细添加(与 check_same_warehouse 的硬拦截不同)。
+    当前只在出货蓝图 ai-recognize 调用,入库/装柜口径不变。
+
+    返回 None 表示未检出(缺字段 / 非田心→芙蓉 / 空格标点差异已归一化)。
+    """
+    fw, tw = extract_warehouses_from_result(result)
+    if normalize_warehouse(fw) != '田心仓' or normalize_warehouse(tw) != '芙蓉仓':
+        return None
+    error = f'{biz_label}仓库方向不对:检测到发货仓库「{fw}」、收货仓库「{tw}」'
+    hint = (f'{biz_label}正常应为芙蓉仓 → 田心仓。'
+            '请检查单据是否录错,确认后再把明细加入订单。')
+    return (error, hint, fw, tw)
+
+
 # 公开别名(去掉下划线,供订单蓝图外部导入)
 validate_weight_unit = _validate_weight_unit_for_record

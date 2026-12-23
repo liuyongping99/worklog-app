@@ -32,6 +32,9 @@ var SMART_ADD_API = '{{ smart_add_api }}';
 var _smartAddApi = SMART_ADD_API;
 var _smartAiImageFile = null, _smartAiItems = [], _smartDocNumber = '', _smartCustomer = '';
 var _smartFillOrderPk = null, _smartFillOrderId = null;
+// 2026-12-22:出货单反向仓库流转(田心仓→芙蓉仓)只预警不拦截,识别结果带回来后
+// 暂存到这里,等 OCR 两栏对照确认完再弹框,避免和对照弹框叠在一起。
+var _smartWarehouseWarning = null;
 
 // 共享的批量添加 + 局部刷新:submitAiResults(AI 识别后)和 submitSmartFill(文本解析后)
 // 都调它,把 items 数组 POST 到 /records/batch,然后 appendChild 新 tr 到对应订单的 tbody。
@@ -284,6 +287,18 @@ window.openSmartFill = function(orderPk, orderDate, orderCustomer) {
 };
 // 2026-09-18: 临时两栏对照弹框(OCR 原文 vs AI 结构化) — 防相邻行数量串错
 var _smartAiOcrText = '';
+// 2026-12-22 出货单仓库方向预警:田心仓 → 芙蓉仓。只提示,不阻断继续添加。
+function showWarehouseWarningIfAny() {
+    var w = _smartWarehouseWarning;
+    if (!w) return;
+    _smartWarehouseWarning = null;  // 每次识别只弹一次
+    var msg = '⚠️ 仓库方向不对\n\n'
+        + '发货仓库：' + (w.from_warehouse || '?') + '\n'
+        + '收货仓库：' + (w.to_warehouse || '?') + '\n\n'
+        + (w.hint || '出货单应为芙蓉仓 → 田心仓，请核对单据。');
+    confirmDialog(msg, function () { /* 用户已读;不改任何状态,继续添加明细 */ },
+                  { title: '仓库方向不对', okText: '知道了', hideCancel: true, danger: true });
+}
 function showOcrVerify(items, ocrText) {
     // 2026-09-18: OCR 原文移到独立 tab 显示(带行号标号,方便核对)
     var ocrEl = document.getElementById('ocrRawContent');
@@ -325,6 +340,7 @@ function _continueAfterOcrVerify() {
     renderAiResults(_smartAiItems);
     document.getElementById('aiResultArea').classList.add('show');
     document.getElementById('aiAddBtn').disabled = false;
+    showWarehouseWarningIfAny();
 }
 window.closeOcrVerify = function() {
     document.getElementById('ocrVerifyModal').style.display = 'none';
@@ -380,6 +396,7 @@ window.onAiEngineChange = function() {
 
 function resetAiState() {
     _smartAiImageFile = null; _smartAiItems = []; _smartDocNumber = ''; _smartCustomer = '';
+    _smartWarehouseWarning = null;
     var els = ['aiPreview','aiPreviewImg','aiImageFile','aiLoading','aiResultArea','aiResultBody','aiAddBtn','aiUploadArea'];
     document.getElementById('aiPreview').classList.remove('show');
     document.getElementById('aiPreviewImg').src = '';
@@ -621,6 +638,7 @@ function submitAiRecognize() {
     .then(function(r) { return r.json(); })
     .then(function(data) {
         document.getElementById('aiLoading').classList.remove('show');
+        if (data.success) _smartWarehouseWarning = data.warehouse_warning || null;
         if (data.success && data.items && data.items.length > 0) {
             _smartAiItems = data.items; _smartDocNumber = data.doc_number || ''; _smartCustomer = data.customer_name || '';
             _smartAiOcrText = data.ocr_text || '';  // 2026-09-18: 两栏对照弹框用
@@ -637,6 +655,7 @@ function submitAiRecognize() {
                 document.getElementById('aiAddBtn').disabled = false;
             }
             pageToast('AI 未能从图片中识别到商品信息，请尝试其他图片或手动输入。', 'warn');
+            showWarehouseWarningIfAny();
         } else if (data.same_warehouse) {
             // 【2026-10-21】同仓库流转拦截:出货订单默认芙蓉仓 → 田心仓,
             // 单据两个仓库相同说明没有真实货物位移,禁止凭空记一笔出货。

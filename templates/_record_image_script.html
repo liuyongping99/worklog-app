@@ -692,8 +692,8 @@ window.recordImageUploaded = function(data, recordPk, orderPk) {
     if (imgBtn) imgBtn.classList.add('has-image');
 };
 
-// 12a. _submitConfirmWithVerdict — 「✓确认通过」点击入口（2026-12-19 四分类弹框）
-// 优先弹四选一判定框（verdict_modal.js）；模块未加载时回退旧行为（直接 verified:true）。
+// 12a. _submitConfirmWithVerdict — 「✓确认通过」点击入口（2026-12-19 五分类弹框）
+// 优先弹五选一判定框（verdict_modal.js）；模块未加载时回退旧行为（直接 verified:true）。
 function _submitConfirmWithVerdict(imgId, btn) {
     if (typeof window.openVerdictModal === 'function') {
         window.openVerdictModal(imgId, btn, function () {

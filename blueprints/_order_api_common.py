@@ -48,13 +48,13 @@ from blueprints._helpers import (
 )
 from blueprints.ocr_log import set_log_context
 from blueprints._perm import Action, has
-from models import OcrMatchEvent, Product
+from models import LabelBgColorRule, OcrMatchEvent, Product
 from models._db import get_db
 from models.audit import AuditLog
 
-# 人工核查四分类（2026-12-19）：三页弹框把「翻绿牌」动作细分成四类留痕。
+# 人工核查五分类（2026-12-19 建，2026-12-23 增 no_color_on_label）：三页弹框把「翻绿牌」动作细分成五类留痕。
 # 只有 ocr_error 会额外写 ocr_review_decisions.json（供 golden set 同步脚本读）。
-VALID_VERDICTS = ('ocr_error', 'ai_compare_error', 'business_pass', 'handwritten')
+VALID_VERDICTS = ('ocr_error', 'ai_compare_error', 'business_pass', 'handwritten', 'no_color_on_label')
 
 
 def _write_ocr_error_decision(event_id, reviewer, note):
@@ -253,7 +253,7 @@ def register_order_api_endpoints(bp, spec: OrderApiSpec):
     def api_manual_verify_image(image_id):
         """人工覆盖 AI 比对结果(把红牌标记为已确认)→ 200
 
-        Body (可选): {"verified": true|false, "reason": "人工核查说明", "verdict": "四分类之一"}，默认 true。
+        Body (可选): {"verified": true|false, "reason": "人工核查说明", "verdict": "五分类之一"}，默认 true。
         副作用:写 <表>.human_verified + 写 human_verify 事件(含 verdict) + 写审计日志。
         verdict ∈ VALID_VERDICTS；ocr_error 额外写 ocr_review_decisions.json 供 golden set 读。
         不传 verdict 时兼容旧行为（视为 business_pass，不写 decisions）。
@@ -289,7 +289,7 @@ def register_order_api_endpoints(bp, spec: OrderApiSpec):
         human_reason = (data.get('reason') or '').strip() or None
         record_pk = img.get('record_pk')
 
-        # 四分类判定（2026-12-19）：前端弹框传 verdict；未传 = 旧行为（业务放行）。
+        # 五分类判定（2026-12-19 建，2026-12-23 增「标签未标明颜色」）：前端弹框传 verdict；未传 = 旧行为（业务放行）。
         # 非法值一律 400，避免悄悄落库成脏枚举。
         verdict = data.get('verdict')
         if verdict is not None:
@@ -317,7 +317,7 @@ def register_order_api_endpoints(bp, spec: OrderApiSpec):
                 human_status='green' if verified else None,  # 取消核查不写状态
                 human_reason=human_reason,
                 human_verified_by=session.get('operator_id'),
-                verdict=verdict,  # 四分类留痕；未传 = NULL（旧行为）
+                verdict=verdict,  # 五分类留痕；未传 = NULL（旧行为）
             )
         except Exception:
             current_app.logger.exception('human_verify 事件写库异常')
@@ -337,6 +337,21 @@ def register_order_api_endpoints(bp, spec: OrderApiSpec):
 
         spec.image_model.set_human_verified(image_id, verified)
 
+        # 2026-12-23: 审核通过自动记忆「背景色 → 审核确认颜色」
+        # 从明细行规格自动抽颜色词，与本次图片已检测的背景色绑定；
+        # 抽不到颜色不写（不臆测）。失败不阻断放行（放行已成立），只记日志 + 审计标注。
+        bg_color_rule = None
+        if verified and img.get('bg_color') and record_pk:
+            try:
+                rec = spec.record_model.get_by_id(record_pk)
+                if rec:
+                    bg_color_rule = LabelBgColorRule.upsert_from_verify(
+                        rec.get('product_name'), rec.get('specification'),
+                        img['bg_color'], event_id=event_id)
+            except Exception:
+                current_app.logger.exception(
+                    '写入背景色颜色记忆失败(不阻断) image_id=%s', image_id)
+
         # OCR错误 → 额外写 ocr_review_decisions.json（golden set 源）。
         # 失败不阻断放行（放行已成立），只记日志 + 审计标注。
         decision_written = None
@@ -348,7 +363,8 @@ def register_order_api_endpoints(bp, spec: OrderApiSpec):
             'manual_verify_image', spec.audit_order_entity, img['order_pk'],
             detail={'image_id': image_id, 'human_verified': 1 if verified else 0,
                     'human_reason': human_reason, 'event_id': event_id,
-                    'verdict': verdict, 'decision_written': decision_written},
+                    'verdict': verdict, 'decision_written': decision_written,
+                    'bg_color_rule': bg_color_rule['id'] if bg_color_rule else None},
         )
         # ⚠️ 响应体保持原样(不返回 human_reason/verdict)—— 契约快照是三单共享实现的
         #    行为基线, 改响应体属于契约变更; 理由的价值在**落库**(审核页可显示),

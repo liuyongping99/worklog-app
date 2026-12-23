@@ -1,7 +1,7 @@
-/* 人工核查四分类弹框（2026-12-19）
+/* 人工核查五分类弹框（2026-12-19 建，2026-12-23 增「标签未标明颜色」）
  * 三页共用；由页面注入 window.VERDICT_MODAL_CFG = {apiPrefix: '/api/v1/xxx-orders'}。
  * 挂载 window.openVerdictModal(imgId, btn, onDone)，共享模板的「✓确认通过」按钮改调它。
- * 选项：ocr_error / ai_compare_error / business_pass / handwritten；
+ * 选项：ocr_error / ai_compare_error / business_pass / handwritten / no_color_on_label；
  * ocr_error 后端会额外写 ocr_review_decisions.json（golden set 源），前端无需填期望。
  */
 (function () {
@@ -11,7 +11,8 @@
     {value: 'ocr_error', label: 'OCR 错误', desc: '识别文本有误 → 自动加入 golden set'},
     {value: 'ai_compare_error', label: 'AI 比对错误', desc: 'OCR 文本对，但比对结论错 → 只留痕'},
     {value: 'business_pass', label: '业务放行', desc: '标签看懂了，按业务实际放行 → 只留痕'},
-    {value: 'handwritten', label: '手写涂改', desc: '涂改手写，OCR 无解 → 只留痕'}
+    {value: 'handwritten', label: '手写涂改', desc: '涂改手写，OCR 无解 → 只留痕'},
+    {value: 'no_color_on_label', label: '标签未标明颜色', desc: '标签上没写颜色，颜色差异不作比对依据 → 只留痕'}
   ];
 
   function cfg() {

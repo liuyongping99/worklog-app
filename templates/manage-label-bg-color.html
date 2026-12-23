@@ -1,0 +1,210 @@
+{% extends 'base.html' %}
+{% block title %}缺色标签颜色映射 · 丰源工作台{% endblock %}
+
+{% block content %}
+<div class="container-fluid py-3">
+  <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3">
+    <div>
+      <h4 class="mb-1">缺色标签 · 背景色颜色映射</h4>
+      <div class="text-muted" style="font-size:12px;">
+        标签不写颜色、靠背景色（黑/白）区分的商品：人工审核通过后自动记下「品名 + 背景色 → 审核确认颜色」，
+        下次提取到相同背景色时以该颜色为准参与 LLM 比对。命中按最长品名关键词优先。
+      </div>
+    </div>
+    <button type="button" class="btn btn-sm btn-primary" onclick="resetRuleForm()">＋ 新增映射</button>
+  </div>
+
+  <div class="card mb-3">
+    <div class="card-body py-3">
+      <form id="bgRuleForm" class="row g-2 align-items-end" onsubmit="return saveRule(event)">
+        <input type="hidden" id="ruleId">
+        <div class="col-md-4">
+          <label class="form-label mb-1" style="font-size:12px;">商品范围（品名包含关键词）</label>
+          <input type="text" class="form-control form-control-sm" id="ruleKeyword" placeholder="如：环保杂胶、白磅布三文治" required>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label mb-1" style="font-size:12px;">标签背景</label>
+          <select class="form-select form-select-sm" id="ruleBg">
+            {% for code, cn in bg_colors.items() %}
+            <option value="{{ code }}">{{ cn }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label mb-1" style="font-size:12px;">审核确认颜色</label>
+          <select class="form-select form-select-sm" id="ruleColor">
+            {% for c in approved_colors %}
+            <option value="{{ c }}">{{ c }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-2">
+          <button type="submit" class="btn btn-sm btn-primary w-100" id="ruleSaveBtn">保存映射</button>
+        </div>
+        <div class="col-md-2">
+          <button type="button" class="btn btn-sm btn-outline-secondary w-100" onclick="resetRuleForm()">清空表单</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-body py-2">
+      <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+        <input type="text" class="form-control form-control-sm" id="filterKeyword"
+               placeholder="按品名关键词或颜色筛选" style="max-width:260px;" oninput="loadRules()">
+        <label class="form-check-label ms-2" style="font-size:12px;">
+          <input class="form-check-input" type="checkbox" id="showArchived" onchange="loadRules()"> 显示已停用
+        </label>
+        <span class="text-muted ms-auto" id="ruleCount" style="font-size:12px;"></span>
+      </div>
+      <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle mb-0">
+          <thead>
+            <tr>
+              <th style="width:22%;">商品范围（品名关键词）</th>
+              <th style="width:10%;">标签背景</th>
+              <th style="width:10%;">确认颜色</th>
+              <th style="width:22%;">来源</th>
+              <th style="width:8%;">状态</th>
+              <th style="width:14%;">更新时间</th>
+              <th style="width:14%;">操作</th>
+            </tr>
+          </thead>
+          <tbody id="ruleTbody">
+            <tr><td colspan="7" class="text-center text-muted py-4">加载中...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+var BG_CN = {{ bg_colors | tojson }};
+var _editingRuleId = null;
+
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+
+function toast(msg, type) {
+  if (typeof pageToast === 'function') pageToast(msg, type || 'info');
+  else alert(msg);
+}
+
+function api(path, method, body) {
+  var opt = {method: method || 'GET', headers: {'Content-Type': 'application/json'}};
+  if (body !== undefined) opt.body = JSON.stringify(body);
+  return fetch(path, opt).then(function (r) { return r.json(); });
+}
+
+function loadRules() {
+  var kw = document.getElementById('filterKeyword').value.trim();
+  var inc = document.getElementById('showArchived').checked ? '1' : '0';
+  api('/api/v1/manage/label-bg-color-rules/list?keyword=' + encodeURIComponent(kw) +
+      '&include_archived=' + inc).then(function (data) {
+    if (!data.success) { toast(data.error || '加载失败', 'error'); return; }
+    document.getElementById('ruleCount').textContent = '共 ' + data.count + ' 条';
+    var tb = document.getElementById('ruleTbody');
+    if (!data.rows.length) {
+      tb.innerHTML = '<tr><td colspan="7" class="text-center text-muted py-4">暂无映射规则</td></tr>';
+      return;
+    }
+    tb.innerHTML = data.rows.map(function (r) {
+      var bg = BG_CN[r.bg_color] || r.bg_color;
+      var src = r.source === 'manual_verify'
+        ? ('审核 #' + (r.source_event_id || '?') + ' 自动写入')
+        : '人工维护';
+      var active = r.status === 'active';
+      var toggle = active ? '停用' : '启用';
+      return '<tr>' +
+        '<td>' + esc(r.product_name_keyword) + '</td>' +
+        '<td>' + esc(bg) + '</td>' +
+        '<td>' + esc(r.approved_color) + '</td>' +
+        '<td class="text-muted" style="font-size:12px;">' + esc(src) + '</td>' +
+        '<td>' + (active
+          ? '<span class="badge bg-success">启用</span>'
+          : '<span class="badge bg-secondary">停用</span>') + '</td>' +
+        '<td class="text-muted" style="font-size:12px;">' + esc(r.updated_at) + '</td>' +
+        '<td>' +
+          '<button type="button" class="btn btn-link btn-sm p-0 me-2" onclick="editRule(' + r.id + ')">编辑</button>' +
+          '<button type="button" class="btn btn-link btn-sm p-0 me-2" onclick="toggleRule(' + r.id + ",'" + r.status + "')" + '>' + toggle + '</button>' +
+          '<button type="button" class="btn btn-link btn-sm p-0 text-danger" onclick="delRule(' + r.id + ')">删除</button>' +
+        '</td></tr>';
+    }).join('');
+  }).catch(function () { toast('请求失败', 'error'); });
+}
+
+function editRule(id) {
+  var kw = document.getElementById('filterKeyword').value.trim();
+  api('/api/v1/manage/label-bg-color-rules/list?keyword=' + encodeURIComponent(kw) +
+      '&include_archived=1').then(function (data) {
+    var r = (data.rows || []).find(function (x) { return x.id === id; });
+    if (!r) { toast('未找到规则 #' + id, 'error'); return; }
+    _editingRuleId = id;
+    document.getElementById('ruleId').value = id;
+    document.getElementById('ruleKeyword').value = r.product_name_keyword;
+    document.getElementById('ruleBg').value = r.bg_color;
+    document.getElementById('ruleColor').value = r.approved_color;
+    document.getElementById('ruleSaveBtn').textContent = '更新映射';
+    window.scrollTo({top: 0, behavior: 'smooth'});
+  });
+}
+
+function resetRuleForm() {
+  _editingRuleId = null;
+  document.getElementById('ruleId').value = '';
+  document.getElementById('ruleKeyword').value = '';
+  document.getElementById('ruleBg').value = 'black';
+  document.getElementById('ruleColor').value = '黑色';
+  document.getElementById('ruleSaveBtn').textContent = '保存映射';
+}
+
+function saveRule(e) {
+  e.preventDefault();
+  var body = {
+    product_name_keyword: document.getElementById('ruleKeyword').value.trim(),
+    bg_color: document.getElementById('ruleBg').value,
+    approved_color: document.getElementById('ruleColor').value
+  };
+  var path = '/api/v1/manage/label-bg-color-rules';
+  var method = 'POST';
+  if (_editingRuleId) {
+    path += '/' + _editingRuleId;
+    method = 'PATCH';
+  }
+  api(path, method, body).then(function (data) {
+    if (!data.success) { toast(data.error || '保存失败', 'error'); return; }
+    toast(_editingRuleId ? '映射已更新' : '映射已保存', 'success');
+    resetRuleForm();
+    loadRules();
+  }).catch(function () { toast('请求失败', 'error'); });
+  return false;
+}
+
+function toggleRule(id, status) {
+  var next = status === 'active' ? 'archived' : 'active';
+  api('/api/v1/manage/label-bg-color-rules/' + id + '/status', 'POST', {status: next})
+    .then(function (data) {
+      if (!data.success) { toast(data.error || '操作失败', 'error'); return; }
+      toast(next === 'active' ? '已启用' : '已停用', 'success');
+      loadRules();
+    }).catch(function () { toast('请求失败', 'error'); });
+}
+
+function delRule(id) {
+  if (!confirm('确定删除这条映射规则？')) return;
+  api('/api/v1/manage/label-bg-color-rules/' + id, 'DELETE')
+    .then(function (data) {
+      if (!data.success) { toast(data.error || '删除失败', 'error'); return; }
+      toast('已删除', 'success');
+      loadRules();
+    }).catch(function () { toast('请求失败', 'error'); });
+}
+
+loadRules();
+</script>
+{% endblock %}

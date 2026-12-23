@@ -221,7 +221,7 @@ worklog-app/
 > 📘 **字段 / 索引 / 外键 / 业务口径 / 行数全在 [`database.md`](docs/guide/database.md)**（按域分组）。
 > 本文件只留表名索引，**不再保存行数** —— 行数随使用漂移，以 docs/guide/database.md 与只读实测为准。
 
-### 表名速查（按域，共 50）
+### 表名速查（按域，共 51）
 
 | 域 | 张数 | 表 |
 | --- | --- | --- |
@@ -230,7 +230,7 @@ worklog-app/
 | 独立点数 | 3 | `point_count_sessions` `point_count_images` `point_count_marks` |
 | 商品主数据 | 4 | `product` `product_units` `product_categories` `piece_conversions` |
 | 库存 | 7 | `warehouses` `product_stock` `stock_ledger` `stock_postings` `stock_posting_skips` `stock_counts` `stock_count_items` |
-| 审计与 OCR 事件 | 3 | `audit_log` `ocr_match_event` `category_prompts` |
+| 审计与 OCR 事件 | 4 | `audit_log` `ocr_match_event` `category_prompts` `label_bg_color_rules` |
 | 任务流 | 6 | `staff` `vehicles` `tasks` `task_items` `task_images` `task_events` |
 | 基础记录与杂项 | 12 | `work_logs` `error_logs` `todo_items` `notices` `notice_images` `vehicle_maintenance` `vehicle_maintenance_images` `fire_checks` `fire_check_images` `stock_out_items` `voice_phrase_mapping` `daily_order_check` |
 | 水电巡检 | 2 | `utility_patrols` `utility_patrol_images` |
@@ -953,7 +953,7 @@ records/batch 131 行 / ai-judge 103 行那一组）语义已分叉，
   → 移动端可选 rotate_deg（90/180/270） Pillow 落盘后再走 OCR
   → PaddleOCR 提取文字 (~2-4s，ocr_preprocess_kind 按品名走 form_nolines/glare/redstamp 三档)
   → 背景色检测 [标签背景: 黑/白]
-  → DeepSeek compare_single_record() 优先（出货 / 入库 自动注入自适应提示词；装柜显式 with_supplement=False）
+  → DeepSeek compare_single_record() 优先（出货 / 入库 自动注入自适应提示词；装柜显式 with_supplement=False；三页均会注入命中的「已审核确认颜色」记忆）
   → 成功 → match_status(green/yellow/red) + match_score + reason + match_source(deepseek)
   → 失败 → fallback 本地 RapidFuzz → match_source(local_fuzzy)
   → 移动端糊图标记: avg_conf < 0.5 时 _append_blur_reason_if_low_conf() 在 reason 末尾追加 "[图像可能模糊，建议重拍]"
@@ -992,6 +992,14 @@ records/batch 131 行 / ai-judge 103 行那一组）语义已分叉，
 - 保存到 `category_prompts` 表（scope='category'|'spec'）
 - 生成弹窗显示已有提示词（第一条默认加载 + 高亮）
 - 支持编辑、删除（软删）
+
+### 缺色标签背景色颜色映射（2026-12-23）
+
+- 问题：部分商品标签不写颜色、靠背景色（黑/白）区分，`detect_bg_color()` 已拼 `[标签背景: 黑色/白色]` 给 LLM，但 `COMPARE_PROMPT` 规则 2 只认 OCR 文字里的颜色词 → 仍判黄牌；背景色与实物颜色对应关系因商品而异（如黑塑料袋包白磅布三文治），不能硬编码。
+- 表 `label_bg_color_rules`（`models/label_bg_color.py`，唯一键 `(product_name_keyword, bg_color)`，索引 `idx_label_bg_color_match`）；匹配按**品名包含、最长关键词优先**，同品名不同背景色各记一条。
+- 审核通过自动记忆：`_order_api_common.api_manual_verify_image()` 在 `verified=true` 且图片有 `bg_color` 时，从明细行规格抽颜色词（`extract_color_from_spec()`）并 upsert；抽不到不臆测、失败不阻断放行；响应体不变（契约冻结），`AuditLog` detail 记 `bg_color_rule`。
+- 比对生效：`ocr_pipeline.classify()` 命中记忆后在 `supplement_prompt` 末尾追加「【已审核确认颜色】…以「X」为准」，**三页共用且装柜页 `with_supplement=False` 同样注入**；不改 `COMPARE_PROMPT` 主文本，golden set 不受影响。
+- 维护页：`/manage/label-bg-color-rules`（`blueprints/label_bg_color.py`，挂「📦 商品管理 → 🎨 缺色标签颜色映射」），支持列表/筛选/新增/编辑/启停/删除/规格颜色预览；回归 `tests/test_label_bg_color.py`。
 
 ### 共享 JS 模板
 
