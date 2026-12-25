@@ -48,6 +48,12 @@ class PaddleOCRMiniMaxEngine(BaseOCREngine):
             logger.exception('PaddleOCRMiniMaxEngine: PaddleOCR 抽文字失败: %s', e)
             paddle_error = f'PaddleOCR 失败:{type(e).__name__}'
 
+        # 整单识别落一份 PaddleOCR 原文到 ocr 日志：结构化丢字(如单位列第二个「码」)
+        # 时可直接核对是「提字漏读」还是「LLM 合并」，不再只能看 chars= 猜。
+        if ocr_text:
+            logger.info('PaddleOCRMiniMaxEngine: PaddleOCR 原文(%d chars): %s',
+                        len(ocr_text), ocr_text[:1200].replace('\n', ' | '))
+
         # 1b) PaddleOCR 这一层不可用(抛异常 / 抽不出文字)→ MiniMax 多模态直接看图兜底
         #     2026-12-10 补:此前这一支直接甩失败让用户手切换引擎,明明手边就有多模态
         #     模型却没用。兜底不可用时仍按原样返回,不把 MiniMax 的错误覆盖真因。

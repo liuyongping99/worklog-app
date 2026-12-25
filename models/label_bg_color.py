@@ -12,6 +12,7 @@
 表 label_bg_color_rules 的唯一键 = (product_name_keyword, bg_color)，
 匹配粒度 = 品名关键词包含匹配、最长关键词优先（详情见 match_rule）。
 """
+import re
 from datetime import datetime
 
 from ._db import get_db
@@ -62,6 +63,20 @@ def extract_color_from_spec(specification):
         return None
     hits.sort(key=lambda x: (x[0], x[1]))
     return hits[0][2]
+
+
+# extract_ocr 拼在 OCR 文字末尾的背景色标记，抽标签颜色词时必须剔除，
+# 否则「[标签背景: 黑色]」会被误当成标签上写了颜色。
+BG_TEXT_RE = re.compile(r'\[标签背景:\s*(黑色|白色)\]')
+
+
+def extract_color_from_ocr(ocr_text):
+    """从标签 OCR 文字中抽取颜色词；剔除背景色标记行后复用规格颜色词口径。
+
+    与 extract_color_from_spec 共用同一套颜色词表和优先级（单一源头）。
+    标签已写颜色（如「1.0黑色」）时返回「黑色」；纯缺色标签返回 None。
+    """
+    return extract_color_from_spec(BG_TEXT_RE.sub('', ocr_text or ''))
 
 
 class LabelBgColorRule:

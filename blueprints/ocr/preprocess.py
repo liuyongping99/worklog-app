@@ -162,17 +162,18 @@ _PANGU_NAME_CORE = '三文治'
 # 环保族前缀：只认整词（7P/15P/18P/21P），数字紧邻时不命中，避免误伤 117P 之类
 _PANGU_ECO_PREFIX_RE = re.compile(r'(?<!\d)(?:7P|15P|18P|21P)(?!\d)',
                                   re.IGNORECASE)
-_PANGU_PLAIN_MARKERS = ('黑磅布三文治', '白磅布三文治', 'B级磅布三文治')
+# 【2026-12-25 用户口径】pangbu_family 只含黑/白两个大类；
+# B级走 _FORM_NOLINES_VARIANTS 子串/品类码兜底，不占 pangbu_family 名额。
+_PANGU_PLAIN_MARKERS = ('黑磅布三文治', '白磅布三文治')
 
 
 def pangbu_family(product_name: Optional[str]) -> Optional[str]:
-    """磅布三文治族判定：'eco' / 'plain' / None（非本品类，不猜）。
+    """无表格线磅布三文治判定：黑/白两类 → 'plain'，其余 None（不猜）。
 
-    判定顺序（先环保后普通）：品名含「环保」或 7P/15P/18P/21P 前缀 → eco；
-    含 黑/白/B级 磅布三文治 → plain。泛称「三文治」/「磅布三文治」无法判定族别，
-    返回 None（不套任何预处理，保持默认整图路径），避免猜错方向。
-    环保族简写「环保三文治」「7P环保三文治」（无「磅布」二字）同样归 eco
-    （订单/标签常见写法，实为同款塑料膜包装 2×2 表格，2026-12-15 实测定稿）。
+    2026-12-25 用户口径：「pangbu_family 应该只包含黑磅布三文治和白磅布三文治
+    两个大类，环保磅布三文治都是有表格线的」。因此环保族不再由本函数返回，
+    改由 `eco_pangbu_table_family()` 单独判定（有表格线 → 整图路径）；
+    B级磅布三文治仍由 `_FORM_NOLINES_VARIANTS` / 品类码兜底走 form_nolines。
 
     防御：非字符串/None/不含「三文治」→ None，不抛。
     """
@@ -182,10 +183,29 @@ def pangbu_family(product_name: Optional[str]) -> Optional[str]:
         name = product_name.replace(' ', '').replace('\u3000', '')
         if _PANGU_NAME_CORE not in name:
             return None
-        if '环保' in name or _PANGU_ECO_PREFIX_RE.search(name):
-            return PANGU_FAMILY_ECO
         if any(marker in name for marker in _PANGU_PLAIN_MARKERS):
             return PANGU_FAMILY_PLAIN
+        return None
+    except Exception:
+        return None
+
+
+def eco_pangbu_table_family(product_name: Optional[str]) -> Optional[str]:
+    """环保磅布三文治（有表格线横版标签）判定 → 'eco' / None。
+
+    与 pangbu_family 正交：环保族都是带外框+横线+竖分隔线的 2×2 表格，
+    厚度藏在「规格」值里，必须整图 OCR（redstamp / 无章降级 glare），
+    绝不能落回 form_nolines 分行路径。含「环保」或 7P/15P/18P/21P 前缀
+    即命中，简写「环保三文治」「18P磅布三文治」同样覆盖。
+    """
+    try:
+        if not product_name or not isinstance(product_name, str):
+            return None
+        name = product_name.replace(' ', '').replace('\u3000', '')
+        if _PANGU_NAME_CORE not in name:
+            return None
+        if '环保' in name or _PANGU_ECO_PREFIX_RE.search(name):
+            return PANGU_FAMILY_ECO
         return None
     except Exception:
         return None

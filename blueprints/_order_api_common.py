@@ -48,13 +48,30 @@ from blueprints._helpers import (
 )
 from blueprints.ocr_log import set_log_context
 from blueprints._perm import Action, has
-from models import LabelBgColorRule, OcrMatchEvent, Product
+from models import LabelBgColorRule, OcrMatchEvent, Product, extract_color_from_ocr
 from models._db import get_db
 from models.audit import AuditLog
 
 # 人工核查五分类（2026-12-19 建，2026-12-23 增 no_color_on_label）：三页弹框把「翻绿牌」动作细分成五类留痕。
 # 只有 ocr_error 会额外写 ocr_review_decisions.json（供 golden set 同步脚本读）。
 VALID_VERDICTS = ('ocr_error', 'ai_compare_error', 'business_pass', 'handwritten', 'no_color_on_label')
+
+
+def _last_record_ocr_text(image_id, record_source):
+    """取该行级图最近一次 record_ocr 的 ocr_text（无则空串）。"""
+    if not image_id:
+        return ''
+    conn = get_db()
+    try:
+        row = conn.execute(
+            'SELECT ocr_text FROM ocr_match_event '
+            'WHERE image_id = ? AND event_type = ? AND record_source = ? '
+            'AND ocr_text IS NOT NULL ORDER BY id DESC LIMIT 1',
+            (image_id, 'record_ocr', record_source or 'shipping'),
+        ).fetchone()
+        return (row['ocr_text'] or '') if row else ''
+    finally:
+        conn.close()
 
 
 def _write_ocr_error_decision(event_id, reviewer, note):
@@ -338,6 +355,9 @@ def register_order_api_endpoints(bp, spec: OrderApiSpec):
         spec.image_model.set_human_verified(image_id, verified)
 
         # 2026-12-23: 审核通过自动记忆「背景色 → 审核确认颜色」
+        # 仅限**缺色标签**（OCR 文字剔除 [标签背景: ...] 后未写颜色词），
+        # 与 ocr_pipeline._bg_color_rule_supplement 的注入门控同源；
+        # 标签已明写颜色时不得拿明细规格颜色反写记忆，否则会泛化覆盖后续同品名标签。
         # 从明细行规格自动抽颜色词，与本次图片已检测的背景色绑定；
         # 抽不到颜色不写（不臆测）。失败不阻断放行（放行已成立），只记日志 + 审计标注。
         bg_color_rule = None
@@ -345,9 +365,11 @@ def register_order_api_endpoints(bp, spec: OrderApiSpec):
             try:
                 rec = spec.record_model.get_by_id(record_pk)
                 if rec:
-                    bg_color_rule = LabelBgColorRule.upsert_from_verify(
-                        rec.get('product_name'), rec.get('specification'),
-                        img['bg_color'], event_id=event_id)
+                    ocr_text = _last_record_ocr_text(image_id, spec.record_source)
+                    if not extract_color_from_ocr(ocr_text):
+                        bg_color_rule = LabelBgColorRule.upsert_from_verify(
+                            rec.get('product_name'), rec.get('specification'),
+                            img['bg_color'], event_id=event_id)
             except Exception:
                 current_app.logger.exception(
                     '写入背景色颜色记忆失败(不阻断) image_id=%s', image_id)

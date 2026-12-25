@@ -1604,25 +1604,29 @@ validate_weight_unit = _validate_weight_unit_for_record
 
 
 # =====================================================================
-#  回力胶 / 弹力胶单位 y 预警(2026-12-24)
+#  回力胶 / 弹力胶单位 y 预警(2026-12-24, 2026-12-25 补空单位)
 # =====================================================================
 # 这类卷材在商品档案里 base_unit='码'、aux_unit='1支=XX码',订单明细默认
 # 单位应为「支」。若 AI 识别单据把单位抽成 y(或码/yard),很可能是开错单,
 # 但库里确实存在合法按 y 开单的历史行(如 C黑回力胶80度 220y,备注 2支*110y),
 # 所以只做醒目预警、不阻断添加明细。
+# 2026-12-25 实测订单 TD-2026-12-21-012:OCR/LLM 把「65度A级白色」的单位
+# 输出为空字符串(提示词规定"没识别到就留空,不能猜填"),前端下拉默认选中「支」,
+# 表面看就像把 y 静默换成了支。空单位同样需要醒目预警,提示人工核对。
 
 RUBBER_UNIT_NAME_KEYWORDS = ('回力胶', '弹力胶', '65度', '白卷')
 RUBBER_UNIT_Y_VALUES = frozenset({'y', 'ys', 'yd', 'yds', 'yard', 'yards', '码'})
 
 
 def check_rubber_unit_y_warning(result):
-    """检出识别结果中「回力胶/弹力胶类产品单位写成 y」的明细行。
+    """检出识别结果中「回力胶/弹力胶类产品单位是 y 或未识别到」的明细行。
 
     Args:
         result: ai-recognize 的识别结果 dict,含 items 列表。
 
     Returns:
-        list[dict] 命中行(含 product_name/specification/quantity/unit),未命中返回 None。
+        list[dict] 命中行(含 product_name/specification/quantity/unit/unit_reason),
+        未命中返回 None。unit_reason 为 'y' 或 'empty'。
         只依赖识别结果本身,不查库、不改写 items,不落库。
     """
     if not isinstance(result, dict) or not result.get('success'):
@@ -1638,13 +1642,18 @@ def check_rubber_unit_y_warning(result):
         if not any(k in pn for k in RUBBER_UNIT_NAME_KEYWORDS):
             continue
         unit = str(item.get('unit') or '').strip()
-        if unit.lower() not in RUBBER_UNIT_Y_VALUES:
+        if not unit:
+            reason = 'empty'
+        elif unit.lower() in RUBBER_UNIT_Y_VALUES:
+            reason = 'y'
+        else:
             continue
         hits.append({
             'product_name': pn,
             'specification': str(item.get('specification') or '').strip(),
             'quantity': str(item.get('quantity') or '').strip(),
             'unit': unit,
+            'unit_reason': reason,
         })
     return hits or None
 
@@ -1655,3 +1664,29 @@ def attach_rubber_unit_y_warning(result):
     if hits:
         result['unit_warning'] = {'type': 'rubber_unit_y', 'rows': hits}
     return result
+
+
+def save_ai_recognize_debug_image(img_bytes, original_name='', page='shipping'):
+    """把 ai-recognize 上传的整单截图留档到 upload/ai-recognize-debug/YYYY-MM/。
+
+    用于排查 PaddleOCR 提字漏字(如表格单位列单字「码」「张」未检出),
+    **不写 shipping_images 等订单图片表**,不影响订单图片列表与库存。
+    """
+    import hashlib
+    ext = os.path.splitext(original_name or '')[1].lower()
+    if ext not in ('.png', '.jpg', '.jpeg', '.webp', '.gif'):
+        ext = '.png'
+    folder = os.path.join(UPLOAD_ROOT, 'ai-recognize-debug',
+                          datetime.now().strftime('%Y-%m'))
+    try:
+        os.makedirs(folder, exist_ok=True)
+        stamp = datetime.now().strftime('%H%M%S_%f')[:12]
+        digest = hashlib.md5(img_bytes).hexdigest()[:8]
+        path = os.path.join(folder, '%s_%s_%s%s' % (page, stamp, digest, ext))
+        with open(path, 'wb') as f:
+            f.write(img_bytes)
+        logging.getLogger('ocr.engine').info('AI识别原图留档: %s', path)
+        return path
+    except Exception as e:
+        logging.getLogger('ocr.engine').warning('AI识别原图留档失败(不影响识别): %s', e)
+        return None

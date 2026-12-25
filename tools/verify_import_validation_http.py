@@ -79,9 +79,15 @@ PAGES = [
 ]
 
 c = db()
-staff = c.execute('SELECT id, name FROM staff WHERE is_active=1 ORDER BY id LIMIT 1').fetchone()
+# ⚠️ 必须挑**有改单权限**的角色（models/_permissions.py: Action.EDIT_ORDER →
+#    角色限「文员 / 调度 / 仓管」）。原来取「第一个 is_active=1 的人」，
+#    那是「司机」——最低权限，A 档角色门（2026-12-16）上线后直接 403。
+staff = c.execute(
+    "SELECT id, name, role FROM staff WHERE is_active=1 "
+    "AND role IN ('文员','调度','仓管') ORDER BY id LIMIT 1"
+).fetchone()
 if not staff:
-    print('❌ 没有 is_active=1 的 staff')
+    print('❌ 没有 is_active=1 且角色可改单的 staff（需 文员/调度/仓管）')
     sys.exit(1)
 
 

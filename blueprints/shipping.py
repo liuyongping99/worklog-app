@@ -36,6 +36,7 @@ from blueprints._helpers import (
     check_same_warehouse,
     check_reversed_warehouse,
     attach_rubber_unit_y_warning,
+    save_ai_recognize_debug_image,
     save_one_uploaded_file as _save_one_uploaded_file,
     save_one_base64_image as _save_one_base64_image,
     compute_daily_check_status,  # 2026-10-26: 日终盘点状态判定
@@ -1613,6 +1614,7 @@ def shipping_records_ai_recognize():
         }), 400
 
     img_bytes = file.read()
+    save_ai_recognize_debug_image(img_bytes, file.filename, 'shipping')
 
     # 初始化引擎
     try:

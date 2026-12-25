@@ -296,13 +296,19 @@ function showUnitWarningIfAny() {
     _smartUnitWarning = null;  // 每次识别只弹一次
     var rows = Array.isArray(w.rows) ? w.rows : [];
     if (!rows.length) return;
+    var hasEmpty = rows.some(function(r) { return r.unit_reason === 'empty'; });
+    var hasY = rows.some(function(r) { return r.unit_reason !== 'empty'; });
     var lines = rows.map(function(r, i) {
         var desc = (r.product_name || '') + (r.specification ? ' · ' + r.specification : '');
-        return (i + 1) + '. ' + desc + ' · ' + (r.quantity || '') + ' ' + (r.unit || '');
+        var tail = r.unit_reason === 'empty'
+            ? (r.quantity || '') + '（未识别到单位，暂按「支」显示）'
+            : (r.quantity || '') + ' ' + (r.unit || '');
+        return (i + 1) + '. ' + desc + ' · ' + tail;
     });
     var msg = '⚠️ 单位可能开错，请核对单据\n\n'
-        + '回力胶 / 弹力胶产品默认单位应为「支」，识别结果却是「y」，可能开错单了。\n\n'
-        + '命中 ' + rows.length + ' 行：\n' + lines.join('\n');
+        + (hasY ? '回力胶 / 弹力胶产品默认单位应为「支」，识别结果却是「y」，可能开错单了。\n' : '')
+        + (hasEmpty ? '回力胶 / 弹力胶产品默认单位应为「支」，图片中未识别到单位，系统暂按「支」显示，请核对单据是否应为「y」。\n' : '')
+        + '\n命中 ' + rows.length + ' 行：\n' + lines.join('\n');
     confirmDialog(msg, function () { /* 用户已读;不改任何状态,继续添加明细 */ },
                   { title: '单位可能开错', okText: '知道了', hideCancel: true, danger: true });
 }
@@ -768,10 +774,16 @@ function renderAiResults(items) {
         var unitOptionsHtml = unitChoices.map(function(u) {
             return '<option value="' + escHtml(u) + '"' + (u === unitVal ? ' selected' : '') + '>' + escHtml(u) + '</option>';
         }).join('');
+        // 未识别到单位时前端必须给下拉一个默认值,但不能静默无声:红框 + title 提示人工核对。
+        var unitMissing = !String(item.unit || '').trim();
+        var unitStyle = unitMissing
+            ? 'width:100%;padding:0.25rem;border:2px solid #d63031;background:#fff5f5;border-radius:4px;font-size:0.85rem;box-sizing:border-box;'
+            : 'width:100%;padding:0.25rem;border:1px solid #dfe6e9;border-radius:4px;font-size:0.85rem;box-sizing:border-box;';
+        var unitTip = unitMissing ? ' title="未识别到单位，暂按默认「支」显示，请核对单据"' : '';
         tr.innerHTML = '<td><input type="text" value="' + escHtml(item.product_name||'') + '" data-field="product_name">' + dupBadge + '</td>' +
             '<td><input type="text" value="' + escHtml(item.specification||'') + '" data-field="specification"></td>' +
             '<td><input type="text" value="' + escHtml(item.quantity||'') + '" data-field="quantity"></td>' +
-            '<td><select data-field="unit" style="width:100%;padding:0.25rem;border:1px solid #dfe6e9;border-radius:4px;font-size:0.85rem;box-sizing:border-box;">' +
+            '<td><select data-field="unit" style="' + unitStyle + '"' + unitTip + '>' +
             unitOptionsHtml + '</select></td>' +
             '<td><input type="text" value="' + escHtml(item.remark||'') + '" data-field="remark" oninput="autoFillQtyFromRemark(this)" style="width:100%;"></td>' +
             '<td style="width:35px;text-align:center;"><button onclick="this.closest(\'tr\').remove()" style="background:#ffeaa7;border:1px solid #fdcb6e;color:#d63031;cursor:pointer;font-size:1.1rem;padding:0 4px;border-radius:3px;line-height:1;" title="删除此行">&times;</button></td>';

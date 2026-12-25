@@ -363,5 +363,73 @@ class FormNolinesBandGatingTests(unittest.TestCase):
         self.assertEqual(call_count, 11, '4 带(4) + 整图(1) + 6 带(6) = 11 次 OCR')
 
 
+class FormNolinesFullImageFallbackTests(unittest.TestCase):
+    """2026-12-25: form_nolines 全空结果 → 默认整图 OCR 兜底单测。
+
+    根因（订单 TD-2026-12-25-007 / image 11903、11909）：明细「黑/白磅布三文治」
+    走 form_nolines（4 带分行 + 按 4 行聚类），但实物是 2×2 横版表格
+    （「18P磅布三文治中硬 / 1.0黑色」），分行聚类全空输出 '\\n\\n\\n'。
+    """
+
+    BOX = [[0, 0], [10, 0], [10, 10], [0, 10]]
+
+    def _make_engine(self):
+        engine = PaddleOCREngine.__new__(PaddleOCREngine)
+        engine._ocr = MagicMock(name='_ocr')
+        engine._wrinkle_ocr = None
+        return engine
+
+    def test_empty_form_lines_falls_back_to_full_image(self):
+        engine = self._make_engine()
+        img = MagicMock(name='np_orig')
+        engine._extract_form_lines = MagicMock(return_value=(['', '', '', ''], [1.0] * 4))
+        engine._form_nolines_glare_fallback = MagicMock(
+            return_value=(['', '', '', ''], [1.0] * 4))
+        engine._ocr.ocr.return_value = [[
+            [self.BOX, ['品名：', 0.99]],
+            [self.BOX, ['18P磅布三文治中硬', 0.98]],
+            [self.BOX, ['规格：', 0.99]],
+            [self.BOX, ['1.2白色', 0.99]],
+        ]]
+
+        lines, confs = engine._run_ocr_lines(
+            'form_nolines', img, img, 0, '白磅布三文治')
+
+        self.assertEqual(lines, ['品名：', '18P磅布三文治中硬', '规格：', '1.2白色'])
+        self.assertAlmostEqual(sum(confs) / len(confs), 0.9875)
+        self.assertEqual(engine._ocr.ocr.call_count, 1,
+                         '全空时只应补跑一次默认整图 OCR')
+
+    def test_nonempty_form_lines_skips_full_image(self):
+        engine = self._make_engine()
+        img = MagicMock(name='np_orig')
+        orig = (['品名：磅布三文治', '厚度：1.0mm', '手感：中性', '底布：磅布'],
+                [0.99] * 4)
+        engine._extract_form_lines = MagicMock(return_value=orig)
+        engine._form_nolines_glare_fallback = MagicMock(return_value=orig)
+
+        lines, confs = engine._run_ocr_lines(
+            'form_nolines', img, img, 0, '黑磅布三文治')
+
+        self.assertEqual(lines, orig[0])
+        self.assertEqual(confs, orig[1])
+        engine._ocr.ocr.assert_not_called()
+
+    def test_full_image_fallback_failure_keeps_original(self):
+        engine = self._make_engine()
+        img = MagicMock(name='np_orig')
+        engine._extract_form_lines = MagicMock(return_value=(['', '', '', ''], [1.0] * 4))
+        engine._form_nolines_glare_fallback = MagicMock(
+            return_value=(['', '', '', ''], [1.0] * 4))
+        engine._ocr.ocr.side_effect = RuntimeError('ocr down')
+
+        lines, confs = engine._run_ocr_lines(
+            'form_nolines', img, img, 0, '黑磅布三文治')
+
+        self.assertEqual(lines, ['', '', '', ''])
+        self.assertEqual(confs, [1.0] * 4)
+
+
+
 if __name__ == '__main__':
     unittest.main()

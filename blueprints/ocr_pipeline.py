@@ -25,7 +25,9 @@ import threading
 import time
 
 from blueprints._helpers import detect_bg_color, match_label_to_row
-from models.label_bg_color import BG_COLOR_CN, VALID_BG_COLORS, LabelBgColorRule
+from models.label_bg_color import (
+    BG_COLOR_CN, VALID_BG_COLORS, LabelBgColorRule, extract_color_from_ocr,
+)
 from blueprints.ocr_engine import (
     OCR_MATCH_PROMPT_VERSION, get_ocr_engine, ocr_preprocess_kind,
 )
@@ -200,6 +202,10 @@ def _bg_color_rule_supplement(record, bg_color=None, ocr_text=''):
         bg_color = _parse_bg_color_from_ocr_text(ocr_text)
     if bg_color not in VALID_BG_COLORS or not record:
         return ''
+    # 缺色标签兜底只对「标签文字未写颜色词」生效；标签已明写颜色时不能让记忆覆盖标签文字。
+    # 剔除 [标签背景: ...] 后再判断，避免把背景色字面误当成标签颜色。
+    if extract_color_from_ocr(ocr_text):
+        return ''
     try:
         rule = LabelBgColorRule.match_rule(record.get('product_name', ''), bg_color)
     except Exception:
@@ -209,9 +215,9 @@ def _bg_color_rule_supplement(record, bg_color=None, ocr_text=''):
         return ''
     color = rule['approved_color']
     return (f'【已审核确认颜色】本次标签背景为{BG_COLOR_CN[bg_color]}，'
-            f'该商品在此背景下经人工审核确认的实际颜色为「{color}」。'
-            f'颜色比对时以「{color}」为准：标签文字未写颜色词不算颜色缺失，'
-            f'也不要把背景色字面直接当作商品颜色。')
+            f'标签文字未写颜色词；该商品在此背景下经人工审核确认的实际颜色为「{color}」。'
+            f'颜色比对时以「{color}」为准（仅适用于标签文字未写颜色词的情况，不算颜色缺失），'
+            f'也不要把背景色字面直接当作商品颜色；标签文字已写颜色词时以标签文字为准。')
 
 
 # ── 主类 ────────────────────────────────────────────────────────

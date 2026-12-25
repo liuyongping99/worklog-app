@@ -68,6 +68,7 @@ from blueprints.ocr.preprocess import (  # noqa: E402
     _r_channel_for_redstamp,
     detect_red_stamp_ratio, RED_STAMP_MIN_RATIO,
     PANGU_FAMILY_ECO, PANGU_FAMILY_PLAIN, pangbu_family,
+    eco_pangbu_table_family,
     SKEW_MIN_ANGLE, SKEW_MAX_ANGLE, estimate_skew_angle, deskew_image,
 )
 
@@ -205,12 +206,15 @@ def ocr_preprocess_kind(product_name: Optional[str],
     if not product_name:
         return None
 
-    # 【2026-12-14】磅布三文治两族显式分流(用户口径)——先于下面的变体子串匹配。
-    # 环保族 = 2×2 横版表格(品名/规格,厚度藏在规格值里) → 整图 + 红章处理;
-    # 普通族(黑/白/B级) = 4 行无表格线表单(厚度独立行) → 分行 OCR。
-    # 这两句让「15P/18P/21P」前缀写法也能归到环保族(原先只有子串「环保」能命中)。
+    # 【2026-12-14 / 12-25】磅布三文治按物理标签分流——先于下面的变体子串匹配。
+    # 环保族都有表格线 = 2×2 横版表格(品名/规格,厚度藏在规格值里) → 整图 + 红章处理;
+    # 普通族(黑/白, pangbu_family) = 4 行无表格线表单(厚度独立行) → 分行 OCR。
+    # 【2026-12-25 用户口径】pangbu_family 只含黑/白两类；环保另由
+    # eco_pangbu_table_family 判定，两者正交，避免环保表格线标签误入分行路径。
     family = pangbu_family(product_name)
-    if family == PANGU_FAMILY_ECO:
+    if family == PANGU_FAMILY_PLAIN:
+        return KIND_FORM_NOLINES
+    if eco_pangbu_table_family(product_name) == PANGU_FAMILY_ECO:
         if exclude_kinds and KIND_REDSTAMP in exclude_kinds:
             # 图像确认无红章 → 反光抑制的整图(glare)。环保族都有塑料膜包装,
             # 拍照必带反光(2026-12-15 实测定稿):事件 3350「环保三文治」无章,
@@ -219,8 +223,6 @@ def ocr_preprocess_kind(product_name: Optional[str],
             # 不能落回 form_nolines:2 行表格被 4 带切碎,规格行(含厚度)必丢。
             return KIND_GLARE
         return KIND_REDSTAMP
-    if family == PANGU_FAMILY_PLAIN:
-        return KIND_FORM_NOLINES
 
     # 已知有表格线标签 — 显式排除所有 kind(2026-08-27)。
     # 用 startswith 精确匹配, 避免公共子串互相误中。
@@ -831,6 +833,138 @@ class PaddleOCREngine(BaseOCREngine):
             confs.append(sum(c) / len(c))
         return lines, confs
 
+    # 单字合法单位（单位列窄条补检只接受这些字符，避免表格线/噪点被当单位塞进原文）
+    _UNIT_COLUMN_CHARS = frozenset(
+        '张码支件块桶箱个米条卷包本台双副把袋只片套粒克斤yY'
+    )
+
+    def supplement_unit_column(self, result, resized):
+        """整单单据「单位列」单字漏检定向补检（2026-12-25）。
+
+        背景：TD-2026-12-21-012 截图（单位列依次为 张/张/码）中，PaddleOCR
+        默认实例对第 1 行「张」和第 3 行单位「码」完全未产出检测框，而同一列
+        第 2 行「张」conf=1.000。放大整图只补回第 1 行「张」，第 3 行「码」
+        仍漏；把「单位」列窄条裁出放大 3x 再识别，可稳定读出 张/张/码（全 1.000）。
+
+        触发条件非常保守，避免影响其它单据：
+          - resized 为 numpy 图像；
+          - 原结果同时含「单位」和「规格」表头；
+          - 至少有一行在单位列 x 范围内没有检测框。
+
+        只把补出的单字按 y 坐标合成回 result，供 _format_table_rows 的行聚类
+        自然排序；不改动全局检测阈值，也不改写原有任何检测框。
+        """
+        if not isinstance(resized, np.ndarray) or not result or not result[0]:
+            return result
+        boxes = result[0]
+        header_unit = None
+        header_spec = None
+        for item in boxes:
+            if not item or len(item) < 2:
+                continue
+            text = str(item[1][0] or '').strip()
+            if text == '单位':
+                header_unit = item
+            elif text == '规格':
+                header_spec = item
+        if header_unit is None or header_spec is None:
+            return result
+
+        def _bbox(item):
+            return item[0]
+
+        def _span(item):
+            b = _bbox(item)
+            return (min(p[0] for p in b), max(p[0] for p in b),
+                    min(p[1] for p in b), max(p[1] for p in b))
+
+        ux0, ux1, uy0, uy1 = _span(header_unit)
+        pad = 15
+        cx0 = max(0, int(ux0 - pad))
+        cx1 = min(resized.shape[1], int(ux1 + pad))
+        y_top = int(uy1 + 2)
+
+        # 数据行：表头下方、汇总/签字行上方，按 y 中心自适应聚类
+        excluded_words = ('制单人', '发货人', '收货人', '提货人')
+        data_items = []
+        for item in boxes:
+            if not item or len(item) < 2:
+                continue
+            _, _, y0, y1 = _span(item)
+            if y1 <= y_top:
+                continue
+            text = str(item[1][0] or '')
+            if any(w in text for w in excluded_words):
+                continue
+            data_items.append((item, (y0 + y1) / 2.0))
+        if not data_items:
+            return result
+
+        y_bottom = min(resized.shape[0], int(max(_span(it)[3] for it, _ in data_items) + 2))
+        if y_bottom - y_top < 10 or cx1 - cx0 < 10:
+            return result
+
+        thr = _adaptive_y_threshold([y for _, y in data_items])
+        rows = []
+        for item, yc in sorted(data_items, key=lambda t: t[1]):
+            if rows and abs(yc - rows[-1]['y']) < thr:
+                rows[-1]['items'].append(item)
+                rows[-1]['ys'].append(yc)
+            else:
+                rows.append({'items': [item], 'ys': [yc], 'y': yc})
+        for row in rows:
+            row['y'] = sum(row['ys']) / len(row['ys'])
+            row['has_unit'] = any(
+                _span(it)[0] >= cx0 - 4 and _span(it)[1] <= cx1 + 4
+                for it in row['items']
+            )
+        missing = [r for r in rows if not r['has_unit']]
+        if not missing:
+            return result
+
+        strip = resized[y_top:y_bottom, cx0:cx1]
+        scale = 3
+        big = np.array(Image.fromarray(strip).resize(
+            (strip.shape[1] * scale, strip.shape[0] * scale), Image.LANCZOS))
+        try:
+            strip_res = self._ocr.ocr(big, cls=True)
+        except Exception as e:
+            logger.warning('PaddleOCR 单位列补检失败: %s', e)
+            return result
+        if not strip_res or not strip_res[0]:
+            return result
+
+        added = []
+        for item in strip_res[0]:
+            if not item or len(item) < 2:
+                continue
+            text = str(item[1][0] or '').strip()
+            try:
+                conf = float(item[1][1])
+            except (TypeError, ValueError):
+                conf = 0.0
+            if len(text) != 1 or text not in self._UNIT_COLUMN_CHARS or conf < 0.85:
+                continue
+            b = item[0]
+            cy = y_top + (min(p[1] for p in b) + max(p[1] for p in b)) / (2.0 * scale)
+            target = min(missing, key=lambda r: abs(r['y'] - cy), default=None)
+            if target is None or abs(target['y'] - cy) > max(10.0, thr * 0.8):
+                continue
+            if target['has_unit']:
+                continue
+            target['has_unit'] = True
+            hw = (ux1 - ux0) / 2.0
+            hh = (uy1 - uy0) / 2.0
+            mx = (ux0 + ux1) / 2.0
+            my = target['y']
+            added.append([[[mx - hw, my - hh], [mx + hw, my - hh],
+                           [mx + hw, my + hh], [mx - hw, my + hh]], [text, conf]])
+        if added:
+            logger.info('PaddleOCR 单位列窄条补检: 补回 %s',
+                        '、'.join(f'{a[1][0]}(y={a[0][0][1]:.0f})' for a in added))
+            return [list(boxes) + added]
+        return result
+
     @staticmethod
     def _collect(result):
         """从 PaddleOCR 的 ocr() 返回值收集合并行文本与置信度。
@@ -1014,7 +1148,7 @@ class PaddleOCREngine(BaseOCREngine):
         """
         try:
             import re as _re_gl
-            if not product_name or pangbu_family(product_name) != PANGU_FAMILY_ECO:
+            if not product_name or eco_pangbu_table_family(product_name) != PANGU_FAMILY_ECO:
                 return lines, confs
             if lines and any(_re_gl.search(r'\d+\.\d+', _l) for _l in lines):
                 return lines, confs
@@ -1120,13 +1254,13 @@ class PaddleOCREngine(BaseOCREngine):
         都跑、交给 _pick_best_of_n 取优——厚度 pattern 权重最高，谁读出
         「数字.数字」谁胜；同分原图胜（保守）。
 
-        仅环保族（pangbu_family == eco）且 kind=glare 时触发；无纺布白名单
+        仅环保表格线族（eco_pangbu_table_family == eco）且 kind=glare 时触发；无纺布白名单
         等非环保族 glare 保持原单遍，零行为变化。异常时回退单遍/原图结果。
 
         返回 (lines, confs)；非环保族或双遍全失败返回 None（调用方走原单遍）。
         两出口 extract_text / extract_text_with_conf 必须同构调用。
         """
-        if not product_name or pangbu_family(product_name) != PANGU_FAMILY_ECO:
+        if not product_name or eco_pangbu_table_family(product_name) != PANGU_FAMILY_ECO:
             return None
         orig_lines, orig_confs = [], []
         try:
@@ -1277,6 +1411,27 @@ class PaddleOCREngine(BaseOCREngine):
             pass
         return lines, confs
 
+    def _form_nolines_full_image_fallback(self, lines, confs, img_np, ocr):
+        """form_nolines 全空 → 退回默认整图 OCR（2026-12-25）。
+
+        根因（订单 TD-2026-12-25-007 / image 11903、11909）：
+        明细品名「黑/白磅布三文治」按 pangbu_family 分流走 form_nolines
+        （4 带分行 + 按 4 行聚类），但实物标签可能是 2×2 横版表格
+        （「18P磅布三文治中硬 / 1.0黑色」），4 带切碎后聚类全空，输出 '\\n\\n\\n'。
+        glare 兜底仍走同一套分行聚类，救不回来；默认整图 OCR 不经过聚类，
+        可完整读出品名与规格。仅在主结果全空时触发，正常样本零额外开销。
+        """
+        if any((l or '').strip() for l in (lines or [])):
+            return lines, confs
+        try:
+            full_lines, full_confs = self._collect(ocr.ocr(img_np, cls=True))
+            if any((l or '').strip() for l in (full_lines or [])):
+                logger.info('form_nolines 结果全空,整图兜底命中: %r', full_lines)
+                return full_lines, full_confs
+        except Exception:
+            logger.debug('form_nolines 整图兜底失败,沿用空结果', exc_info=True)
+        return lines, confs
+
     def _confirm_redstamp_kind(self, kind, resized, product_name):
         """红章白名单命中后的图像确认(2026-12-14)。
 
@@ -1330,7 +1485,9 @@ class PaddleOCREngine(BaseOCREngine):
             if _raw_np is not None:
                 img_np = _raw_np
             # 【2026-09-02】form_nolines glare 兜底（2026-12-16 窄触发+抽共享方法）
-            return self._form_nolines_glare_fallback(lines, confs, img_np, ocr)
+            lines, confs = self._form_nolines_glare_fallback(lines, confs, img_np, ocr)
+            # 【2026-12-25】全空结果 → 默认整图 OCR 兜底（2×2 横版表格误入分行路径）
+            return self._form_nolines_full_image_fallback(lines, confs, img_np, ocr)
 
         if kind in (KIND_GLARE, KIND_REDSTAMP):
             # 反光/红章:图级预处理(擦除退化)后走默认 _ocr。

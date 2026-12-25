@@ -28,6 +28,7 @@ from blueprints._helpers import (
     validate_weight_unit,
     check_same_warehouse,
     attach_rubber_unit_y_warning,
+    save_ai_recognize_debug_image,
     save_one_uploaded_file as _save_one_uploaded_file,
     save_one_base64_image as _save_one_base64_image,
 )
@@ -864,6 +865,7 @@ def inbound_ai_recognize():
         }), 400
 
     img_bytes = file.read()
+    save_ai_recognize_debug_image(img_bytes, file.filename, 'inbound')
 
     try:
         engine = get_ocr_engine(engine_name)

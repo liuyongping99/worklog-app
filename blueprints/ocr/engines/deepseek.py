@@ -119,6 +119,13 @@ class DeepSeekEngine(BaseOCREngine):
         '单位标准化规则：\n'
         + PROMPT_RULE_UNIT_ALIAS
         + '  "桶" → "桶"、"件" → "件"、"箱" → "箱"、"张" → "张"、"kg" → "kg"\n\n'
+        '【关键规则 — 规格内「N码」与单位列「码」同时出现时不得合并(2026-12-25)】\n'
+        '  同一商品行若 OCR 原文出现两个「码」字,例如 "65度A级白色 1.4*3.0*40码 码 36":\n'
+        '    第一个「码」紧跟尺寸数字(如 40码),属于规格 → specification="1.4*3.0*40码";\n'
+        '    第二个「码」是独立的单位列 → unit="y"(按单位标准化 "码"→"y"),\n'
+        '    不得把它吞进 specification,也不得输出空字符串或猜填「支」。\n'
+        '  示例: OCR「65度A级白色 1.4*3.0*40码 码 36」\n'
+        '    → {"product_name":"65度A级白色","specification":"1.4*3.0*40码","quantity":"36","unit":"y","remark":""}\n\n'
         + PROMPT_RULE_SKIP_SUMMARY_ROWS
         + '  特征2: 出现在所有商品行之后（OCR 文字的最后 1~2 行），且只有数量没有具体品名\n'
         '  特征3: 格式类似"共150支"、"合计：320y"、"TOTAL: 500"——只有数字+单位，没有商品名和规格\n'
@@ -678,6 +685,8 @@ class DeepSeekEngine(BaseOCREngine):
         resized = self._ocr_engine._resize_if_needed(image_bytes)
         # 用默认 _ocr 实例,不用 _wrinkle_ocr(那是给实物标签的激进实例)
         result = self._ocr_engine._ocr.ocr(resized, cls=True)
+        # 【2026-12-25】表格单位列单字漏检定向补检（张/码 等）
+        result = self._ocr_engine.supplement_unit_column(result, resized)
         lines, _ = self._ocr_engine._collect(result)
         return self._format_table_rows(result, lines)
 

@@ -41,8 +41,16 @@ client = app.test_client()
 
 # API 写端点要求登录态（app.py::_require_operator_for_api_mutations）。
 # 用 test_client 走 session_transaction 注入 operator_id，无需密码。
+# ⚠️ 必须挑**真实存在且有改单权限**的 staff（models/_permissions.py:
+#    Action.EDIT_ORDER → 角色限「文员/调度/仓管」）。写死 id=1 会因库里
+#    没有这个人而查不到 operator → can() 恒 False → 403。
+_op = sqlite3.connect(DB).execute(
+    "SELECT id FROM staff WHERE is_active=1 "
+    "AND role IN ('文员','调度','仓管') ORDER BY id LIMIT 1").fetchone()
+if not _op:
+    raise SystemExit('没有 is_active=1 且可改单的 staff（需 文员/调度/仓管）')
 with client.session_transaction() as sess:
-    sess['operator_id'] = 1
+    sess['operator_id'] = _op[0]
 # relative_path -> 绝对 filepath
 def to_abs(rel):
     return os.path.join(BASE_DIR, 'upload', rel.replace('/', os.sep))

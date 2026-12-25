@@ -1,4 +1,4 @@
-name: L3 全量回归（self-hosted 本机）
+name: L3 全量回归（self-hosted 本机 · 分片并行）
 
 # 全量（以 pytest --collect-only 为准）：包含 L2 进不了 CI 的那批（真实 OCR 模型 / API key /
 # playwright / jsdom / 生产库真实数据）。这些资源只在本机，所以必须 self-hosted。
@@ -9,19 +9,36 @@ name: L3 全量回归（self-hosted 本机）
 # 不 checkout：全量依赖本机才有的 worklog.db / .env / PaddleOCR 模型缓存 /
 # node_modules(jsdom) / playwright 浏览器，checkout 出来的干净副本跑不了。
 #
-# shell 用 powershell(5.1) 而非 pwsh：本机未装 PowerShell 7，pwsh 不存在会让
-# 第一步直接 FileNotFoundException。代价是 PS 5.1 按 ANSI 解码无 BOM 脚本，
-# 所以下方 run: 脚本必须保持纯 ASCII，禁写中文。
+# ── 为什么分片 ────────────────────────────────────────────────────────
+# 2026-12-25 实测：单 job 全量 22 分钟，而耗时高度集中：
+#   tests/test_ocr_golden_set.py        87 条参数化 golden case   ≈ 690s
+#   tests/test_compare_rows_wrinkle.py  form_nolines OCR         ≈ 120s
+#   tests/test_detect_bg_color_v2.py    真实图背景色             ≈  61s
+#   其余 178 个文件合计                                        ≈ 570s
+# 而 self-hosted runner 只有一台 → concurrency: cancel-in-progress 让
+# 连续 push 互相取消，前几次 push 的结论全部作废（L2 曾连续 9 次 push 空转）。
+#
+# 现在拆 3 个 shard 并行跑，单机靠「各自独占时段」仍需排队，但：
+#   - 墙钟时间从 22 分钟降到 ~12 分钟（瓶颈是 OCR 那个 shard）
+#   - 每个 shard 单独出结论，**一个 shard 挂不阻塞另外两个**
+#   - 失败时能立刻定位到 shard，不用翻 22 分钟的整场日志
+#
+# 分片依据（tests/l3_shards.txt）：按「预计耗时」而不是文件个数切，
+# 保证三个 shard 的墙钟时间接近，而不是用例数接近。
+#
+# ⚠️ 并行安全前提：tests/conftest.py 的测试库**按进程唯一**
+#    （worklog_test_<pid>.db，2026-12-09 根治），且清理只删「超过 6 小时」的旧库，
+#    所以三个 shard 各自跑不会互踩。改 conftest 的库隔离方式前先看这里。
 on:
   push:
     branches: [main]
-    # 纯文档改动不影响 pytest，不必占本机 15 分钟跑全量（L1 仍会跑文档守门）。
+    # 纯文档改动不影响 pytest，不必占本机跑全量（L1 仍会跑文档守门）。
     paths-ignore:
       - '**.md'
       - 'docs/**'
   workflow_dispatch:
 
-# 新触发取消排队/在跑的旧跑：self-hosted 只有这一台机器，排队等于 15 分钟/次叠加；
+# 同一分支新触发取消旧跑：self-hosted 只有这一台机器，排队等于 15 分钟/次叠加；
 # 且旧 commit 的全量结果对最新代码没有意义。取消是 cancelled 不是 failed，不算红灯。
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -31,9 +48,18 @@ permissions:
   contents: read
 
 jobs:
+  # ── 三个分片并行 ──────────────────────────────────────────────────
+  # matrix 展开 3 个 job；每个 job 读自己的分片清单。
+  # 注意：不用 `strategy.max-parallel`，让 GitHub 自己排队（runner 只有一台，
+  # 真并行会互相抢 PaddleOCR 模型缓存导致变慢甚至崩）。
   full:
+    name: L3 shard ${{ matrix.shard }}
     runs-on: [self-hosted, Windows, X64]
     timeout-minutes: 40
+    strategy:
+      fail-fast: false        # 一个 shard 挂了，其余 shard 照跑完（省得重跑）
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - name: 同步本机代码到被测版本
         shell: powershell
@@ -67,15 +93,24 @@ jobs:
 
           $env:PYTHONIOENCODING = "utf-8"
           $py = "C:\Users\Administrator\AppData\Local\Programs\Python\Python312\python.exe"
-          $res = Join-Path $env:RUNNER_TEMP "l3-result.txt"
-          & $py -X utf8 -m pytest tests/ -q --tb=short -rf -p no:warnings *> $res
+          $shard = "${{ matrix.shard }}"
+          $list = "tests\l3_shard_${shard}.txt"
+          $res = Join-Path $env:RUNNER_TEMP "l3-result-shard-${shard}.txt"
+
+          if (-not (Test-Path $list)) {
+            Write-Output "::error::shard list missing: $list"
+            exit 1
+          }
+          Write-Output "shard ${shard} manifest: $list"
+
+          & $py -X utf8 -m pytest -q --tb=short -rf -p no:warnings "@$list" *> $res
           $rc = $LASTEXITCODE
 
           # NOTE 4: persist the log outside _work/_temp. The runner wipes that folder
           #   at the end of every job, which is why past failures could not be read back.
           $keep = "C:\actions-runner\_l3_logs"
           New-Item -ItemType Directory -Force -Path $keep | Out-Null
-          Copy-Item $res (Join-Path $keep "latest.txt") -Force
+          Copy-Item $res (Join-Path $keep "latest-shard-${shard}.txt") -Force
 
           Write-Output "===BEGIN HEAD 30==="
           Get-Content $res -TotalCount 30
@@ -83,7 +118,7 @@ jobs:
           Get-Content $res -Tail 120
           Write-Output "===END L3 RESULT==="
 
-          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Value "## L3 Full Regression"
+          Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Value "## L3 Full Regression (shard ${shard})"
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Value "HEAD: $(git rev-parse HEAD)"
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Value '```'
           Get-Content $res -Tail 60 | ForEach-Object {

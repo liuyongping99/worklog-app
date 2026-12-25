@@ -153,6 +153,8 @@ _safe-snapshot/
 /shipping?*.jpeg
 /trend-panels-top.png
 tools/_shot_*.png
+# L3 分片生成器的耗时缓存（本地实测数据，每次重跑都会变，不进仓）
+tools/_l3_durations.json
 # 兜底：根目录任何 *.shot-*.png / debug-*.png（防止以后再起新调试截图时再忘加规则）
 /*-shot-*.png
 /debug-*.png

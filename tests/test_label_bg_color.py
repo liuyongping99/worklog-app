@@ -200,6 +200,80 @@ class LabelBgColorTests(unittest.TestCase):
             'product_name_keyword': 'X', 'bg_color': 'red', 'approved_color': '红色'})
         self.assertEqual(r.status_code, 400)
 
+    def test_extract_color_from_ocr(self):
+        from models import extract_color_from_ocr
+        cases = [
+            ('品名：\n环保加面杂胶\n规格：\n1.0黑色\n手感\n中硬\n[标签背景: 黑色]', '黑色'),
+            ('环保杂胶\n0.6白色\n[标签背景: 黑色]', '白色'),
+            ('环保杂胶\n0.6\n手感\n中性\n[标签背景: 黑色]', None),
+            ('[标签背景: 黑色]', None),
+            ('', None),
+        ]
+        for text, expected in cases:
+            with self.subTest(ocr=text):
+                self.assertEqual(extract_color_from_ocr(text), expected)
+
+    def test_classify_skips_approved_color_when_label_has_color(self):
+        from models import LabelBgColorRule
+        from blueprints.ocr_pipeline import RecordImageProcessor
+
+        captured = []
+
+        class _FakeDS:
+            API_KEY = 'fake-key'
+
+            def compare_single_record(self, ocr_text, record, supplement_prompt=''):
+                captured.append(supplement_prompt)
+                return {'match_status': 'green', 'match_score': 95.0,
+                        'reason': '颜色一致', 'prompt_text': 'prompt',
+                        'raw_response': '{}'}
+
+        rec = {'id': self.rid, 'product_name': '环保杂胶', 'specification': '1.0黑中加面'}
+        proc = RecordImageProcessor(None, ocr_engine_getter=lambda n: _FakeDS())
+        LabelBgColorRule.upsert('环保杂胶', 'black', '白色', source='manual_verify')
+
+        # 标签明写「1.0黑色」+ 背景黑 → 不注入缺色兜底（复现 2026-12-25 订单 006）
+        proc.classify('品名：\n环保加面杂胶\n规格：\n1.0黑色\n[标签背景: 黑色]',
+                      rec, with_supplement=False)
+        self.assertEqual(captured[-1], '')
+
+        # 标签未写颜色词 + 背景黑 → 仍注入，且措辞限定为「仅适用于未写颜色词」
+        proc.classify('品名：\n环保杂胶\n规格：\n1.0\n手感\n中性\n[标签背景: 黑色]',
+                      rec, with_supplement=False)
+        self.assertIn('【已审核确认颜色】', captured[-1])
+        self.assertIn('仅适用于标签文字未写颜色词', captured[-1])
+
+    def test_manual_verify_skips_rule_when_label_has_color(self):
+        from models import LabelBgColorRule, OcrMatchEvent, ShippingImage
+        ShippingImage.set_bg_color(self.iid, 'black')
+
+        # 标签 OCR 明写「0.6白色」+ 背景黑 → 审核通过不得写记忆（复现 event 6482）
+        OcrMatchEvent.create(
+            'record_ocr', record_id=self.rid, order_id=self.oid,
+            image_id=self.iid, record_source='shipping',
+            ocr_text='品名：\n环保杂胶\n规格：\n0.6白色\n手感\n中性\n[标签背景: 黑色]',
+            ocr_engine='paddleocr',
+        )
+        r = self.client.post(self.path, json={
+            'verified': True, 'verdict': 'business_pass'})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertEqual(LabelBgColorRule.list_rules(), [])
+
+        # 真正缺色的标签 → 审核通过仍正常记忆
+        OcrMatchEvent.create(
+            'record_ocr', record_id=self.rid, order_id=self.oid,
+            image_id=self.iid, record_source='shipping',
+            ocr_text='品名：\n环保杂胶\n规格：\n0.6\n手感\n中性\n[标签背景: 黑色]',
+            ocr_engine='paddleocr',
+        )
+        r = self.client.post(self.path, json={
+            'verified': True, 'verdict': 'no_color_on_label'})
+        self.assertEqual(r.status_code, 200, r.get_json())
+        rule = LabelBgColorRule.match_rule('环保杂胶', 'black')
+        self.assertIsNotNone(rule)
+        self.assertEqual(rule['approved_color'], '白色')
+        self.assertEqual(rule['source'], 'manual_verify')
+
 
 if __name__ == '__main__':
     unittest.main()
