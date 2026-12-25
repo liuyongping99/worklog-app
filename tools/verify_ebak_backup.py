@@ -74,6 +74,14 @@ order_id = row[0]
 print(f'目标订单 id: {order_id}')
 
 client = app.test_client()
+
+# API 写端点要求登录态（app.py::_require_operator_for_api_mutations）。
+
+# 用 test_client 走 session_transaction 注入 operator_id，无需密码。
+
+with client.session_transaction() as sess:
+
+    sess['operator_id'] = 1
 with open(test_img, 'rb') as f:
     resp = client.post(
         f'/api/v1/shipping-orders/{order_id}/images',

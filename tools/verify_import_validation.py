@@ -110,6 +110,13 @@ assert s['flagged'] > 0, '样本里应至少有一行被标'
 print('-' * 78)
 print('不变量:annotate 的 mismatch 必须 == check_remark 直接调用(同源):')
 from blueprints._helpers import get_ypp, check_remark  # noqa: E402
+
+# 守门脚本输出适配：中文 Windows 控制台默认 GBK，emoji 会抛 UnicodeEncodeError。
+# 详见 tools/_console.py 的说明（CI 靠 PYTHONIOENCODING 规避，本机裸跑要自己兜）。
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _console import setup_console  # noqa: E402
+
+setup_console()
 drift = 0
 for name, rec, _, _ in CASES:
     ypp = get_ypp(rec['product_name'], rec['specification'])

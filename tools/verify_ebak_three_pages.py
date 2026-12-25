@@ -39,6 +39,10 @@ from app import app
 app.config['TESTING'] = True
 client = app.test_client()
 
+# API 写端点要求登录态（app.py::_require_operator_for_api_mutations）。
+# 用 test_client 走 session_transaction 注入 operator_id，无需密码。
+with client.session_transaction() as sess:
+    sess['operator_id'] = 1
 # relative_path -> 绝对 filepath
 def to_abs(rel):
     return os.path.join(BASE_DIR, 'upload', rel.replace('/', os.sep))

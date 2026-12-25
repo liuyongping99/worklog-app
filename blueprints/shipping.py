@@ -35,6 +35,7 @@ from blueprints._helpers import (
     validate_weight_unit,
     check_same_warehouse,
     check_reversed_warehouse,
+    attach_rubber_unit_y_warning,
     save_one_uploaded_file as _save_one_uploaded_file,
     save_one_base64_image as _save_one_base64_image,
     compute_daily_check_status,  # 2026-10-26: 日终盘点状态判定
@@ -1710,6 +1711,8 @@ def shipping_records_ai_recognize():
                             order_id_int, pn, sp, qty, item['duplicate'])
             except (ValueError, Exception) as e:
                 current_app.logger.warning('ai-recognize duplicate check 失败: %s', e)
+        # 【2026-12-24】回力胶/弹力胶单位 y 预警:只提示不拦截,照常返回明细
+        attach_rubber_unit_y_warning(result)
         return jsonify(result)
     else:
         # 根据错误类型返回合适的 HTTP 状态码

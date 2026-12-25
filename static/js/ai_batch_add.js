@@ -55,9 +55,11 @@
             row = rows[i];
             pn = row.querySelector('[data-field="product_name"]').value.trim();
             sp = row.querySelector('[data-field="specification"]').value.trim();
-            qt = row.querySelector('[data-field="quantity"]').value.trim();
-            un = row.querySelector('[data-field="unit"]').value;
-            rm = row.querySelector('[data-field="remark"]').value.trim();
+        qt = row.querySelector('[data-field="quantity"]').value.trim();
+        un = typeof _normalizeAiUnit === 'function'
+            ? _normalizeAiUnit(row.querySelector('[data-field="unit"]').value)
+            : row.querySelector('[data-field="unit"]').value;
+        rm = row.querySelector('[data-field="remark"]').value.trim();
             if (pn && qt) items.push({product_name:pn, specification:sp, quantity:qt, unit:un, remark:rm});
         }
         if (items.length === 0) { pageToast('没有有效的数据可添加', 'warn'); return; }

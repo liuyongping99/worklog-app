@@ -16,7 +16,15 @@ import os
 import sqlite3
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
+
+# 守门脚本输出适配：中文 Windows 控制台默认 GBK，emoji 会抛 UnicodeEncodeError。
+# 详见 tools/_console.py 的说明（CI 靠 PYTHONIOENCODING 规避，本机裸跑要自己兜）。
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _console import setup_console  # noqa: E402
+
+setup_console()
 
 BASE = 'http://127.0.0.1:5050'
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -75,7 +83,39 @@ staff = c.execute('SELECT id, name FROM staff WHERE is_active=1 ORDER BY id LIMI
 if not staff:
     print('❌ 没有 is_active=1 的 staff')
     sys.exit(1)
-cookie = f'operator_id={staff["id"]}'
+
+
+def login_cookie(staff_id):
+    """走真实 POST /login 拿 Flask 签名后的 session cookie。
+
+    ⚠️ 不能手拼 'operator_id=<id>'：Flask 的 session cookie 是用 SECRET_KEY
+    签名的，伪造的值会被判定为无效 → API 写端点返回 401
+    （app.py::_require_operator_for_api_mutations）。
+    """
+    import http.cookiejar
+    opener = urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    # 先 GET /login 拿到 CSRF-free 的表单页（Flask 不强制 CSRF，这里只是走流程）
+    opener.open(BASE + '/login', timeout=30).read()
+    data = urllib.parse.urlencode({'staff_id': str(staff_id)}).encode('utf-8')
+    req = urllib.request.Request(BASE + '/login', data=data, method='POST')
+    req.add_header('Content-Type', 'application/x-www-form-urlencoded')
+    try:
+        opener.open(req, timeout=30).read()
+    except urllib.error.HTTPError as e:
+        e.read()
+    cookies = []
+    for cj in opener.handlers:
+        if isinstance(cj, urllib.request.HTTPCookieProcessor):
+            for ck in cj.cookiejar:
+                cookies.append(f'{ck.name}={ck.value}')
+    return '; '.join(cookies)
+
+
+cookie = login_cookie(staff['id'])
+if not cookie:
+    print('❌ 登录失败，未取得 session cookie')
+    sys.exit(1)
 print(f'登录身份: {staff["name"]} (id={staff["id"]})\n')
 
 today = datetime.date.today().isoformat()

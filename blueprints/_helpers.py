@@ -1601,3 +1601,57 @@ def check_reversed_warehouse(result, biz_label='出货订单'):
 
 # 公开别名(去掉下划线,供订单蓝图外部导入)
 validate_weight_unit = _validate_weight_unit_for_record
+
+
+# =====================================================================
+#  回力胶 / 弹力胶单位 y 预警(2026-12-24)
+# =====================================================================
+# 这类卷材在商品档案里 base_unit='码'、aux_unit='1支=XX码',订单明细默认
+# 单位应为「支」。若 AI 识别单据把单位抽成 y(或码/yard),很可能是开错单,
+# 但库里确实存在合法按 y 开单的历史行(如 C黑回力胶80度 220y,备注 2支*110y),
+# 所以只做醒目预警、不阻断添加明细。
+
+RUBBER_UNIT_NAME_KEYWORDS = ('回力胶', '弹力胶', '65度', '白卷')
+RUBBER_UNIT_Y_VALUES = frozenset({'y', 'ys', 'yd', 'yds', 'yard', 'yards', '码'})
+
+
+def check_rubber_unit_y_warning(result):
+    """检出识别结果中「回力胶/弹力胶类产品单位写成 y」的明细行。
+
+    Args:
+        result: ai-recognize 的识别结果 dict,含 items 列表。
+
+    Returns:
+        list[dict] 命中行(含 product_name/specification/quantity/unit),未命中返回 None。
+        只依赖识别结果本身,不查库、不改写 items,不落库。
+    """
+    if not isinstance(result, dict) or not result.get('success'):
+        return None
+    items = result.get('items')
+    if not isinstance(items, list):
+        return None
+    hits = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        pn = str(item.get('product_name') or '').strip()
+        if not any(k in pn for k in RUBBER_UNIT_NAME_KEYWORDS):
+            continue
+        unit = str(item.get('unit') or '').strip()
+        if unit.lower() not in RUBBER_UNIT_Y_VALUES:
+            continue
+        hits.append({
+            'product_name': pn,
+            'specification': str(item.get('specification') or '').strip(),
+            'quantity': str(item.get('quantity') or '').strip(),
+            'unit': unit,
+        })
+    return hits or None
+
+
+def attach_rubber_unit_y_warning(result):
+    """命中时给识别结果原地附加 unit_warning;未命中原样返回。三页端点共用。"""
+    hits = check_rubber_unit_y_warning(result)
+    if hits:
+        result['unit_warning'] = {'type': 'rubber_unit_y', 'rows': hits}
+    return result

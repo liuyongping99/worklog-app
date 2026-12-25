@@ -26,9 +26,17 @@
 退出码：0 = 全站干净；1 = 有原生弹框残留
 """
 import argparse
+import os
 import re
 import sys
 from pathlib import Path
+
+# 守门脚本输出适配：中文 Windows 控制台默认 GBK，emoji 会抛 UnicodeEncodeError。
+# 详见 tools/_console.py 的说明（CI 靠 PYTHONIOENCODING 规避，本机裸跑要自己兜）。
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _console import setup_console  # noqa: E402
+
+setup_console()
 
 ROOT = Path(__file__).resolve().parent.parent
 

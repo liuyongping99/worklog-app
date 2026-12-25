@@ -35,6 +35,8 @@ var _smartFillOrderPk = null, _smartFillOrderId = null;
 // 2026-12-22:出货单反向仓库流转(田心仓→芙蓉仓)只预警不拦截,识别结果带回来后
 // 暂存到这里,等 OCR 两栏对照确认完再弹框,避免和对照弹框叠在一起。
 var _smartWarehouseWarning = null;
+// 2026-12-24:回力胶/弹力胶单位 y 预警(三页共用),同样等 OCR 对照确认完再弹。
+var _smartUnitWarning = null;
 
 // 共享的批量添加 + 局部刷新:submitAiResults(AI 识别后)和 submitSmartFill(文本解析后)
 // 都调它,把 items 数组 POST 到 /records/batch,然后 appendChild 新 tr 到对应订单的 tbody。
@@ -288,15 +290,31 @@ window.openSmartFill = function(orderPk, orderDate, orderCustomer) {
 // 2026-09-18: 临时两栏对照弹框(OCR 原文 vs AI 结构化) — 防相邻行数量串错
 var _smartAiOcrText = '';
 // 2026-12-22 出货单仓库方向预警:田心仓 → 芙蓉仓。只提示,不阻断继续添加。
+function showUnitWarningIfAny() {
+    var w = _smartUnitWarning;
+    if (!w) return;
+    _smartUnitWarning = null;  // 每次识别只弹一次
+    var rows = Array.isArray(w.rows) ? w.rows : [];
+    if (!rows.length) return;
+    var lines = rows.map(function(r, i) {
+        var desc = (r.product_name || '') + (r.specification ? ' · ' + r.specification : '');
+        return (i + 1) + '. ' + desc + ' · ' + (r.quantity || '') + ' ' + (r.unit || '');
+    });
+    var msg = '⚠️ 单位可能开错，请核对单据\n\n'
+        + '回力胶 / 弹力胶产品默认单位应为「支」，识别结果却是「y」，可能开错单了。\n\n'
+        + '命中 ' + rows.length + ' 行：\n' + lines.join('\n');
+    confirmDialog(msg, function () { /* 用户已读;不改任何状态,继续添加明细 */ },
+                  { title: '单位可能开错', okText: '知道了', hideCancel: true, danger: true });
+}
 function showWarehouseWarningIfAny() {
     var w = _smartWarehouseWarning;
-    if (!w) return;
+    if (!w) { showUnitWarningIfAny(); return; }
     _smartWarehouseWarning = null;  // 每次识别只弹一次
     var msg = '⚠️ 仓库方向不对\n\n'
         + '发货仓库：' + (w.from_warehouse || '?') + '\n'
         + '收货仓库：' + (w.to_warehouse || '?') + '\n\n'
         + (w.hint || '出货单应为芙蓉仓 → 田心仓，请核对单据。');
-    confirmDialog(msg, function () { /* 用户已读;不改任何状态,继续添加明细 */ },
+    confirmDialog(msg, function () { showUnitWarningIfAny(); },
                   { title: '仓库方向不对', okText: '知道了', hideCancel: true, danger: true });
 }
 function showOcrVerify(items, ocrText) {
@@ -397,6 +415,7 @@ window.onAiEngineChange = function() {
 function resetAiState() {
     _smartAiImageFile = null; _smartAiItems = []; _smartDocNumber = ''; _smartCustomer = '';
     _smartWarehouseWarning = null;
+    _smartUnitWarning = null;
     var els = ['aiPreview','aiPreviewImg','aiImageFile','aiLoading','aiResultArea','aiResultBody','aiAddBtn','aiUploadArea'];
     document.getElementById('aiPreview').classList.remove('show');
     document.getElementById('aiPreviewImg').src = '';
@@ -638,7 +657,10 @@ function submitAiRecognize() {
     .then(function(r) { return r.json(); })
     .then(function(data) {
         document.getElementById('aiLoading').classList.remove('show');
-        if (data.success) _smartWarehouseWarning = data.warehouse_warning || null;
+        if (data.success) {
+            _smartWarehouseWarning = data.warehouse_warning || null;
+            _smartUnitWarning = data.unit_warning || null;
+        }
         if (data.success && data.items && data.items.length > 0) {
             _smartAiItems = data.items; _smartDocNumber = data.doc_number || ''; _smartCustomer = data.customer_name || '';
             _smartAiOcrText = data.ocr_text || '';  // 2026-09-18: 两栏对照弹框用
@@ -704,6 +726,20 @@ function _normalizeAiItemForYardProduct(item) {
     return item;
 }
 
+// ── 识别单位归一化(2026-12-24) ────────────────────────────────────
+// LLM/OCR 可能把 y 写成「码」/「Y」/「yard(s)」等写法;统一归一为 'y'。
+// 与后端 _helpers.check_rubber_unit_y_warning 的 RUBBER_UNIT_Y_VALUES 同源,
+// 防止下拉框无对应 option 时浏览器默认选中第一项「支」,静默把 y 改成支。
+function _normalizeAiUnit(u) {
+    var s = (u || '').toString().trim();
+    if (!s) return '支';
+    var low = s.toLowerCase();
+    if (low === 'y' || low === '码' || low === 'ys' || low === 'yd' ||
+        low === 'yds' || low === 'yard' || low === 'yards') return 'y';
+    return s;
+}
+var _AI_UNIT_OPTIONS = ['支', 'kg', 'y', '桶', '张', '件', '箱', '卷', '块', '令', '斤'];
+
 function renderAiResults(items) {
     // 注意: 校验警告不在弹框里渲染,而是搬到出货/入库/装柜/任务流的明细行下方
     // (函数 addRowWarning 负责)。这里只渲染可编辑的数据行。
@@ -726,17 +762,17 @@ function renderAiResults(items) {
             dupBadge = ' <span title="该数量与现有明细一致但品名/规格不同,可能是 AI 误把数量串行(如 KILA GROUP 装车单事件)" style="background:#fdcb6e;color:#7a4a00;font-size:0.7rem;padding:0 0.35rem;border-radius:3px;font-weight:700;margin-left:0.25rem;cursor:help;">⚠ 数量冲突</span>';
         }
         tr.setAttribute('data-duplicate', dupKind || '');
+        var unitVal = _normalizeAiUnit(item.unit);
+        var unitChoices = _AI_UNIT_OPTIONS.slice();
+        if (unitChoices.indexOf(unitVal) === -1) unitChoices.push(unitVal);  // 未收录单位不静默回退成「支」
+        var unitOptionsHtml = unitChoices.map(function(u) {
+            return '<option value="' + escHtml(u) + '"' + (u === unitVal ? ' selected' : '') + '>' + escHtml(u) + '</option>';
+        }).join('');
         tr.innerHTML = '<td><input type="text" value="' + escHtml(item.product_name||'') + '" data-field="product_name">' + dupBadge + '</td>' +
             '<td><input type="text" value="' + escHtml(item.specification||'') + '" data-field="specification"></td>' +
             '<td><input type="text" value="' + escHtml(item.quantity||'') + '" data-field="quantity"></td>' +
             '<td><select data-field="unit" style="width:100%;padding:0.25rem;border:1px solid #dfe6e9;border-radius:4px;font-size:0.85rem;box-sizing:border-box;">' +
-            '<option value="支"'+(item.unit==='支'?' selected':'')+'>支</option><option value="kg"'+(item.unit==='kg'?' selected':'')+'>kg</option>' +
-            '<option value="y"'+(item.unit==='y'?' selected':'')+'>y</option><option value="桶"'+(item.unit==='桶'?' selected':'')+'>桶</option>' +
-            '<option value="张"'+(item.unit==='张'?' selected':'')+'>张</option><option value="件"'+(item.unit==='件'?' selected':'')+'>件</option>' +
-            '<option value="箱"'+(item.unit==='箱'?' selected':'')+'>箱</option><option value="卷"'+(item.unit==='卷'?' selected':'')+'>卷</option>' +
-            '<option value="块"'+(item.unit==='块'?' selected':'')+'>块</option><option value="令"'+(item.unit==='令'?' selected':'')+'>令</option>' +
-            '<option value="斤"'+(item.unit==='斤'?' selected':'')+'>斤</option>' +
-            '</select></td>' +
+            unitOptionsHtml + '</select></td>' +
             '<td><input type="text" value="' + escHtml(item.remark||'') + '" data-field="remark" oninput="autoFillQtyFromRemark(this)" style="width:100%;"></td>' +
             '<td style="width:35px;text-align:center;"><button onclick="this.closest(\'tr\').remove()" style="background:#ffeaa7;border:1px solid #fdcb6e;color:#d63031;cursor:pointer;font-size:1.1rem;padding:0 4px;border-radius:3px;line-height:1;" title="删除此行">&times;</button></td>';
         if (rowStyle) tr.setAttribute('style', rowStyle);
@@ -1201,7 +1237,7 @@ window.submitAiResults = function() {
         pn = pnInput.value.trim();
         sp = row.querySelector('[data-field="specification"]').value.trim();
         qt = row.querySelector('[data-field="quantity"]').value.trim();
-        un = row.querySelector('[data-field="unit"]').value;
+        un = _normalizeAiUnit(row.querySelector('[data-field="unit"]').value);
         rm = row.querySelector('[data-field="remark"]').value.trim();
         if (pn && qt) items.push({product_name:pn, specification:sp, quantity:qt, unit:un, remark:rm});
     }
@@ -1308,6 +1344,7 @@ window.confirmAiTextSubmit = function() {
     } else {
         pageToast('submitAiResults 函数未定义', 'error');
     }
+    showUnitWarningIfAny();
 };
 window.submitAiText = function() {
     var textEl = document.getElementById('aiTextInput');
@@ -1335,6 +1372,7 @@ window.submitAiText = function() {
             _smartAiItems = data.items;
             _smartDocNumber = data.doc_number || '';
             _smartCustomer = data.customer_name || '';
+            _smartUnitWarning = data.unit_warning || null;
             // 同步 OCR 原文 → 让 OCR 原文 tab 也能显示用户输入的文本(带行号)
             _smartAiOcrText = data.ocr_text || text;
             renderAiResults(_smartAiItems);

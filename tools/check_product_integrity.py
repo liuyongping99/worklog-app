@@ -22,6 +22,13 @@ import os
 import sqlite3
 import sys
 
+# 守门脚本输出适配：中文 Windows 控制台默认 GBK，emoji 会抛 UnicodeEncodeError。
+# 详见 tools/_console.py 的说明（CI 靠 PYTHONIOENCODING 规避，本机裸跑要自己兜）。
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from _console import setup_console  # noqa: E402
+
+setup_console()
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DB = os.path.join(ROOT, 'worklog.db')
 TOOLS = os.path.join(ROOT, 'tools')

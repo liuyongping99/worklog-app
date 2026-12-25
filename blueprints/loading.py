@@ -28,6 +28,7 @@ from blueprints._helpers import (
     compute_placement_expected_zhi, apply_user_rotation, parse_loose_yards,
     validate_weight_unit,
     check_same_warehouse,
+    attach_rubber_unit_y_warning,
     save_one_uploaded_file as _save_one_uploaded_file,
     save_one_base64_image as _save_one_base64_image,
 )
@@ -784,6 +785,8 @@ def loading_ai_recognize():
                 'to_warehouse': _tw,
                 'same_warehouse': True,
             }), 400
+        # 【2026-12-24】回力胶/弹力胶单位 y 预警:只提示不拦截
+        attach_rubber_unit_y_warning(result)
         return jsonify(result)
     else:
         error_msg = result.get('error', '')

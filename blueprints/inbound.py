@@ -27,6 +27,7 @@ from blueprints._helpers import (
     compute_placement_expected_zhi, parse_loose_yards,
     validate_weight_unit,
     check_same_warehouse,
+    attach_rubber_unit_y_warning,
     save_one_uploaded_file as _save_one_uploaded_file,
     save_one_base64_image as _save_one_base64_image,
 )
@@ -841,6 +842,8 @@ def inbound_ai_recognize():
                     'ai-recognize text: 已对 %d 条「按 y 卖」明细做归一化 (ypp 命中)', normalized
                 )
         if result.get('success'):
+            # 【2026-12-24】回力胶/弹力胶单位 y 预警:只提示不拦截
+            attach_rubber_unit_y_warning(result)
             return jsonify(result)
         error_msg = result.get('error', '')
         if 'API key' in error_msg or '未配置' in error_msg:
@@ -896,6 +899,8 @@ def inbound_ai_recognize():
                 'to_warehouse': _tw,
                 'same_warehouse': True,
             }), 400
+        # 【2026-12-24】回力胶/弹力胶单位 y 预警:只提示不拦截
+        attach_rubber_unit_y_warning(result)
         return jsonify(result)
     else:
         error_msg = result.get('error', '')
