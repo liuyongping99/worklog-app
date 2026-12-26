@@ -126,6 +126,48 @@ class ClassifyRecordTests(_TempDb):
         r = _classify_helper('7P环保HA猪皮纹', '1.0黑中')
         self.assertEqual(r['category_code'], '0204')  # product.category_id 指向 0204
 
+    def test_classify_whitespace_normalized_no_generic_token_mismatch(self):
+        """TD-2026-12-26-001:明细「订做C白大纸管」vs 档案「订做 C白大纸管」。
+
+        精确 JOIN 落空后,泛词「订做」会误配到「021115 订做 有色纯胶」,
+        导致提示词优化弹框分类编号错成 021115(商品编码 02050428 对应分类 020504)。
+        """
+        conn = _db.get_db(); cur = conn.cursor()
+        for code, name in (('021115', '订做 有色纯胶'), ('020504', 'C料1.5')):
+            cur.execute("""INSERT INTO product_categories
+                           (category_code,category_name,parent_id,level,sort_order,status,created_at,updated_at)
+                           VALUES (?,?,1,4,1,1,datetime('now'),datetime('now'))""", (code, name))
+        cat_right = cur.execute(
+            "SELECT id FROM product_categories WHERE category_code='020504'").fetchone()['id']
+        cur.execute("""INSERT INTO product(product_code,product_name,category_id,specification)
+                       VALUES ('02050428','订做 C白大纸管',?,'1.45*足2.0*足100y')""", (cat_right,))
+        conn.commit(); conn.close()
+
+        r = _classify_helper('订做C白大纸管', '1.45*足2.0*足100y')
+        self.assertIsNotNone(r)
+        self.assertEqual(r['category_code'], '020504')
+        self.assertEqual(r['matched_via'], 'product_table')
+
+    def test_classify_same_name_multi_sku_uses_specification(self):
+        """同品名多 SKU 挂不同分类时,按规格挑对应 SKU 的分类。"""
+        conn = _db.get_db(); cur = conn.cursor()
+        cur.execute("""INSERT INTO product_categories
+                       (category_code,category_name,parent_id,level,sort_order,status,created_at,updated_at)
+                       VALUES ('020504','C料1.5',1,4,1,1,datetime('now'),datetime('now'))""")
+        cat_a = cur.lastrowid
+        cur.execute("""INSERT INTO product_categories
+                       (category_code,category_name,parent_id,level,sort_order,status,created_at,updated_at)
+                       VALUES ('020506','C料2.0',1,4,2,1,datetime('now'),datetime('now'))""")
+        cat_b = cur.lastrowid
+        cur.execute("""INSERT INTO product(product_code,product_name,category_id,specification)
+                       VALUES ('010','同款纸管',?,'1.45*足1.5*足100y')""", (cat_a,))
+        cur.execute("""INSERT INTO product(product_code,product_name,category_id,specification)
+                       VALUES ('020','同款纸管',?,'1.45*足2.0*足100y')""", (cat_b,))
+        conn.commit(); conn.close()
+
+        self.assertEqual(_classify_helper('同款纸管', '1.45*足2.0*足100y')['category_code'], '020506')
+        self.assertEqual(_classify_helper('同款纸管', '1.45*足1.5*足100y')['category_code'], '020504')
+
 
 # ──────────────────────────────────────────────────────────────────
 # 1b) 2026-08-09 改造后:DB 派生 keyword 兜底行为

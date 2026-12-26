@@ -182,6 +182,16 @@ def _clear_category_prompt_caches():
     _ALL_CATEGORY_KEYWORDS_CACHE = None
 
 
+def _norm_product_key(s: str) -> str:
+    """品名/规格归一化键:去所有空白并统一大小写。
+
+    2026-12-26:AI 识别明细常漏掉商品档案里的空格(如「订做C白大纸管」vs
+    「订做 C白大纸管」),精确 JOIN 落空后会掉进 level>=3 关键词兜底,
+    把泛词「订做」误配到「021115 订做 有色纯胶」。
+    """
+    return re.sub(r'\s+', '', (s or '').replace('\u3000', ' ')).casefold()
+
+
 def classify_record(product_name: str = '', specification: str = '') -> dict | None:
     """根据商品名称+规格查 category_code(L3,如 0204 / 0701)。
 
@@ -202,20 +212,53 @@ def classify_record(product_name: str = '', specification: str = '') -> dict | N
     conn = get_db()
     cursor = conn.cursor()
 
-    # 1) product 表精确 JOIN
+    # 1) product 表精确 JOIN;同名多 SKU 时按规格优先挑对应 SKU
     cursor.execute(
-        """SELECT pc.category_code, pc.category_name
+        """SELECT p.specification, pc.category_code, pc.category_name
            FROM product p LEFT JOIN product_categories pc ON p.category_id = pc.id
-           WHERE p.product_name = ?
-           LIMIT 1""",
+           WHERE p.product_name = ?""",
         (product_name or '',)
     )
-    row = cursor.fetchone()
+    rows = cursor.fetchall()
     conn.close()
-    if row:
-        return {'category_code': row['category_code'],
-                'category_name': row['category_name'] or '',
-                'matched_via': 'product_table'}
+    norm_spec = _norm_product_key(specification)
+    if rows:
+        picked = next((r for r in rows
+                       if norm_spec and _norm_product_key(r['specification']) == norm_spec),
+                      rows[0])
+        if picked['category_code']:
+            return {'category_code': picked['category_code'],
+                    'category_name': picked['category_name'] or '',
+                    'matched_via': 'product_table'}
+
+    # 1b) 空白归一化匹配(2026-12-26):先按 (归一化品名, 归一化规格) 命中具体 SKU,
+    #     再退回仅归一化品名。这样同品名多 SKU 挂不同分类时也能按规格区分,
+    #     且不会把「订做C白大纸管」误归到「021115 订做 有色纯胶」。
+    norm_pn = _norm_product_key(product_name)
+    if norm_pn:
+        conn = get_db()
+        cursor = conn.cursor()
+        cursor.execute(
+            """SELECT p.product_name, p.specification, pc.category_code, pc.category_name
+               FROM product p LEFT JOIN product_categories pc ON p.category_id = pc.id
+               WHERE LOWER(REPLACE(REPLACE(REPLACE(p.product_name, ' ', ''),
+                                           char(12288), ''), char(9), '')) = ?""",
+            (norm_pn,)
+        )
+        rows = [r for r in cursor.fetchall()
+                if _norm_product_key(r['product_name']) == norm_pn]
+        conn.close()
+        if rows:
+            picked = None
+            if norm_spec:
+                picked = next((r for r in rows
+                               if _norm_product_key(r['specification']) == norm_spec), None)
+            if picked is None:
+                picked = rows[0]
+            if picked['category_code']:
+                return {'category_code': picked['category_code'],
+                        'category_name': picked['category_name'] or '',
+                        'matched_via': 'product_table'}
 
     # 2) DB 派生兜底:从 level>=3 category_name 自动切 token 匹配,优先最深(最具体)节点
     pn = product_name or ''
