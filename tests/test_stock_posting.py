@@ -938,3 +938,114 @@ def test_init_db_does_not_hold_write_lock_after_return():
         conn.execute('ROLLBACK')
     finally:
         conn.close()
+
+
+# ── 2026-12-26:按码卖商品的「当前余额 / 扣后余额」换算支数 ──────────
+def test_stock_status_carries_yard_to_zhi_columns(client, operator):
+    """stock-status 带出 yards_per_piece / balance_zhi / balance_after_zhi。
+
+    口径与过账折算同源:支数 = 码余额 ÷ 每支码数(ypp)。
+    优先级:规格级 product_units.yards_per_piece/100 > product.aux_unit 的「1支=XX码」。
+    """
+    name = '支数换算测试布'
+    pid = _make_product(name, 'Z1', base_unit='码', aux_unit='1支=46码')
+    _write_adjust(1, pid, 460.0, '2026-12-01', 'yard-zhi-init-1')
+    conn = _conn()
+    conn.execute('UPDATE product_stock SET is_tracking = 1 WHERE product_id = ?', (pid,))
+    conn.commit()
+    conn.close()
+    oid, _ = _make_order('2026-12-26', '支数换算供应商', [(name, 'Z1', 46, 'y')])
+
+    it = client.get(f'/api/v1/inbound-orders/{oid}/stock-status').get_json()['items'][0]
+    assert it['balance_unit'] == '码'
+    assert it['yards_per_piece'] == 46.0
+    assert it['balance'] == 460.0
+    assert it['balance_zhi'] == 10.0
+    assert it['balance_after'] == 506.0
+    assert it['balance_after_zhi'] == pytest.approx(506.0 / 46.0)
+
+    # 规格级 product_units 覆盖 aux_unit(每支 50 码,ypp=5000/100)
+    conn = _conn()
+    conn.execute(
+        "INSERT INTO product_units (product_name, spec_keyword, yards_per_piece, "
+        "is_usingyardforcounting) VALUES (?, NULL, 5000, 1)", (name,))
+    conn.commit()
+    conn.close()
+    it2 = client.get(f'/api/v1/inbound-orders/{oid}/stock-status').get_json()['items'][0]
+    assert it2['yards_per_piece'] == 50.0
+    assert it2['balance_zhi'] == pytest.approx(460.0 / 50.0)
+    assert it2['balance_after_zhi'] == pytest.approx(506.0 / 50.0)
+
+
+def test_stock_status_zhi_fields_none_for_non_yard_product(client, operator):
+    """非按码卖商品(base_unit='张')不返回换算支数,前端显示「—」。"""
+    name = '支数换算非码纸'
+    pid = _make_product(name, 'N1', base_unit='张')
+    _write_adjust(1, pid, 100.0, '2026-12-01', 'yard-zhi-init-2')
+    conn = _conn()
+    conn.execute('UPDATE product_stock SET is_tracking = 1 WHERE product_id = ?', (pid,))
+    conn.commit()
+    conn.close()
+    oid, _ = _make_order('2026-12-26', '非码供应商', [(name, 'N1', 50, '张')])
+
+    it = client.get(f'/api/v1/inbound-orders/{oid}/stock-status').get_json()['items'][0]
+    assert it['balance_unit'] == '张'
+    assert it['yards_per_piece'] is None
+    assert it['balance_zhi'] is None
+    assert it['balance_after_zhi'] is None
+
+
+def test_stock_posting_modal_renders_two_zhi_columns():
+    """过账弹框余额对账表:按码商品在「当前余额 / 扣后余额」后各加一列换算支数。"""
+    import subprocess
+    with open(os.path.join(ROOT, 'templates', '_stock_posting_modal.html'),
+              encoding='utf-8') as f:
+        html = f.read()
+    fn = re.search(r'function _renderStockPostModal\(d\) \{.*?\n\}', html, re.S)
+    fmt = re.search(r'function _spFmtQty\(v\) \{.*?\n\}', html, re.S)
+    assert fn is not None and fmt is not None
+
+    base = (
+        'var STOCK_BIZ = {doneWord:"过账", verb:"过账", undoWord:"冲销"};\n'
+        'var _stockPostCtx = {};\n'
+        'function escHtml(s){return String(s == null ? "" : s);}\n'
+        + fmt.group(0) + '\n'
+        + fn.group(0) + '\n'
+        + 'var _out = {}, _btn = {style:{}}, _modal = {classList:{add:function(){}}};\n'
+        + 'global.document = {getElementById:function(id){'
+        + 'if(id==="stockPostBody") return {set innerHTML(v){_out.html=v;}, get innerHTML(){return _out.html;}};'
+        + 'if(id==="stockPostConfirmBtn") return _btn; return _modal;}};\n'
+        + 'function _build(y0, y1, y2){return {order:{id:1,date:"2026-12-26"}, '
+        + 'warehouse:{name:"田心仓"}, counts:{total:2,posted:0,skipped:0,pending:2}, items:[\n'
+        + '  {product_id:1, product_name:"码布", specification:"A1", state:"pending", '
+        + 'balance:460, balance_after:506, balance_unit:"码", planned_unit:"码", planned_qty:46, '
+        + 'yards_per_piece:y0, balance_zhi:y1, balance_after_zhi:y2},\n'
+        + '  {product_id:2, product_name:"张纸", specification:"B1", state:"pending", '
+        + 'balance:100, balance_after:150, balance_unit:"张", planned_unit:"张", planned_qty:50, '
+        + 'yards_per_piece:null, balance_zhi:null, balance_after_zhi:null}\n'
+        + ']};}\n'
+    )
+    script = base + (
+        '_renderStockPostModal(_build(46, 10, 11));\n'
+        'var h = _out.html;\n'
+        'var ths = h.match(/<th>[^<]*<\\/th>/g).join("|");\n'
+        'if(ths.indexOf("当前余额</th>|<th>当前余额(支)</th>")<0) throw new Error("当前余额列后缺支数列");\n'
+        'if(ths.indexOf("扣后余额</th>|<th>扣后余额(支)</th>")<0) throw new Error("扣后余额列后缺支数列");\n'
+        'if(h.indexOf(">10</td>")<0 || h.indexOf(">11</td>")<0) throw new Error("支数换算值不对");\n'
+        'if(h.indexOf("按 1支=46码 换算")<0) throw new Error("缺每支码数提示");\n'
+        'if((h.match(/>—<\\/td>/g)||[]).length < 2) throw new Error("非码行未显示 —");\n'
+        'console.log("ZHI_COLS_OK");'
+    )
+    out = subprocess.check_output(['node', '-e', script], text=True, encoding='utf-8')
+    assert 'ZHI_COLS_OK' in out
+
+    # 纯非码单不增加这两列
+    script2 = base + (
+        '_renderStockPostModal(_build(null, null, null));\n'
+        'var h = _out.html;\n'
+        'if(h.indexOf("当前余额(支)")>=0 || h.indexOf("扣后余额(支)")>=0) '
+        'throw new Error("纯非码单不该出现支数列");\n'
+        'console.log("NO_ZHI_COLS_OK");'
+    )
+    out2 = subprocess.check_output(['node', '-e', script2], text=True, encoding='utf-8')
+    assert 'NO_ZHI_COLS_OK' in out2

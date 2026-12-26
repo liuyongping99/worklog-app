@@ -444,9 +444,18 @@ function _renderStockPostModal(d) {
         }
     });
     if (balRows.length) {
+        // 2026-12-26:按码卖的商品,「当前余额 / 扣后余额」各增加一列换算支数。
+        // 仅当本单涉及按码商品时显示这 2 列,纯非码单仍保持原 5 列;
+        // 非码行在这两列显示「—」。换算系数由后端按折算同源规则给出(yards_per_piece)。
+        var hasYardRows = balRows.some(function(it) {
+            return it.yards_per_piece && Number(it.yards_per_piece) > 0;
+        });
         html += '<div class="sp-block"><div class="sp-block-title">📊 余额对账（' + balRows.length + ' 行）</div>';
         html += '<table class="sp-table"><thead><tr><th>品名</th><th>规格</th>'
-              + '<th>当前余额</th><th>本单' + STOCK_BIZ.doneWord + '</th><th>扣后余额</th></tr></thead><tbody>';
+              + '<th>当前余额</th>' + (hasYardRows ? '<th>当前余额(支)</th>' : '')
+              + '<th>本单' + STOCK_BIZ.doneWord + '</th><th>扣后余额</th>'
+              + (hasYardRows ? '<th>扣后余额(支)</th>' : '')
+              + '</tr></thead><tbody>';
         balRows.forEach(function(it) {
             var cur = Number(it.balance || 0);
             var plan = (it.planned_qty === null || it.planned_qty === undefined)
@@ -464,11 +473,23 @@ function _renderStockPostModal(d) {
             var planTxt = plan === null ? '—' : (_spFmtQty(plan) + (u ? ' ' + u : ''));
             var afterTxt = after === null ? '—' : _spFmtQty(after) + (u ? ' ' + u : '');
             var afterCls = (after !== null && after < 0) ? ' class="sp-neg"' : '';
+            var ypp = Number(it.yards_per_piece || 0);
+            var zhiTip = ypp > 0 ? ' title="按 1支=' + _spFmtQty(ypp) + '码 换算"' : '';
+            var curZhi = (ypp > 0 && it.balance_zhi !== null && it.balance_zhi !== undefined)
+                         ? _spFmtQty(it.balance_zhi) : '—';
+            var afterZhi = (ypp > 0 && it.balance_after_zhi !== null
+                            && it.balance_after_zhi !== undefined)
+                           ? _spFmtQty(it.balance_after_zhi) : '—';
+            var afterZhiNeg = (afterZhi !== '—' && Number(it.balance_after_zhi) < 0);
             html += '<tr><td>' + escHtml(it.product_name) + '</td>'
                   + '<td>' + escHtml(it.specification) + '</td>'
                   + '<td class="num">' + _spFmtQty(cur) + (u ? ' ' + u : '') + '</td>'
+                  + (hasYardRows ? '<td class="num"' + zhiTip + '>' + curZhi + '</td>' : '')
                   + '<td class="num">' + planTxt + '</td>'
-                  + '<td class="num"' + afterCls + '>' + afterTxt + '</td></tr>';
+                  + '<td class="num"' + afterCls + '>' + afterTxt + '</td>'
+                  + (hasYardRows ? '<td class="num' + (afterZhiNeg ? ' sp-neg' : '') + '"'
+                                 + zhiTip + '>' + afterZhi + '</td>' : '')
+                  + '</tr>';
         });
         html += '</tbody></table>';
         var negCount = balRows.filter(function(it) {

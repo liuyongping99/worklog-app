@@ -48,7 +48,8 @@ from models.inventory import (ProductStock, StockLedger, StockPosting,
                                StockPostingSkip)
 
 from blueprints.inventory_engine import (build_product_index, convert_to_base_unit,
-                                         norm_unit, resolve_product,
+                                         get_ypp, norm_unit, parse_aux_rules,
+                                         resolve_product,
                                          REASON_BAD_QTY, REASON_NO_CONVERSION,
                                          REASON_NO_PRODUCT)
 
@@ -215,6 +216,24 @@ def _load_ref_data(conn):
             'FROM piece_conversions'):
         piece_map[x['product_name']].append(dict(x))
     return index, unit_map, piece_map
+
+
+def _yards_per_piece(product, unit_map):
+    """「按码卖」商品每支多少码 —— 与 convert_to_base_unit 同一优先级。
+
+    先取规格级 product_units 的每支码数(经 get_ypp),再退 product.aux_unit
+    的「1支=XX码」。非码基商品或无有效换算规则返回 None(前端两列显示「—」)。
+    """
+    if not product or norm_unit(product.get('base_unit')) != '码':
+        return None
+    ypp = get_ypp(product.get('product_name') or '',
+                  product.get('specification') or '', unit_map)
+    if ypp and ypp > TOL:
+        return ypp
+    f = parse_aux_rules(product.get('aux_unit')).get('支')
+    if f and f > TOL:
+        return f
+    return None
 
 
 def _uniq_key(spec, record_id):
@@ -1066,6 +1085,9 @@ def get_stock_status(order_id, spec=None):
                 # 扣减后余额 = 当前对外显示值 + 本单将要动的量
                 # ⚠️ 未启用的商品对外显示恒 0,扣减后也仍是 0(流水照记但不显形)
                 balance_after = (balance + planned['qty']) if planned else None
+            # 2026-12-26:按码卖的商品,余额对账表额外显示「换算支数」两列。
+            # 口径与过账折算同源:支数 = 码余额 / 每支码数(ypp)。
+            ypp = _yards_per_piece(product, unit_map)
             items.append({
                 'record_id': rid,
                 'product_id': pid,
@@ -1088,6 +1110,10 @@ def get_stock_status(order_id, spec=None):
                 'balance': balance,
                 'balance_internal': internal,
                 'balance_after': balance_after,
+                'yards_per_piece': ypp,
+                'balance_zhi': (balance / ypp) if ypp else None,
+                'balance_after_zhi': (balance_after / ypp)
+                                     if (ypp and balance_after is not None) else None,
                 'is_tracking': tracking,
                 'balance_unit': (product.get('base_unit') if product else None) or '',
                 # ⭐ D1:本单将要动的量(带符号:入库为正,出货装柜为负)
