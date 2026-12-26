@@ -53,8 +53,10 @@ class ShippingRecordsPageMetaTests(unittest.TestCase):
         bp_src = Path('blueprints/shipping.py').read_text(encoding='utf-8')
         self.assertIn('locked_orders=locked_orders', bp_src,
             'shipping.py 路由必须把 locked_orders 传给模板')
-        self.assertIn('ShippingOrder.count_locked_by_date(today)', bp_src,
-            'shipping.py 路由必须调 count_locked_by_date(today)')
+        self.assertIn('summarize_orders_by_date(', bp_src,
+            'shipping.py 路由必须按业务日期汇总当日已锁单等统计')
+        self.assertIn('today, SPEC_OUTBOUND', bp_src,
+            '汇总必须按业务日期 today + 出货业务规格')
         from models.orders import ShippingOrder
         import inspect
         self.assertTrue(hasattr(ShippingOrder, 'count_locked_by_date'),
@@ -87,7 +89,8 @@ class ShippingPostedCountTests(unittest.TestCase):
                         '「已过账」必须排在「已锁单」后面')
         bp = Path('blueprints/shipping.py').read_text(encoding='utf-8')
         self.assertIn('posted_orders=posted_orders', bp)
-        self.assertIn("if _stock_status_map.get(oid, {}).get('is_complete')", bp,
+        sp_src = Path('blueprints/stock_posting.py').read_text(encoding='utf-8')
+        self.assertIn("status_map.get(oid, {}).get('is_complete')", sp_src,
                       '必须复用批量状态的 is_complete,不另写 SQL 判定')
 
     def test_rendered_count_matches_is_complete(self):
@@ -124,3 +127,71 @@ class ShippingPostedCountTests(unittest.TestCase):
         expected = sum(1 for s in get_stock_status_bulk(
             ids, spec=SPEC_OUTBOUND).values() if s['is_complete'])
         self.assertEqual(int(m.group(1)), expected)
+
+
+class TodayReversedOrdersMetaTests(unittest.TestCase):
+    """2026-12-26:三页统计条统一显示「当日已冲销」—— 与「↩ 已冲销」徽章同源。"""
+
+    def test_three_pages_template_and_blueprint_wire_reversed_count(self):
+        from pathlib import Path
+        for tpl_name, label in (
+            ('shipping-records.html', '当天出货单数'),
+            ('inbound-records.html', '当天入库单数'),
+            ('loading-orders.html', '当天装柜单数'),
+        ):
+            tpl = Path('templates', tpl_name).read_text(encoding='utf-8')
+            self.assertIn(label, tpl)
+            self.assertIn('当日已过账：<strong>{{ posted_orders }}</strong>', tpl)
+            self.assertIn('当日已冲销：<strong>{{ reversed_orders }}</strong>', tpl)
+            self.assertLess(tpl.index('当日已过账'), tpl.index('当日已冲销'))
+        for bp_name in ('shipping.py', 'inbound.py', 'loading.py'):
+            bp = Path('blueprints', bp_name).read_text(encoding='utf-8')
+            self.assertIn('reversed_orders=reversed_orders', bp)
+            self.assertIn('summarize_orders_by_date(', bp)
+
+    def test_rendered_reversed_count_matches_is_reversed(self):
+        """三页真实渲染的「当日已冲销」与独立复算的 is_reversed 一致。"""
+        import re
+        from datetime import date
+        from app import create_app
+        from models._db import get_db
+        from blueprints.stock_posting import (
+            get_stock_status_bulk, summarize_orders_by_date,
+            SPEC_INBOUND, SPEC_OUTBOUND, SPEC_LOADING)
+
+        app = create_app()
+        client = app.test_client()
+        conn = get_db()
+        try:
+            sid = conn.execute(
+                'SELECT id FROM staff WHERE is_active=1 ORDER BY id LIMIT 1').fetchone()[0]
+        finally:
+            conn.close()
+        with client.session_transaction() as sess:
+            sess['operator_id'] = sid
+            sess['operator_name'] = '测试'
+
+        today = date.today().isoformat()
+        cases = (
+            ('/shipping-records', 'shipping_orders', SPEC_OUTBOUND),
+            ('/inbound-records', 'inbound_orders', SPEC_INBOUND),
+            ('/loading-orders', 'loading_orders', SPEC_LOADING),
+        )
+        for url, table, spec in cases:
+            summary = summarize_orders_by_date(today, spec)
+            conn = get_db()
+            try:
+                ids = [r[0] for r in conn.execute(
+                    f'SELECT id FROM {table} WHERE date = ?', (today,))]
+            finally:
+                conn.close()
+            status = get_stock_status_bulk(ids, spec=spec)
+            expected_rev = sum(1 for s in status.values() if s['is_reversed'])
+            expected_posted = sum(1 for s in status.values() if s['is_complete'])
+            self.assertEqual(summary['reversed'], expected_rev)
+            self.assertEqual(summary['posted'], expected_posted)
+
+            html = client.get(url).get_data(as_text=True)
+            m = re.search(r'当日已冲销：<strong>(\d+)</strong>', html)
+            self.assertIsNotNone(m, f'{url} 必须渲染出数字型的「当日已冲销」')
+            self.assertEqual(int(m.group(1)), expected_rev)

@@ -4,6 +4,8 @@
 <style>
 /* ── 装柜页专属色：成功绿 ── */
 :root { --page-accent: #00b894; --page-accent-bg: #d4f5e9; }
+.loading-page .page-meta { margin: 0.25rem 0 0.5rem; color: #495057; font-size: 0.85rem; }
+.loading-page .page-meta strong { color: var(--page-accent); font-weight: 700; }
 .loading-page .card-title { color: var(--page-accent); border-bottom-color: var(--gray-300); }
 .loading-page .date-group { margin-bottom: var(--space-2xl); border: 1px solid var(--gray-300); border-radius: var(--radius-xl); overflow: hidden; }
 .loading-page .group-header {
@@ -436,6 +438,9 @@
         <span style="color:#b2bec3;">|</span>
         <span>示例:2026-08-07 ,无纺布 已送央士(<strong>特别是临时补加的货物</strong>)</span>
     </div>
+
+    {# 2026-12-26: 与出货/入库页 page-meta 统一,新增「当日已过账 / 当日已冲销」 #}
+    <p class="page-meta">📅 当前日期：<strong>{{ today }}</strong> ｜ 当天装柜单数：<strong>{{ total_orders }}</strong> ｜ 当日已锁单：<strong>{{ locked_orders }}</strong> ｜ 当日已过账：<strong>{{ posted_orders }}</strong> ｜ 当日已冲销：<strong>{{ reversed_orders }}</strong></p>
 
     <!-- 日期筛选弹框 -->
     <div class="date-range-modal" id="dateRangeModal" data-page-node-id="vNOm8E2b0Ig450wQuTkfsh">

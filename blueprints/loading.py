@@ -173,6 +173,16 @@ def loading_orders():
         date.today(), DEFAULT_DAYS_BACK['loading'])
     groups = LoadingOrderRecord.get_grouped(start_date, end_date)
 
+    # 2026-12-26:当日总数 / 已锁 / 已过账 / 已冲销统一由 summarize_orders_by_date
+    # 计算(业务日期 today、不随页面筛选范围变);本页 groups 一并并入同一次 bulk 查。
+    from blueprints.stock_posting import summarize_orders_by_date, SPEC_LOADING
+    _today_summary = summarize_orders_by_date(
+        today, SPEC_LOADING, extra_ids=[int(g['order_pk']) for g in groups])
+    total_orders = _today_summary['total']
+    locked_orders = _today_summary['locked']
+    posted_orders = _today_summary['posted']
+    reversed_orders = _today_summary['reversed']
+
     # 2026-09-09: 摆放图按 record 预加载(数点匹配 + 模板按记录渲染靠它),
     # 与 shipping 一致:用单独的 placement_by_record 而非混入 OCR/AI 图。
     placement_by_record = {}
@@ -330,11 +340,10 @@ def loading_orders():
     # 2026-10-17: 标签图水印显示对应明细的品名·规格(与出货页对齐),模板需按 record_pk 反查 record
     record_by_pk = build_record_by_pk(groups)
     # 2026-11-21 阶段 9:批量查本页所有装柜单的扣减状态(订单头徽章用)。
-    # ⚠️ 用批量版而不是前端逐单 GET /stock-status —— 一个日期区间可能几十张单。
+    # 2026-12-26:当日单并入同一份 status_map —— 头部「当日已过账 / 已冲销」
+    #    直接复用,不另写 SQL、不多打一次请求。
     # ⚠️ 装柜页的 groups 用 `order_pk` 当主键(出货页用 `id`)—— 别写错。
-    from blueprints.stock_posting import get_stock_status_bulk, SPEC_LOADING
-    _stock_status_map = get_stock_status_bulk(
-        [g['order_pk'] for g in groups], spec=SPEC_LOADING)
+    _stock_status_map = _today_summary['status_map']
     for g in groups:
         g['stock_post'] = _stock_status_map.get(g['order_pk'], {})
 
@@ -346,6 +355,10 @@ def loading_orders():
         placement_groups=placement_groups,  # 2026-09-18: 摆放图 server-side 渲染
         record_by_pk=record_by_pk,
         today=today,
+        total_orders=total_orders,
+        locked_orders=locked_orders,
+        posted_orders=posted_orders,
+        reversed_orders=reversed_orders,
         start_date=start_date,
         end_date=end_date,
         page_title='装柜订单',

@@ -129,8 +129,15 @@ def inbound_records():
         request.args.get('start_date'), request.args.get('end_date'),
         date_cls.today(), DEFAULT_DAYS_BACK['inbound'])
     groups = InboundRecord.get_groups(start_date, end_date)
-    total_orders = InboundOrder.count_by_date(today)
-    locked_orders = InboundOrder.count_locked_by_date(today)  # 2026-10-19 新增
+    # 2026-12-26:当日总数 / 已锁 / 已过账 / 已冲销统一由 summarize_orders_by_date
+    # 计算(业务日期 today、不随页面筛选范围变);本页 groups 一并并入同一次 bulk 查。
+    from blueprints.stock_posting import summarize_orders_by_date, SPEC_INBOUND
+    _today_summary = summarize_orders_by_date(
+        today, SPEC_INBOUND, extra_ids=[int(g['id']) for g in groups])
+    total_orders = _today_summary['total']
+    locked_orders = _today_summary['locked']
+    posted_orders = _today_summary['posted']
+    reversed_orders = _today_summary['reversed']
 
     # 2026-10-19: 顶部趋势图数据 —— 最近 7 天(按日) + 最近 6 个月(按月)
     # 对齐出货页(/shipping-records),SQL 表名 inbound_orders,逻辑同 ShippingOrder。
@@ -255,10 +262,9 @@ def inbound_records():
         )
 
     # 2026-11-18 阶段 4:批量查本页所有入库单的过账状态(订单头徽章用)。
-    # ⚠️ 用批量版而不是前端逐单 GET /stock-status —— 一个日期区间可能几十张单,
-    #    逐单请求会打出同样多个请求 + N 次建连。
-    from blueprints.stock_posting import get_stock_status_bulk
-    _stock_status_map = get_stock_status_bulk([g['id'] for g in groups])
+    # 2026-12-26:当日单并入同一份 status_map —— 头部「当日已过账 / 已冲销」
+    #    直接复用,不另写 SQL、不多打一次请求。
+    _stock_status_map = _today_summary['status_map']
     for g in groups:
         g['stock_post'] = _stock_status_map.get(g['id'], {})
 
@@ -334,6 +340,8 @@ def inbound_records():
         trend_daily=trend_daily,  # 2026-10-19: 最近 7 天每日入库单数
         trend_monthly=trend_monthly,  # 2026-10-19: 最近 6 个月每月入库单数
         locked_orders=locked_orders,  # 2026-10-19: 当日已锁单数(page-meta 用)
+        posted_orders=posted_orders,  # 2026-12-26: 当日已过账单数
+        reversed_orders=reversed_orders,  # 2026-12-26: 当日已冲销单数
     )
 
 

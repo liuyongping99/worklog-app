@@ -616,8 +616,8 @@
             <span style="color:#b2bec3;">|</span>
             <span><strong>📞 未通知的货物需和陈傲确认后才能收货</strong></span>
         </div>
-        {# 2026-10-19: 当日入库单数 + 当日已锁单数 —— 对齐出货页 page-meta #}
-        <p class="page-meta">📅 当前日期：<strong>{{ today }}</strong> ｜ 当天入库单数：<strong>{{ total_orders }}</strong> ｜ 当日已锁单：<strong>{{ locked_orders }}</strong></p>
+        {# 2026-10-19: 当日入库单数 + 当日已锁单数; 2026-12-26 补齐当日已过账/已冲销 —— 对齐出货页 page-meta #}
+        <p class="page-meta">📅 当前日期：<strong>{{ today }}</strong> ｜ 当天入库单数：<strong>{{ total_orders }}</strong> ｜ 当日已锁单：<strong>{{ locked_orders }}</strong> ｜ 当日已过账：<strong>{{ posted_orders }}</strong> ｜ 当日已冲销：<strong>{{ reversed_orders }}</strong></p>
         <form id="createInboundForm" style="display: flex; gap: 1rem; align-items: flex-end; flex-wrap: wrap;">
             <div style="flex: 1; min-width: 150px;">
                 <label style="display: block; font-size: 0.85rem; color: #636e72; margin-bottom: 0.25rem;">日期</label>

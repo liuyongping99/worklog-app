@@ -1357,3 +1357,42 @@ def get_stock_status_bulk(order_ids, spec=None):
             'blocking_count': blocking[oid],
         }
     return out
+
+
+def summarize_orders_by_date(date_str, spec, extra_ids=None, status_map=None):
+    """按业务日期汇总当日订单的总数 / 已锁 / 已过账 / 已冲销(三页统计条共用)。
+
+    口径与 page-meta 完全一致:
+      · 业务日期 = `{spec.order_table}.date = date_str`,不随页面筛选范围变化;
+      · 已过账 = `is_complete`(与「⛔ 待过账」红标同源);
+      · 已冲销 = `is_reversed`(与「↩ 已冲销」徽章同源,取批次 status='reversed')。
+
+    ⚠️ 已冲销单的 `is_complete` 仍为真(曾完整过账),统计条把两者分别计数,
+       与订单头「徽章优先显示 ↩ 已冲销」不冲突,便于对账。
+
+    extra_ids: 页面展示的其他订单 id,与当日 id 合并只查一次 bulk,避免重复查询。
+    status_map: 外部已查好的 bulk 结果(必须包含当日全部订单 id),传入则跳过查询。
+    返回 {'total','locked','posted','reversed','today_ids','status_map'}。
+    """
+    conn = get_db()
+    try:
+        rows = conn.execute(
+            f'SELECT id, is_locked FROM {spec.order_table} WHERE date = ?',
+            (date_str,)).fetchall()
+    finally:
+        conn.close()
+    today_ids = [int(r['id']) for r in rows]
+    locked_n = sum(1 for r in rows if r['is_locked'])
+    if status_map is None:
+        ids = sorted(set(today_ids) | {int(i) for i in (extra_ids or [])})
+        status_map = get_stock_status_bulk(ids, spec=spec)
+    return {
+        'total': len(today_ids),
+        'locked': locked_n,
+        'posted': sum(1 for oid in today_ids
+                      if status_map.get(oid, {}).get('is_complete')),
+        'reversed': sum(1 for oid in today_ids
+                        if status_map.get(oid, {}).get('is_reversed')),
+        'today_ids': today_ids,
+        'status_map': status_map,
+    }
