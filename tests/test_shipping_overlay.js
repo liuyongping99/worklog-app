@@ -1,12 +1,23 @@
-// Smoke test: 验证 shipping-records.html 中 applyRecordImageOverlay
+// Smoke test: 验证共享图片脚本里的 applyRecordImageOverlay
 // 能正确从 record 行读取 product_name/spec,并叠加到 .img-item-record 上。
 // 跑法: node tests/test_shipping_overlay.js
+//
+// ⚠️ 2026-12-26:抽取源从 templates/shipping-records.html 改成
+//    templates/_record_image_script.html —— 这几个函数(applyRecordImageOverlay /
+//    applyAllRecordImageOverlays / appendOrderImageArea / recordImageUploaded)
+//    早已搬进三页共享的 include,原脚本一直在读一个已经不含它们的文件,
+//    所以「未找到函数」直接 exit 1 —— 也就是说这个契约脚本早就失效了,
+//    而且因为没有任何 pytest/CI 调用它,一直没人发现。
+//    (配套的收敛动作见 tests/test_jsdom_contracts.py)
 
 const { JSDOM } = require('jsdom');
 const fs = require('fs');
 const path = require('path');
 
-const tpl = fs.readFileSync(path.join(__dirname, '..', 'templates', 'shipping-records.html'), 'utf8');
+const tpl = fs.readFileSync(path.join(__dirname, '..', 'templates', '_record_image_script.html'), 'utf8');
+// CSS 断言要读出货页自己的 <style>（叠加层的定位/配色规则仍定义在页面里，
+// 不在共享 include 里）—— JS 与 CSS 分两个来源，别混。
+const cssTpl = fs.readFileSync(path.join(__dirname, '..', 'templates', 'shipping-records.html'), 'utf8');
 const commonJs = fs.readFileSync(path.join(__dirname, '..', 'static', 'js', 'common.js'), 'utf8');
 
 // 从模板抽取函数:支持两种写法
@@ -45,8 +56,8 @@ const dom = new JSDOM(`<!DOCTYPE html><html><body>
       <tbody>
         <tr data-record-id="1494" data-verified="1">
           <td>1</td>
-          <td>杂胶</td>
-          <td>1.0-黑中加面</td>
+          <td class="product-name-cell">杂胶</td>
+          <td class="spec-cell">1.0-黑中加面</td>
           <td>1290</td>
           <td>y</td>
           <td>30支（硬标签）</td>
@@ -107,6 +118,17 @@ runInDom(extractFunc(tpl, 'appendOrderImageArea') + '\nwindow.appendOrderImageAr
 runInDom(extractFunc(tpl, 'recordImageUploaded') + '\nwindow.recordImageUploaded = recordImageUploaded;');
 // stub bindDeleteImageButtons (appendOrderImageArea 会调它)
 runInDom('window.bindDeleteImageButtons = function() {};');
+// ⚠️ 2026-12-26:appendOrderImageArea 末尾会重绑一串按钮 + 刷徽章,这些都在本脚本的
+// 契约范围之外(本脚本只验「叠加层」的取值/位置/配色/XSS),桩掉即可。
+// 之前逐个漏补(bindManualConfirmButtons → bindFuzzyMatchButtons → …)会一路
+// ReferenceError,不如一次补齐。stub 名单 = appendOrderImageArea 里出现的全部下游调用。
+[
+  'bindManualConfirmButtons', 'bindFuzzyMatchButtons', 'bindReOcrButtons',
+  'bindAiJudgeButtons', 'bindOcrDetailButtons', 'bindGenPromptButtons',
+  'refreshRowMatchBadge', 'setRowMatchBadge', 'pollRecordImageMatch',
+].forEach(function (fn) {
+  runInDom('window.' + fn + ' = function() {};');
+});
 
 // 1. 跑初始化:全部 record 图应被挂上叠加
 dom.window.applyAllRecordImageOverlays();
@@ -134,7 +156,7 @@ recordItems.forEach((item, idx) => {
 
 // 1b. 位置：name 在顶部、spec 在底部；颜色：红
 // jsdom 不计算 absolute 布局,改从模板源文件读 CSS 规则断言
-const styleBlockMatch = tpl.match(/<style>([\s\S]*?)<\/style>/g) || [];
+const styleBlockMatch = cssTpl.match(/<style>([\s\S]*?)<\/style>/g) || [];
 const cssText = styleBlockMatch.join('\n');
 const nameRule = cssText.match(/\.img-item-record\s+\.img-overlay-name\s*\{[^}]+\}/);
 const specRule = cssText.match(/\.img-item-record\s+\.img-overlay-spec\s*\{[^}]+\}/);

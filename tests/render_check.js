@@ -84,13 +84,125 @@ if (!wFn || !rFn) {
   process.exit(1);
 }
 
+// ── 通用声明收集 + 依赖闭包(2026-12-26) ────────────────────────
+// 背景:本 harness 原来靠人手维护「模板里哪些 helper 要抽进 jsdom」的清单,模板每加一个
+// helper 这个 smoke test 就红一次 —— 2026-12-25 的提交 995149c 加了 _normalizeAiUnit /
+// _AI_UNIT_OPTIONS 没同步,导致 L3 shard 连续 4 次 push 红灯(每次白跑 25 分钟)。
+// 现在改成:自动收齐模板里的顶层 function / var 声明 → 从被测函数出发算传递闭包 →
+// 闭包内的声明全部抽进 jsdom。模板再加 helper 不会再红。
+//
+// 局限:闭包外的全局(比如别的 JS 文件里的函数)抽不到,会在调用时报 ReferenceError ——
+// 那属于真问题,不该被静默兜住。
+
+// Jinja 占位符(如 {{ smart_add_api }})不是合法 JS,抽取前先替换成中性 token。
+function stripJinja(src) {
+  return src.replace(/\{\{[\s\S]*?\}\}/g, '__JINJA__');
+}
+
+// 抽 `var NAME = ...;`(顶层)。要跳过字符串里的分号/花括号,所以做引号感知扫描。
+function extractVar(src, name) {
+  const re = new RegExp('^var\\s+' + name + '\\s*=', 'm');
+  const m = re.exec(src);
+  if (!m) return '';
+  let i = m.index, depth = 0, quote = null;
+  while (i < src.length) {
+    const ch = src[i];
+    if (quote) {
+      if (ch === '\\') { i += 2; continue; }
+      if (ch === quote) quote = null;
+      i++; continue;
+    }
+    if (ch === '"' || ch === "'" || ch === '`') { quote = ch; i++; continue; }
+    if (ch === '(' || ch === '[' || ch === '{') depth++;
+    else if (ch === ')' || ch === ']' || ch === '}') depth--;
+    else if (ch === ';' && depth === 0) return src.substring(m.index, i + 1);
+    i++;
+  }
+  return '';
+}
+
+// 收齐模板顶层的 function 声明 + var 声明(只认行首 = 顶层,不含函数体内的局部声明)。
+// 返回 {map, order}:order 保留模板里的声明顺序(var 之间有先后依赖,例如
+// `var _smartAddApi = SMART_ADD_API;` 必须在 SMART_ADD_API 之后 eval)。
+function collectDecls(src) {
+  const map = {};
+  const order = [];
+  let m;
+  const fnRe = /^function\s+(\w+)\s*\(/gm;
+  while ((m = fnRe.exec(src))) {
+    const snippet = extractFunc(src, m[1]);
+    if (snippet && !map[m[1]]) { map[m[1]] = { kind: 'fn', src: snippet }; order.push(m[1]); }
+  }
+  const varRe = /^var\s+(\w+)\s*=/gm;
+  while ((m = varRe.exec(src))) {
+    const snippet = extractVar(src, m[1]);
+    if (snippet && !map[m[1]]) { map[m[1]] = { kind: 'var', src: snippet }; order.push(m[1]); }
+  }
+  return { map, order };
+}
+
+// 从 roots 出发算传递闭包:某个声明的源码里出现了另一个已声明的名字 → 拉进闭包。
+function computeClosure(decls, roots) {
+  const found = new Set();
+  const queue = roots.slice();
+  const names = Object.keys(decls);
+  while (queue.length) {
+    const name = queue.pop();
+    if (found.has(name)) continue;
+    const d = decls[name];
+    if (!d) continue;
+    found.add(name);
+    for (const other of names) {
+      if (other === name || found.has(other)) continue;
+      if (new RegExp('\\b' + other + '\\b').test(d.src)) queue.push(other);
+    }
+  }
+  return found;
+}
+
+const tplSrc = stripJinja(tpl);
+const imgSrc = stripJinja(imgModalTpl);
+const baseSrc = stripJinja(baseTpl);
+// 合并三份模板的声明;tpl 优先(同名时以业务模板为准)。
+// 合并时保留「首次出现」的顺序 —— var 的 eval 顺序要跟模板里一致。
+const decls = {};
+const DECL_ORDER = [];
+[['tpl', tplSrc], ['img', imgSrc], ['base', baseSrc]].forEach(function (pair) {
+  const collected = collectDecls(pair[1]);
+  collected.order.forEach(function (name) {
+    if (decls[name]) return;          // 已由更靠前的模板提供,保持首次出现
+    decls[name] = collected.map[name];
+    DECL_ORDER.push(name);
+  });
+});
+
+// 闭包根 = 本 harness 真正要验的那批函数(其余由闭包带进来)。
+const CLOSURE_ROOTS = [
+  'getItemWarnings', 'collectRowWarnings', 'renderAiResults', 'submitAiResults',
+  'addRowWarning', 'removeRowWarning', 'addVerifiedToggle', 'removeVerifiedToggle',
+  'isOrderLocked', 'validateAllRows', 'bindRowWarningClickHandler',
+  'readRowNameSpec', 'readRowVerifiedWarnings', 'readRowRecordId',
+  'extractOuterPackTag', '_normalizeAiItemForYardProduct',
+  'buildOrderContext', 'markRecordVerified', 'unmarkRecordVerified',
+];
+const CLOSURE = computeClosure(decls, CLOSURE_ROOTS);
+
+// 需要重写成 window.X( 的名字 = 闭包内的全部 function + 历史上的固定白名单。
+// 白名单里有几个来自 imgModalTpl / baseTpl,不在 tpl 的闭包里,单独保留。
+const REWRITE_NAMES = Array.from(new Set(
+  Array.from(CLOSURE).filter(function (n) { return decls[n] && decls[n].kind === 'fn'; })
+    .concat(['openImageModal', 'openImageModalForRecord', 'closeImageModal',
+             'confirmUpload', '_setTarget', 'updateNavIndicator'])
+)).sort();
+const REWRITE_RE = new RegExp('\\b(' + REWRITE_NAMES.join('|') + ')\\(', 'g');
+
 // jsdom 的 window.eval 在间接 eval scope 里没有 `window`,改用 IIFE 直接拿到 window 引用
 // 并显式把函数挂到 window 上,Node 这边再读 window.xxx 即可。
 // 注意函数体内部对 `getItemWarnings`/`collectRowWarnings` 的引用,在被 `window.X = function()` 重写后会找不到裸名,
-// 所以把函数体里所有 `getItemWarnings(`/`collectRowWarnings(` 改成走 `window.` 引用。
+// 所以把函数体里所有这些调用改成走 `window.` 引用。
 function rewriteForWindow(fnSrc) {
   return fnSrc.replace(/^function\s+(\w+)\s*\(([^)]*)\)\s*\{/, 'window.$1 = function($2){')
-              .replace(/\b(getItemWarnings|collectRowWarnings|addRowWarning|removeRowWarning|addVerifiedToggle|removeVerifiedToggle|validateAllRows|updateNavIndicator|isOrderLocked|bindRowWarningClickHandler|readRowNameSpec|readRowVerifiedWarnings|readRowRecordId|openImageModal|openImageModalForRecord|closeImageModal|confirmUpload|_setTarget|extractOuterPackTag|_normalizeAiItemForYardProduct|buildOrderContext|markRecordVerified|unmarkRecordVerified)\(/g, 'window.$1(');
+              .replace(REWRITE_RE, 'window.$1(');
 }
 const wFnAssign = rewriteForWindow(wFn);
 const cFnAssign = rewriteForWindow(extractFunc(tpl, 'collectRowWarnings'));
@@ -120,6 +232,16 @@ const buildCtxFnAssign = rewriteForWindow(extractFunc(tpl, 'buildOrderContext'))
 const markVerFnAssign = rewriteForWindow(extractFunc(tpl, 'markRecordVerified'));
 const unmarkVerFnAssign = rewriteForWindow(extractFunc(tpl, 'unmarkRecordVerified'));
 
+// 下面这些是「手工抽」的,通用闭包机制不再重复抽它们。
+const EXPLICIT_EVAL = new Set([
+  'getItemWarnings', 'collectRowWarnings', 'renderAiResults', 'submitAiResults',
+  'addRowWarning', 'removeRowWarning', 'addVerifiedToggle', 'removeVerifiedToggle',
+  'isOrderLocked', 'validateAllRows', 'bindRowWarningClickHandler',
+  'readRowNameSpec', 'readRowVerifiedWarnings', 'readRowRecordId',
+  'extractOuterPackTag', '_normalizeAiItemForYardProduct',
+  'buildOrderContext', 'markRecordVerified', 'unmarkRecordVerified',
+]);
+
 (function (window) {
   var escHtml = function(s) {
     if (s == null) return '';
@@ -146,6 +268,33 @@ const unmarkVerFnAssign = rewriteForWindow(extractFunc(tpl, 'unmarkRecordVerifie
   eval(vFnAssign);
   eval(navFnAssign);
   eval(bindFnAssign);
+
+  // ── 通用闭包补齐(2026-12-26) ────────────────────────────────
+  // 上面手工抽的那批之外的闭包成员,这里一次性抽进来:
+  //   - var      → 先按模板声明顺序 eval 成 IIFE 作用域里的局部变量
+  //                 (函数体里的裸名引用能解析到),同时同步一份到 window
+  //   - function → 再 eval,挂到 window 上(和上面同一套重写口径)
+  // 顺序不能反:var 的初始值可能引用另一个 var。
+  // ⚠️ 这里必须用 for 循环,不能用 forEach —— direct eval 里的 `var` 声明会挂到
+  //    「最近的函数作用域」上。放在 forEach 回调里,每个回调各自新建一个函数作用域,
+  //    回调一返回 var 就没了 → 后一个 var 读前一个 var 会 ReferenceError。
+  for (let i = 0; i < DECL_ORDER.length; i++) {
+    const name = DECL_ORDER[i];
+    if (EXPLICIT_EVAL.has(name)) continue;
+    if (!CLOSURE.has(name)) continue;
+    const d = decls[name];
+    if (!d || d.kind !== 'var') continue;
+    eval(d.src);
+    try { window[name] = eval(name); } catch (e) { /* 取不到就跳过,不影响断言 */ }
+  }
+  const closureFns = Array.from(CLOSURE);
+  for (let i = 0; i < closureFns.length; i++) {
+    const name = closureFns[i];
+    if (EXPLICIT_EVAL.has(name)) continue;
+    const d = decls[name];
+    if (!d || d.kind !== 'fn') continue;
+    eval(rewriteForWindow(d.src));
+  }
 
   // 从 _image_upload_modal.html 抽取核心 setter + URL 模板
   // 只验核心契约:setTarget 设置 + URL 拼接(不抽整个 IIFE — var 在 eval scope 隔离)
@@ -190,6 +339,7 @@ new Function('window', setTargetRewritten)(window);
   globalThis.escHtml = window.escHtml;
   globalThis.extractOuterPackTag = window.extractOuterPackTag;
   globalThis._normalizeAiItemForYardProduct = window._normalizeAiItemForYardProduct;
+  globalThis._normalizeAiUnit = window._normalizeAiUnit;
   globalThis.buildOrderContext = window.buildOrderContext;
   globalThis.markRecordVerified = window.markRecordVerified;
   globalThis.unmarkRecordVerified = window.unmarkRecordVerified;
