@@ -30,14 +30,14 @@ jobs:
           python-version: '3.12'
           cache: pip
 
-      - name: 1/6 语法编译（compileall）
+      - name: 1/8 语法编译（compileall）
         run: python -m compileall -q app.py blueprints models tools tests
 
       # ⚠️ cr-at-eol：告诉 git「行尾的 CR 是行终止符的一部分，不是行尾空白」。
       #    本机是 Windows（core.autocrlf=true），工作区 CRLF 是正常形态；
       #    没有这条，任何 CRLF blob 都会在这步被判成 trailing whitespace。
       #    注意它**不会**掩盖双 CR（\r\r\n）——那种仍会被报出来。
-      - name: 2/6 diff 卫生（行尾空格 / 冲突残留）
+      - name: 2/8 diff 卫生（行尾空格 / 冲突残留）
         run: |
           if [ "${{ github.event_name }}" = "pull_request" ]; then
             git fetch origin ${{ github.base_ref }} --depth=1
@@ -49,22 +49,43 @@ jobs:
           echo "检查范围: $BASE..HEAD"
           git -c core.whitespace=cr-at-eol diff --check "$BASE" HEAD
 
-      - name: 3/6 文档守门（CLAUDE.md 26 项落点）
+      - name: 3/8 文档守门（CLAUDE.md 26 项落点）
         run: python tools/audit_claude_md_section_f.py
 
       # L2 清单（tests/ci_manifest.txt）里每条 nodeid 都必须真实存在。
       # 背景：2026-12-15 的 commit 345fdcc 改了用例名没同步清单，
       # pytest 遇不存在的 nodeid 会 abort 整场收集 → 627 条一条都没跑，
       # L2 却以"红"呈现（连续 9 次 push 空转）。这里提前 30 秒拦下来。
-      - name: 4/6 L2 清单条目存在性
+      - name: 4/8 L2 清单条目存在性
         run: python tools/check_ci_manifest.py
 
       # 行尾卫生：blob 里不许有 CR（仓库策略 = .gitattributes 的 * text=auto），
       # 工作区里不许有双 CR（\r\r\n）。
       # 背景：2026-12-16 的 commit 1cbba00 把 static/css/mobile.css 整体重写成
       # 双 CR，此后凡改该文件的提交都让这步必红（L1 连续 7 次红灯的来源）。
-      - name: 5/6 行尾卫生（blob 无 CR / 工作区无双 CR）
+      - name: 5/8 行尾卫生（blob 无 CR / 工作区无双 CR）
         run: python tools/check_line_endings.py
 
-      - name: 6/6 依赖版本可解析（只查直接依赖，不递归）
+      - name: 6/8 依赖版本可解析（只查直接依赖，不递归）
         run: python -m pip install --dry-run --no-deps -r requirements.txt
+
+      # ── node 依赖声明（2026-12-26 新增）────────────────────────────
+      # 本项目前端**零构建步骤**（无 webpack / 无 npm 运行时依赖），
+      # 但 tests/ 下有 18 个 jsdom 契约脚本 —— 它们是前端契约的**唯一**防回归手段。
+      # 此前仓库**没有** package.json / package-lock.json，node_modules/ 被当成
+      # 「历史残留」直接忽略：换机 / 重装即静默失去整块覆盖，而且不报错（只是「没测」）。
+      # 现在依赖已锁死，这里把它变成硬约束。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: 7/8 node 依赖声明守门（package.json / lockfile / 版本一致 / 孤儿归属）
+        run: python tools/check_node_deps.py --repo-only
+
+      # 锁文件真能装吗？——「声明了但装不上」和「压根没声明」是同一类失效。
+      # npm ci 严格按 package-lock.json 装（版本不飘），装完直接 require 一次 jsdom。
+      - name: 8/8 lock 可安装性证明（npm ci + require jsdom）
+        run: |
+          npm ci --no-audit --no-fund
+          node -e "const {JSDOM}=require('jsdom'); console.log('jsdom OK:', typeof JSDOM);"

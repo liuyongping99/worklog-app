@@ -1,0 +1,16 @@
+{
+  "name": "worklog-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "丰源工作台 —— 前端零构建步骤(无 webpack / 无 npm 运行时依赖)。本文件只声明「测试期」需要的 node 依赖:jsdom。前端产物全部是手写 CSS + 原生 JS,不需要任何打包器。",
+  "license": "UNLICENSED",
+  "scripts": {
+    "test:jsdom": "node tests/run_jsdom_suite.js"
+  },
+  "devDependencies": {
+    "jsdom": "29.1.1"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  }
+}

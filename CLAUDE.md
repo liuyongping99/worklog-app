@@ -34,8 +34,8 @@
 > `models/` **24 个 .py** / 56 个顶层类 / 10,756 行；
 > 模板 **63 个 = 53 主目录 + 10 mobile/** / 27,115 行；
 > `static/js/` **15 个 / 4,777 行**、`static/css/` **4 个 / 1,841 行**；
-> 测试 **186 个 .py** / 38,565 行（+ 21 个 jsdom 脚本 + fixtures 132 个素材），**L2 清单 629 条**；
-> `tools/` **37 顶层 + `recovery/` 10**；`sql/` 15 个；`upload/` 9 目录 / 16,288 个文件；
+> 测试 **186 个 .py** / 39,042 行（+ 18 个 jsdom 契约脚本 / 3 个无框架辅助脚本 + fixtures 132 个素材），**L2 清单 629 条**；
+> `tools/` **41 顶层 + `recovery/` 10**；`sql/` 15 个；`upload/` 9 目录 / 16,288 个文件；
 > 数据库 **50 张表**（49 业务 + 1 临时）/ **68 索引**（54 显式 + 14 隐式 autoindex）/ 0 视图 / `user_version=2`。
 >
 > **2026-12-23 新纳入文档的子系统**（此前只在 `docs/` 里，CLAUDE.md 正文没有落地）：
@@ -78,7 +78,8 @@
   - ⚠️ **2026-11-26 更正：作废「Tailwind CSS」的旧说法** —— 实测全库 `tailwind` 字样仅 22 处且**全在文档/注释里**；  
     原子类命中数 `shipping-records.html` 2 处 / `stock.html` **0 处**。实际用的是 `.card` / `.card-title` / `.trends-grid`  
     这类**自写语义类**。改前端时别去找 Tailwind 配置或 CDN —— 本项目**没有任何 Tailwind**。
-  - **零构建步骤**：无 npm / 无 webpack，运行时不需要 `node_modules`（仓库根目录那个 `node_modules/` 是历史残留，不是依赖）。改完刷新即生效。
+  - **零构建步骤**：无 npm / 无 webpack，**运行时**不需要 `node_modules`（前端产物全是手写 CSS + 原生 JS，改完刷新即生效）。改完刷新即生效。
+  - ⚠️ **2026-12-26 更正：别再说「根目录那个 node_modules/ 是历史残留」** —— 它**是**依赖：`tests/` 下 18 个 jsdom 契约脚本（前端契约的唯一防回归手段）要它。现在依赖已**显式声明并锁死**（`package.json` + `package-lock.json`，jsdom 精确版本 + `integrity` 校验），装法是 `npm ci`。**只有测试期需要它，运行时不需要** —— 「零构建步骤」的结论不变，变的是「依赖从隐式变显式」。
 - **JS 模块**: `static/js/` 下 **15 个文件 / 4,777 行**（2026-12-23 实测）；`common.js`（267 行）提供公共工具；`product_row_utils.js`（731 行）**三页共用**（出货 / 入库 / 装柜，2026-12-05 全部接入；此前只有装柜引入，出货 / 入库各自内联复制同名函数）；`placement_count.js`（807 行）三页共用；2026-12 新增 `record_note_modal.js`（271，备注弹框）/ `ai_batch_add.js`（123，AI 批量添加）/ `verdict_modal.js`（92，人工判定五分类弹框）；其余为专项模块（免 AI 比对标签图 / 语音 / 独立点数 / 移动端 5 个）。各模板末尾另有 `<script>` 内联实现页面级交互
 - **AI 集成**:
   - Moonshot Kimi k2.6 Vision API — 云端图片直接识别
@@ -132,14 +133,48 @@ pip install -r requirements.txt
 # 安装依赖（含测试；首次还需 playwright install chromium）
 pip install -r requirements-dev.txt
 
+# 安装 node 依赖（仅测试期：jsdom 前端契约脚本用；运行时不需要）
+npm ci
+
 # 启动开发服务器
 python app.py
 
 # 运行测试
 python -m pytest tests/ -v
 
+# 只跑 jsdom 前端契约（不经过 pytest）
+npm run test:jsdom
+
 # 服务器运行在 http://127.0.0.1:5050，已启用 debug 模式
 ```
+
+### node 依赖（**仅测试期**，2026-12-26 新增）
+
+| 项 | 值 |
+|---|---|
+| 声明文件 | `package.json`（`private: true`）+ `package-lock.json`（lockfileVersion 3，40 个包，每条都带 `resolved` + `integrity`） |
+| 依赖 | **仅 1 个**：`jsdom@29.1.1`（精确版本，不带 `^`/`~`）+ 其 39 个传递依赖 |
+| 装法 | `npm ci`（严格按 lock 装，版本不飘）；**不要** `npm install`（会把 lock 改写） |
+| 谁需要它 | `tests/` 下 **18 个 jsdom 契约脚本**（前端契约的唯一防回归手段）。**运行时完全不需要** —— 前端零构建步骤，产物是手写 CSS + 原生 JS |
+| Node 版本 | `engines.node >= 20.19.0`（jsdom 29 的下限） |
+
+⚠️ **历史坑（这正是本节存在的原因）**：此前仓库**没有** package.json / package-lock.json，`node_modules/` 被当成「历史残留」直接忽略 —— 谁也说不清该装哪个 jsdom 版本。后果实测有两层：
+
+1. **换机即静默失去整块覆盖** —— 18 个脚本要么 ImportError、要么没人跑，而且**不报错**（只是「没测」）；
+2. **其中 9 个脚本从未被任何 pytest / workflow 引用**（`ai_batch_add_contract` / `product_row_helpers_contract` / `products_category_dup_check` / `record_note_modal_contract` / `test_button_height` / `test_eco_row` / `test_shipping_overlay` / `test_stock_zero_tree_scroll` / `test_warning_fold`）—— 契约写了但没人跑 = 契约不存在。`test_shipping_overlay.js` 还**早就失效**（读错了模板文件，函数已搬进共享 include），一直没人发现。
+
+现在的三道防线：
+
+| 防线 | 位置 | 管什么 |
+|---|---|---|
+| **声明守门** | `tools/check_node_deps.py`（跑在 **L1 静态闸门** 7/8 步） | package.json / lockfile 存在且版本一致、jsdom 锁精确版本、`node_modules/` 仍在 `.gitignore`、**每个 jsdom 脚本都有归属**、守门脚本自己已登记进 L3 分片 |
+| **可安装性证明** | L1 静态闸门 8/8 步（`npm ci` + `require('jsdom')`） | 「声明了但装不上」和「压根没声明」是同一类失效，必须证伪 |
+| **执行守门** | `tests/test_jsdom_contracts.py`（登记在 **L3 shard 2**） | 自动发现 `tests/*.js` 里所有 `require('jsdom')` 且非 CLI 型的脚本，逐个 `node` 跑并断言退出码 0 —— 孤儿脚本从此有人跑；另反向守门「CLI 型脚本必须被某个 pytest 显式引用」 |
+
+**CLI 型 vs 普通型**：读 `process.argv[2]`（外部传 HTML 文件路径）的脚本没法无参跑 —— 只有 `render_mobile_shipping_order.js` / `render_mobile_shipping_today.js` 两个，由 `tests/test_mobile_shipping_render.py` 显式调用。
+
+⚠️ **判定「是不是 jsdom 脚本 / 是不是 CLI 型」必须先剥注释**：注释里常白纸黑字写着 `require('jsdom')` / `process.argv[2]`（说明用法），朴素正则会把注释当代码 —— 实测就把套件入口 `tests/run_jsdom_suite.js` 误判成「CLI 型孤儿」。
+且**必须逐行剥、不能逐字符剥**：JS 的正则字面量里可以带引号（`/require\(\s*['"]jsdom['"]\s*\)/` 的引号**不成对**），逐字符状态机会卡在字符串态出不来 → 后面的注释全都不被剥离。`tools/check_node_deps.py` 与 `tests/test_jsdom_contracts.py` 两边的剥法**必须保持一致**。
 
 ## 环境变量（`.env`，模板见 `.env.example`）
 
@@ -186,8 +221,8 @@ worklog-app/
 ├── static/                 # js 15 个 / css 4 个 / vendor/opencv.js（9.9 MB 第三方本地化，已入库）
 ├── upload/YYYY-MM/         # ⚠️ 铁律：只增不删，任何脚本都不许删这里面的文件（见「踩坑点 11」）
 ├── log/YYYYMM/             # 业务日志（OCR/AI 落盘，按天分文件）
-├── tests/                  # 186 个 .py + 21 个 jsdom 脚本 + fixtures；L2 清单 629 条
-├── tools/                  # 主程序引用的工具（37 顶层 + recovery/ 10）
+├── tests/                  # 186 个 .py + 18 个 jsdom 契约脚本 + fixtures；L2 清单 629 条
+├── tools/                  # 主程序引用的工具（41 顶层 + recovery/ 10）
 ├── scratchtools/           # 一次性脚本 + 文档维护工具（目录 gitignored；5 个被文档引用的脚本已 force-add 进库）
 ├── docs/
 │   ├── guide/              # 活文档：database.md / 关键实现细节.md / 后端接口.md / 文件清单.md
@@ -198,6 +233,7 @@ worklog-app/
 ├── sql/                    # new.sql 商品分类标准源 / new_sqlite.sql 导入脚本 + 历史产物
 ├── .github/workflows/      # CI 三层闸门：l1-static / l2-logic / l3-full
 ├── pytest.ini              # 只收 tests/（根目录裸跑 pytest 时 testpaths 生效）
+├── package.json / package-lock.json   # **仅测试期**的 node 依赖声明（jsdom，精确版本 + lock 锁死）；运行时不需要
 ├── pyrightconfig.json / .gitattributes / .env.example / requirements.txt / requirements-dev.txt
 ├── start_server.bat / setup_startup.ps1 / setup_firewall.bat    # Windows 运维脚本
 ├── CLAUDE.md               # AI 协作指南：**口径 + 索引 + 守门规则**（细节全在 docs/）
@@ -1233,7 +1269,7 @@ records/batch 131 行 / ai-judge 103 行那一组）语义已分叉，
 
 ## 踩坑点
 
-> **16 条坑（坑 12–14 合并为一条）的叙述全文**（症状 / 真相 / 根因 / 修法 / 实测表）→ [`docs/history/坑位归档-全量.md`](docs/history/坑位归档-全量.md)
+> **19 条坑（坑 12–14 合并为一条）的叙述全文**（症状 / 真相 / 根因 / 修法 / 实测表）→ [`docs/history/坑位归档-全量.md`](docs/history/坑位归档-全量.md)
 > 本节只留**一行守则**（下次别再犯的那句）；要看「当初怎么踩的」去归档。
 
 ### 1. Windows 上不要用 `aux.py` / `con.py` / `prn.py` 等保留设备名做模块名
@@ -1338,6 +1374,12 @@ records/batch 131 行 / ai-judge 103 行那一组）语义已分叉，
 **守则**：提示要**一次给全** —— 「只报第一条」在现场作业里就是反复试错的来源。
 
 → 叙述全文：[`坑位归档-全量.md`](docs/history/坑位归档-全量.md) 坑 18
+
+### 19. 「契约脚本写了但没人跑」= 契约不存在；依赖必须显式声明（2026-12-26）
+
+**守则**：任何防回归脚本都要**有人调用它**（自动发现也算），依赖要**写进 `package.json` + lockfile** —— 别让「某台机器上碰巧装过」当依赖。
+
+→ 叙述全文：[`坑位归档-全量.md`](docs/history/坑位归档-全量.md) 坑 19
 
 ## 数据库备份约定（2026-06-10 起）
 
@@ -1471,9 +1513,9 @@ Get-Content "D:\BAK\logs\backup_$(Get-Date -Format 'yyyy-MM-dd').log" -Tail 20
 
 | 层 | 文件 | 跑在哪 | 内容 | 耗时 |
 |---|---|---|---|---|
-| **L1 静态** | `.github/workflows/l1-static.yml` | GitHub 托管 | `compileall` + `git diff --check`（**CRLF 容忍**）+ 文档守门 26 项 + **L2 清单存在性** + **行尾卫生** + `pip install --dry-run --no-deps`（共 6 步） | ~40 s |
+| **L1 静态** | `.github/workflows/l1-static.yml` | GitHub 托管 | `compileall` + `git diff --check`（**CRLF 容忍**）+ 文档守门 26 项 + **L2 清单存在性** + **行尾卫生** + `pip install --dry-run --no-deps` + **node 依赖声明守门** + **lock 可安装性证明（npm ci）**（共 8 步） | ~90 s |
 | **L2 逻辑回归** | `.github/workflows/l2-logic.yml` | GitHub 托管 | `pytest @tests/ci_manifest.txt`（**629 条**，只装 8 个轻依赖，无 cv2/torch/playwright/jsdom）；**开跑前先过清单存在性预检** | ~2–3 min |
-| **L3 全量** | `.github/workflows/l3-full.yml` | **本机 self-hosted** | `pytest tests/`（**1498 条**收集；2026-12-12 实跑 **1492 passed / 2 skipped / 1 xfailed**，用生产库/模型/API key） | ~13–16 min |
+| **L3 全量** | `.github/workflows/l3-full.yml` | **本机 self-hosted** | `pytest tests/`（**1498 条**收集；2026-12-12 实跑 **1492 passed / 2 skipped / 1 xfailed**，用生产库/模型/API key）；**含 18 个 jsdom 前端契约脚本**（由 `tests/test_jsdom_contracts.py` 自动发现执行，在 shard 2） | ~13–16 min |
 
 **L3 已知抖动（目前唯一条）**：`tests/regression/test_compare_prompt_order575.py` 真实调 DeepSeek，
 而 `COMPARE_PROMPT` **未传 `temperature`**（走 API 默认 1.0）→ record 1508 偶发被判 yellow

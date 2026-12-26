@@ -20,6 +20,7 @@ tests/test_inbound_template_render.py
 tests/test_inbound_verify_warning.py
 tests/test_inbound_wrinkle_routing.py
 tests/test_inventory_engine.py
+tests/test_jsdom_contracts.py
 tests/test_match_column_dynamic.py
 tests/test_mobile_shipping_e2e.py
 tests/test_mobile_shipping_manual.py

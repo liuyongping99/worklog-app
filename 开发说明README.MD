@@ -80,7 +80,13 @@ Flask 单用户本地工作台，围绕「事后记账 → 任务流实时管控
 | 图片预处理 | Pillow 10.x | 旋转、背景色检测、文件魔数校验 |
 | 语音转码 | ffmpeg（外部依赖） | webm → pcm_s16le 16k 单声道 |
 
-**零构建步骤**：无 npm / 无 webpack，运行时不需要 `node_modules`（根目录那个是历史残留）。改完刷新即生效。
+**零构建步骤**：无 npm / 无 webpack，**运行时**不需要 `node_modules`。改完刷新即生效。
+
+> ⚠️ **2026-12-26 更正**：此前文档写「根目录那个 `node_modules/` 是历史残留」—— **不对，它是依赖**。
+> `tests/` 下 18 个 jsdom 契约脚本（前端契约的唯一防回归手段）要用它。现在依赖已**显式声明并锁死**：
+> `package.json` + `package-lock.json`（jsdom `29.1.1` 精确版本，每条带 `resolved` + `integrity`），
+> 装法 `npm ci`，需要 Node ≥ 20.19。**只有测试期需要，运行时不需要** —— 「零构建步骤」不变，
+> 变的是「依赖从隐式变显式」。细节见 CLAUDE.md「node 依赖（仅测试期）」。
 
 **依赖分档**：7 个硬依赖（Flask / openai / python-dotenv / rapidfuzz / Pillow / numpy / requests，顶层 import 缺了起不来）+ 7 个功能开关级依赖（opencv-python / paddleocr / paddlepaddle / torch / httpx 等，函数内懒加载，缺了只对应功能报错）。完整清单见 `requirements.txt`。
 
@@ -141,8 +147,8 @@ worklog-app/
 ├── upload/YYYY-MM/         # 用户上传图片，按月分组（9 个目录 / 16,288 个文件）
 │                           # ⚠️ 铁律：只增不删。任何脚本/命令都不许删这里的文件（见踩坑点）
 ├── log/YYYYMM/             # 业务日志（OCR/AI 落盘，按天分文件）
-├── tests/                  # 186 个测试文件 / 38,565 行（+ 21 个 jsdom 渲染脚本 + fixtures 132 个素材；L2 清单 629 条）
-├── tools/                  # 主程序引用的工具代码（37 顶层 + recovery/ 10；被 app/blueprints/models/tests 真实 import）
+├── tests/                  # 186 个测试文件 / 39,042 行（+ 18 个 jsdom 契约脚本 + fixtures 132 个素材；L2 清单 629 条）
+├── tools/                  # 主程序引用的工具代码（41 顶层 + recovery/ 10；被 app/blueprints/models/tests 真实 import）
 ├── scratchtools/           # 一次性代码 + 文档维护工具（gitignored）：建档脚本 / 对账 / 快照刷新
 ├── docs/
 │   ├── guide/              # 活文档：database.md / 关键实现细节.md / 后端接口.md
@@ -151,6 +157,7 @@ worklog-app/
 │   ├── history/            # 归档快照（日期写文件内首行）
 │   └── superpowers/        # 技术设计方案与实施计划（specs/ + plans/，★ 规划稿非现状）
 ├── sql/                    # SQL 脚本（new.sql 商品分类标准源 / new_sqlite.sql 导入脚本 + 历史产物）
+├── package.json / package-lock.json  # 仅测试期的 node 依赖声明（jsdom，锁死版本）；运行时不需要
 ├── CLAUDE.md               # AI 协作指南（权威现状）
 ├── 开发说明README.MD       # 本文档（人类工程手册）
 ├── start_server.bat / setup_startup.ps1 / setup_firewall.bat  # Windows 运维脚本
@@ -475,6 +482,7 @@ worklog-app/
 # 安装依赖
 pip install -r requirements.txt
 pip install -r requirements-dev.txt        # 含测试；首次还需 playwright install chromium
+npm ci                                      # 仅测试期：jsdom 前端契约脚本（Node ≥ 20.19）
 
 # 启动开发服务器（debug 模式，host 0.0.0.0，本机 + 局域网）
 python app.py
@@ -482,7 +490,14 @@ python app.py
 
 # 运行测试
 python -m pytest tests/ -v
+
+# 只跑 jsdom 前端契约（不经 pytest）
+npm run test:jsdom
 ```
+
+> ⚠️ `npm ci` 是**严格按 lock 装**（版本不飘），别用 `npm install`（会把 `package-lock.json` 改写）。
+> 不装 node 依赖也能启动服务 —— 前端零构建步骤，运行时不需要 node。
+> 但不装就跑不了 `tests/` 下 18 个 jsdom 契约脚本（前端契约的唯一防回归手段）。
 
 ### 7.1 环境变量（`.env`，模板见 `.env.example`）
 
@@ -524,13 +539,15 @@ python -m pytest tests/ -v
 
 | 层 | 文件 | 跑在哪 | 内容 | 耗时 |
 |---|---|---|---|---|
-| **L1 静态** | `.github/workflows/l1-static.yml` | GitHub 托管 | `compileall` + `git diff --check` + 文档守门 26 项 + `pip install --dry-run` | ~30 s |
+| **L1 静态** | `.github/workflows/l1-static.yml` | GitHub 托管 | `compileall` + `git diff --check` + 文档守门 26 项 + `pip install --dry-run` + **node 依赖声明守门 + lock 可安装性证明（npm ci）** | ~90 s |
 | **L2 逻辑回归** | `.github/workflows/l2-logic.yml` | GitHub 托管 | `pytest @tests/ci_manifest.txt`（579 条，只装 8 个轻依赖） | ~60 s |
-| **L3 全量** | `.github/workflows/l3-full.yml` | **本机 self-hosted** | `pytest tests/`（1,419 条收集，实跑 1,417 passed / 2 skipped / 1 xfailed，用生产库 + API key） | ~13–16 min |
+| **L3 全量** | `.github/workflows/l3-full.yml` | **本机 self-hosted** | `pytest tests/`（1,419 条收集，实跑 1,417 passed / 2 skipped / 1 xfailed，用生产库 + API key）；**含 18 个 jsdom 前端契约脚本**（shard 2 自动发现执行） | ~13–16 min |
 
 **触发条件（三层不一样）**：L1/L2 = push `main` + PR + 手动；L3 = push `main` + 手动，**永不接 `pull_request`**（防 fork PR 在 self-hosted 执行任意代码），`**.md` / `docs/**` 改动跳过。推到非 main 分支不触发任何层。三个 workflow 都带 `concurrency`（同 ref 新 push 自动取消旧的，状态 `cancelled` 不是红灯）。
 
 **`pytest.ini`**（2026-12-10 加）只有一行 `testpaths = tests`：裸跑 `pytest` 时不把 `scratchtools/` 的一次性脚本当测试收集（`test_copy_paper_upload.py` import 阶段会真上传 + `sys.exit(1)`）。显式传参时 `testpaths` 不生效，L2/L3 不受影响。
+
+**node 依赖（仅测试期，2026-12-26 新增）**：`package.json` + `package-lock.json` 声明并锁死 `jsdom@29.1.1`（`integrity` 校验），装法 `npm ci`（**别用 `npm install`**，会把 lock 改写）。`tests/` 下 18 个 jsdom 契约脚本靠它 —— 那是前端契约的唯一防回归手段。**运行时完全不需要 node**。守门：`tools/check_node_deps.py`（L1 静态闸门）+ `tests/test_jsdom_contracts.py`（L3 shard 2，自动发现执行）。详见 CLAUDE.md「node 依赖（仅测试期）」。
 
 **L3 已知抖动**：`test_compare_prompt_order575.py` 真实调 DeepSeek，`COMPARE_PROMPT` 未传 `temperature`（走 API 默认 1.0）→ record 1508 偶发被判 yellow。已加**采样容忍** `MAX_SAMPLES=3`，但**判定集（EXPECTED/ALLOWED）一个字没放宽**——别用「加进 ALLOWED」消红，那会把厚度守卫废掉。
 
