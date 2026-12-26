@@ -141,6 +141,29 @@ class InboundTemplatePlacementAlignmentTests(_TempDb):
         self.assertIn('placement-area', html,
             '订单表下方应有 placement-area 平铺区')
 
+    def test_placement_area_two_columns_matches_shipping(self):
+        """入库点数图区应与出货页一致，采用 2 列 grid + 配套头部徽章样式。"""
+        import re
+        from pathlib import Path
+        root = Path(__file__).resolve().parents[1] / 'templates'
+        inbound = (root / 'inbound-records.html').read_text(encoding='utf-8')
+        shipping = (root / 'shipping-records.html').read_text(encoding='utf-8')
+        pat = r'\.%s-page \.placement-area\s*\{([^}]*)\}'
+        ib = re.search(pat % 'inbound', inbound, re.S)
+        sp = re.search(pat % 'shipping', shipping, re.S)
+        self.assertIsNotNone(ib, '入库页应定义 .inbound-page .placement-area')
+        self.assertIsNotNone(sp)
+        self.assertIn('display: grid', ib.group(1))
+        self.assertIn('grid-template-columns: repeat(2, minmax(0, 1fr))', ib.group(1))
+        # 两页布局声明保持一致（允许注释/空白差异）
+        normalize = lambda s: re.sub(r'\s+', ' ', s).strip()
+        self.assertEqual(normalize(ib.group(1)), normalize(sp.group(1)))
+        for cls in ('placement-record-block', 'placement-record-head',
+                    'placement-record-name', 'placement-count-badge',
+                    'placement-compare-badge', 'placement-images'):
+            self.assertIn('.inbound-page .' + cls, inbound,
+                          f'入库页缺少点数区配套样式 .{cls}')
+
 
 if __name__ == '__main__':
     unittest.main()

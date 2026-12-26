@@ -497,6 +497,30 @@
     box-shadow: 0 0 0 1px #27ae60;
 }
 .inbound-page .placement-add-btn.placement-ok:hover { background: #d3f3df; }
+/* 2026-12-26: 点数图区 2 列布局 — 对齐出货 shipping-records.html:388-411 */
+.inbound-page .placement-area {
+    margin: 0.5rem 0 0.25rem; padding: 0.6rem 0.75rem;
+    background: #fff9ec; border: 1px dashed #f0b94e; border-radius: 8px;
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; align-items: start;
+}
+.inbound-page .placement-record-block {
+    min-width: 0;
+}
+.inbound-page .placement-record-head {
+    display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.35rem;
+}
+.inbound-page .placement-record-name { font-size: 0.85rem; font-weight: 600; color: #b9770e; }
+.inbound-page .placement-count-badge {
+    font-size: 0.78rem; font-weight: 700; color: #fff; background: #e17055;
+    padding: 0.1rem 0.5rem; border-radius: 10px;
+}
+.inbound-page .placement-compare-badge {
+    font-size: 0.72rem; font-weight: 700; padding: 0.1rem 0.5rem; border-radius: 10px; white-space: nowrap;
+}
+.inbound-page .placement-compare-badge.ok { background: #55efc4; color: #0b6b4f; }
+.inbound-page .placement-compare-badge.bad { background: #ff7675; color: #fff; }
+.inbound-page .placement-compare-badge.warn { background: #fdcb6e; color: #7a4a00; }
+.inbound-page .placement-compare-badge.none { background: #dfe6e9; color: #636e72; }
 /* 2026-09-15: 摆放图(计数用) 缩略图 — 对齐出货 shipping-records.html:316-338 (134px 网格) */
 .inbound-page .placement-images { display: grid; grid-template-columns: repeat(4, minmax(0, 134px)); gap: 0.5rem; justify-content: start; }
 .inbound-page .placement-thumb-wrap {
