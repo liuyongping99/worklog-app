@@ -1,91 +1,98 @@
-tests/regression/test_compare_prompt_order575.py
 tests/test_ai_match_endpoint.py
-tests/test_api_key_lazy_load.py
-tests/test_api_mutation_gate.py
-tests/test_api_read_auth_gate.py
-tests/test_audit.py
-tests/test_audit_ocr_events.py
+tests/test_auto_deskew.py
 tests/test_basic.py
+tests/test_calc_hint_yy_override.py
 tests/test_category_prompts.py
-tests/test_category_prompts_seed.py
-tests/test_ci_manifest_integrity.py
-tests/test_coding_pool.py
 tests/test_compare_rows_adaptive.py
-tests/test_compare_rows_wrinkle.py
-tests/test_correctness_batch2.py
 tests/test_correctness_batch4.py
-tests/test_create_task_transaction.py
-tests/test_db_migration.py
-tests/test_deepseek_ai_recognize.py
-tests/test_deepseek_struct_prompt_row_alignment.py
-tests/test_degrade_preprocess.py
+tests/test_daily_check.py
+tests/test_detect_bg_color_v2.py
 tests/test_e2e_task_flow.py
 tests/test_eco_glare_dual_pass.py
-tests/test_eco_pangburger_redstamp_routing.py
-tests/test_fire_check_images.py
+tests/test_eco_glare_fallback.py
+tests/test_eco_luhuali_redstamp_routing.py
 tests/test_form_nolines_glare_fallback.py
 tests/test_form_thickness_row_repair.py
 tests/test_help_page.py
-tests/test_image_content_validation.py
-tests/test_inbound_date_range_modal.py
 tests/test_inbound_no_ai_label.py
 tests/test_inbound_placement_image_separation.py
 tests/test_inbound_template_render.py
 tests/test_inbound_verify_warning.py
-tests/test_label_match.py
-tests/test_loading_img_cols.py
-tests/test_loading_wrinkle_routing.py
-tests/test_manual_verify_verdict.py
-tests/test_minimax_engine.py
+tests/test_inbound_wrinkle_routing.py
+tests/test_inventory_engine.py
+tests/test_match_column_dynamic.py
+tests/test_mobile_shipping_e2e.py
 tests/test_mobile_shipping_manual.py
 tests/test_mobile_shipping_overall.py
 tests/test_mobile_shipping_replace.py
-tests/test_mobile_shipping_rotate.py
-tests/test_mobile_shipping_routes.py
-tests/test_ocr_engine_facade_contract.py
-tests/test_ocr_engines_layout_contract.py
+tests/test_moonshot_max_tokens_finish_reason.py
 tests/test_ocr_extract_text.py
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#1-\u9ed1\u78c5\u5e03\u4e09\u6587\u6cbb-\u539a\u5ea6 0.8]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#10-\u767d\u78c5\u5e03\u4e09\u6587\u6cbb-\u539a\u5ea6 1.2]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#34-7P\u73af\u4fdd\u6742\u80f6-\u539a\u5ea6 1.2]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#199-\u9ed1\u78c5\u5e03\u4e09\u6587\u6cbb-\u539a\u5ea6 1.4]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#268-7P\u73af\u4fddLB\u9c7c\u9cde\u5e03-\u539a\u5ea6 1.2]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#271-7P\u73af\u4fddLB\u9c7c\u9cde\u5e03-\u539a\u5ea6 1.0]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#274-7P\u73af\u4fddLB\u9c7c\u9cde\u5e03-\u539a\u5ea6 1.0]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#283-LB\u7279\u8f6f-\u539a\u5ea6 0.8]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#292-\u73af\u4fddHA\u732a\u76ae\u7eb9-\u539a\u5ea6 1.2]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#442-\u73af\u4fdd\u4e09\u6587\u6cbb-\u539a\u5ea6 0.6]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#502-\u7eaf\u80f6-\u539a\u5ea6 0.8]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#553-\u73af\u4fdd\u4e09\u6587\u6cbb-\u539a\u5ea6 0.8]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#718-\u65e0\u7eba\u5e03A\u9ed1-\u514b\u91cd 150g]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#754-\u9ed1\u78c5\u5e03\u4e09\u6587\u6cbb-\u539a\u5ea6 0.8]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#760-\u767d\u78c5\u5e03\u4e09\u6587\u6cbb-\u539a\u5ea6 0.6]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#952-\u73af\u4fddLB\u9c7c\u9cde\u5e03-\u539a\u5ea6 0.6]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#1000-\u73af\u4fdd\u78c5\u5e03\u4e09\u6587\u6cbb-\u539a\u5ea6 1.2]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#1144-\u9ed1\u78c5\u5e03\u4e09\u6587\u6cbb-\u539a\u5ea6 0.8]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#1276-\u9ed1\u78b3\u5e03\u4e09\u6587\u6cbb-\u539a\u5ea6 0.8]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#1312-\u73af\u4fdd\u78c5\u5e03\u4e09\u6587\u6cbb-\u539a\u5ea6 1.2]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#2179-\u7eaf\u80f6-\u539a\u5ea6 1.0]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#3874-\u7eaf\u80f6-\u539a\u5ea6 0.6]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#4210-\u7eaf\u80f6-\u539a\u5ea6 0.6]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#4534-\u7eaf\u80f6-\u539a\u5ea6 1.0]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#4744-\u73af\u4fdd\u4e09\u6587\u6cbb-\u539a\u5ea6 0.6]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#4768-\u767d\u78c5\u5e03\u4e09\u6587\u6cbb-\u539a\u5ea6 0.8]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#4810-\u73af\u4fddHA\u732a\u76ae\u7eb9-\u539a\u5ea6 0.6]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#4966-\u65e0\u7eba\u5e03100G\u767d-\u514b\u91cd 100g]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#5074-\u73af\u4fdd\u6742\u80f6-\u539a\u5ea6 1.2]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#5116-\u73af\u4fdd\u78c5\u5e03\u4e09\u6587\u6cbb-\u539a\u5ea6 1.0]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#5380-\u65e0\u7eba\u5e03A\u767d-\u514b\u91cd 30g]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#5491-HA\u732a\u76ae\u7eb9\u7279\u8f6f-\u539a\u5ea6 0.8]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#5557-\u65e0\u7eba\u5e031.6\u7c73-\u514b\u91cd 100g]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#5578-\u65e0\u7eba\u5e03A\u767d-\u514b\u91cd 100g]
+tests/test_ocr_golden_set.py::test_ocr_golden_set[#5614-\u9732\u534e\u91cc-\u539a\u5ea6 0.8]
 tests/test_ocr_logging.py
+tests/test_ocr_match_event_triggers.py
 tests/test_ocr_prompt_shared_rules.py
-tests/test_ocr_text_prompt_parity.py
 tests/test_order_duplicate.py
 tests/test_order_placement_contract.py
-tests/test_pangbu_family_routing.py
-tests/test_placement_match_toggle.py
-tests/test_placement_zhi_fallback.py
-tests/test_point_count.py
-tests/test_point_count_ebak.py
-tests/test_posting_required_prompt.py
-tests/test_product_row_alignment.py
+tests/test_permissions.py
 tests/test_product_row_utils_shared.py
 tests/test_rchannel_redstamp_restore.py
-tests/test_record_image_overlay.py
-tests/test_record_upload_match.py
-tests/test_redstamp_grayscale_pass.py
+tests/test_redstamp_image_confirm.py
+tests/test_redstamp_line_level_fixup.py
 tests/test_redstamp_three_pass_handwritten.py
-tests/test_reocr_inbound_loading.py
+tests/test_rubber_unit_y_warning.py
 tests/test_shipping_board_no_image_btn.py
-tests/test_shipping_locked_count.py
+tests/test_shipping_image_btn_highlight.py
 tests/test_shipping_match_badge_refresh.py
-tests/test_shipping_p1_fixes.py
-tests/test_shipping_p2_p0.py
-tests/test_shipping_product_code.py
-tests/test_shipping_row_cell_count.py
+tests/test_shipping_orphan_images.py
+tests/test_shipping_warehouse_direction.py
 tests/test_shipping_yellow_manual_confirm.py
-tests/test_staff_crud.py
-tests/test_stage16_fk_rebuild.py
-tests/test_stock_count.py
-tests/test_stock_count_mobile.py
+tests/test_state_machine.py
 tests/test_stock_posted_edit.py
+tests/test_stock_posted_note.py
+tests/test_stock_posting.py
+tests/test_stock_posting_ui.py
 tests/test_stock_product_retire.py
-tests/test_summarize_remarks_loose_yy.py
-tests/test_unified_search_adjust.py
-tests/test_unified_search_nochange.py
+tests/test_table_line_thickness_prefix.py
+tests/test_thickness_adhesion_glare_fallback.py
 tests/test_unified_search_pieces.py
+tests/test_unified_search_status.py
+tests/test_upload_ai_routing.py
 tests/test_utility_patrol.py
-tests/test_validation_rules.py
-tests/test_vehicles_crud.py
-tests/test_voice_baidu.py
-tests/test_voice_fuzzy.py
 tests/test_voice_mapping_crud.py
 tests/test_voice_phrase_normalize.py
+tests/test_weight_unit_validation.py
+tests/test_wrinkle_label_category.py
